@@ -70,6 +70,10 @@ app.use((req, res, next) => {
   res.locals.t = (key) => i18n.t(key, lang);
   // Dynamic-unit data size formatter (Ko/Mo/Go/... instead of always "Go") for use in views.
   res.locals.fmtData = (gb) => format.formatDataSize(gb, lang);
+  // Dynamic panel base URL: works on any server / domain automatically
+  const pubPort = process.env.PUBLIC_PORT || '';
+  const isStdPort = !pubPort || pubPort === '80' || pubPort === '443';
+  res.locals.panelBaseUrl = req.protocol + '://' + req.hostname + (isStdPort ? '' : ':' + pubPort);
   next();
 });
 

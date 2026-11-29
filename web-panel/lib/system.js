@@ -109,7 +109,8 @@ function createSshUser({ username, password, expiryDate, maxConnections, quotaGb
   execFileSync('usermod', ['-aG', config.FF_USERS_GROUP, username]);
   execFileSync('chpasswd', { input: `${username}:${finalPassword}\n` });
   if (expire) {
-    execFileSync('chage', ['-E', expire, username]);
+    const chageDate = expire.slice(0, 10);
+    execFileSync('chage', ['-E', chageDate, username]);
   }
 
   writeUsersDbLine({
@@ -154,7 +155,8 @@ function renewSshUser(username, newExpiryDate, newMaxConnections, newQuotaGb) {
     // NEVER used to mean "leave unchanged" (the only caller, editClient, always passes an
     // explicit value, since the edit form always submits the expiry field). `chage -E -1`
     // is the standard way to remove an account expiration date entirely.
-    execFileSync('chage', ['-E', newExpiryDate || '-1', username]);
+    const chageDate = newExpiryDate ? newExpiryDate.slice(0, 10) : '-1';
+    execFileSync('chage', ['-E', chageDate, username]);
   }
   const entries = readUsersDb();
   const existing = entries.find((e) => e.username === username);

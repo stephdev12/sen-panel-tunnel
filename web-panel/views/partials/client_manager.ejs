@@ -53,7 +53,7 @@
       </div>
       <div>
         <label><%= t('common.expiry_date_empty_never') %></label>
-        <input type="date" name="expiryDate">
+        <input type="datetime-local" name="expiryDate">
       </div>
     </div>
 
@@ -76,7 +76,25 @@
     <tbody>
       <% clients.forEach(c => { %>
       <tr>
-        <td class="mono"><%= c.identifier %></td>
+        <td class="mono">
+          <div style="font-weight:600;"><%= c.identifier %></div>
+          <% if (c.status_token && panelBaseUrl) {
+               const clientUrl = panelBaseUrl + '/client/' + c.status_token;
+          %>
+            <div style="margin-top:4px;">
+              <a href="<%= clientUrl %>" target="_blank" rel="noopener"
+                 style="font-size:11px; display:inline-flex; align-items:center; gap:3px; text-decoration:none; color:var(--accent); font-weight:600;"
+                 title="Page de suivi client">
+                <i data-lucide="link" style="width:11px; height:11px;"></i> Lien client
+              </a>
+              <button type="button" class="icon-btn" style="padding:0 4px; height:18px; font-size:10px; margin-left:3px; vertical-align:middle;"
+                      onclick="navigator.clipboard.writeText('<%= clientUrl %>').then(()=>alert('Lien client copié !'))"
+                      title="Copier le lien client">
+                <i data-lucide="copy" style="width:10px; height:10px;"></i>
+              </button>
+            </div>
+          <% } %>
+        </td>
         <td><%= c.type === 'ssh' ? 'SSH' : 'ZiVPN' %></td>
         <td><span class="pill <%= c.status %>">
           <%= { active: t('clients.status.active'), locked_manual: t('clients.status.locked_manual'), locked_expired: t('clients.status.locked_expired'), locked_reseller: t('clients.status.locked_reseller') }[c.status] || c.status %>
@@ -178,6 +196,9 @@
 <% } -%>
 <% }) -%>
 
+<% if (c.status_token && panelBaseUrl) { -%>
+📊 Suivi conso : <%= panelBaseUrl %>/client/<%= c.status_token %>
+<% } -%>
 ⚡️𝘚𝘵𝘢𝘵𝘶𝘴: 𝘈𝘤𝘵𝘪𝘧 | @Labokingfreesurf
 ─────────────────────────────
 </pre>
@@ -202,7 +223,7 @@
             </div>
             <div>
               <label><%= t('common.expiry_date') %></label>
-              <input type="date" name="expiryDate" value="<%= c.expiry_date || '' %>">
+              <input type="datetime-local" name="expiryDate" value="<%= c.expiry_date || '' %>">
             </div>
             <div style="align-self:end;">
               <button class="btn small" type="submit"><%= t('common.save') %></button>

@@ -1,3 +1,4 @@
+const crypto = require('crypto');
 const db = require('../db/database');
 const system = require('./system');
 const zivpn = require('./zivpn');
@@ -61,8 +62,9 @@ function createClient(resellerId, input, actor) {
     throw new Error('Type de client invalide.');
   }
 
+  const statusToken = crypto.randomBytes(16).toString('hex');
   const stmt = db.prepare(
-    "INSERT INTO clients (reseller_id, type, identifier, protocols, max_connections, quota_gb, expiry_date, status) VALUES (?, ?, ?, ?, ?, ?, ?, 'active')"
+    "INSERT INTO clients (reseller_id, type, identifier, protocols, max_connections, quota_gb, expiry_date, status, status_token) VALUES (?, ?, ?, ?, ?, ?, ?, 'active', ?)"
   );
   const info = stmt.run(
     resellerId,
@@ -71,7 +73,8 @@ function createClient(resellerId, input, actor) {
     JSON.stringify(protocols),
     type === 'ssh' ? (parseInt(input.maxConnections, 10) || 1) : null,
     quotaGb,
-    input.expiryDate || null
+    input.expiryDate || null,
+    statusToken
   );
 
   audit.log(actor.type, actor.name, 'client_create',
@@ -134,8 +137,7 @@ function resetClientUsage(clientId, actor) {
   system.resetSshUsage(client.identifier);
   try { system.unlockSshUser(client.identifier); } catch {}
 
-  const today = new Date().toISOString().slice(0, 10);
-  const isDateExpired = client.expiry_date && client.expiry_date < today;
+  const isDateExpired = client.expiry_date && new Date(client.expiry_date) < new Date();
   if (client.status === 'locked_expired' && !isDateExpired) {
     db.prepare("UPDATE clients SET status = 'active' WHERE id = ?").run(client.id);
   }
@@ -168,8 +170,7 @@ function editClient(clientId, input, actor) {
     zivpn.editMeta(client.identifier, { expires: newExpiry || 'never', quotaGb: newQuotaGb });
   }
 
-  const today = new Date().toISOString().slice(0, 10);
-  const stillExpiredByDate = newExpiry && newExpiry < today;
+  const stillExpiredByDate = newExpiry && new Date(newExpiry) < new Date();
   // The client's consumed usage doesn't change from this edit itself (only the quota
   // ceiling / expiry date do), so re-check it against the NEW quota to decide whether a
   // client that had been auto-locked for hitting its data quota is still over it after

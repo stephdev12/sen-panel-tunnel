@@ -142,25 +142,7 @@
           <tbody>
             <% surfeoAccounts.forEach(a => { %>
             <tr>
-              <td>
-                <b><%= a.username %></b>
-                <% if (a.status_token && panelBaseUrl) {
-                     const clientUrl = panelBaseUrl + '/client/' + a.status_token;
-                %>
-                  <div style="margin-top:3px;">
-                    <a href="<%= clientUrl %>" target="_blank" rel="noopener" class="dim"
-                       style="font-size:10.5px; display:inline-flex; align-items:center; gap:3px; text-decoration:none;"
-                       title="Page statut client">
-                      <i data-lucide="link" style="width:11px;height:11px;"></i> Lien client
-                    </a>
-                    <button class="icon-btn" style="padding:0 4px;height:20px;font-size:10px;margin-left:3px;"
-                            onclick="navigator.clipboard.writeText('<%= clientUrl %>').then(()=>alert('Lien copié !'))"
-                            title="Copier le lien">
-                      <i data-lucide="copy" style="width:11px;height:11px;"></i>
-                    </button>
-                  </div>
-                <% } %>
-              </td>
+              <td><b><%= a.username %></b></td>
               <td>
                 <span class="mono" style="font-weight:600;"><%= a.devices ? a.devices.length : (a.device_id ? 1 : 0) %> / <%= a.max_devices || 2 %></span>
                 <% if (a.devices && a.devices.length > 0) { %>

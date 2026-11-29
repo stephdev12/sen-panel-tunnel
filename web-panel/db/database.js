@@ -135,6 +135,20 @@ try {
   fillAll();
 } catch (e) { console.error('status_token backfill error:', e.message); }
 
+// Migration: status_token for clients table (unique shareable tracking link per client)
+try { db.exec('ALTER TABLE clients ADD COLUMN status_token TEXT'); } catch {}
+try {
+  const crypto = require('crypto');
+  const noClientToken = db.prepare("SELECT id FROM clients WHERE status_token IS NULL OR status_token = ''").all();
+  const fillClient = db.prepare("UPDATE clients SET status_token = ? WHERE id = ?");
+  const fillAllClients = db.transaction(() => {
+    for (const row of noClientToken) {
+      fillClient.run(crypto.randomBytes(16).toString('hex'), row.id);
+    }
+  });
+  fillAllClients();
+} catch (e) { console.error('clients status_token backfill error:', e.message); }
+
 db.exec(`
 CREATE TABLE IF NOT EXISTS app_account_devices (
   id INTEGER PRIMARY KEY AUTOINCREMENT,

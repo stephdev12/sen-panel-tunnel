@@ -87,10 +87,18 @@ router.get('/speed/:token', async (req, res) => {
     return res.json({ rxBps: 0, txBps: 0 });
   }
 
-  const account = db.prepare('SELECT id, username FROM app_accounts WHERE status_token = ?').get(token);
-  if (!account) return res.json({ rxBps: 0, txBps: 0 });
+  let targetUser = null;
+  const normalClient = db.prepare('SELECT id, identifier FROM clients WHERE status_token = ? AND deleted = 0').get(token);
+  if (normalClient) {
+    targetUser = normalClient.identifier;
+  } else {
+    const account = db.prepare('SELECT id, username FROM app_accounts WHERE status_token = ?').get(token);
+    if (account) targetUser = account.username;
+  }
 
-  const online = getOnlineCount(account.username);
+  if (!targetUser) return res.json({ rxBps: 0, txBps: 0 });
+
+  const online = getOnlineCount(targetUser);
   if (online === 0) {
     return res.json({ rxBps: 0, txBps: 0 });
   }
@@ -111,9 +119,46 @@ router.get('/speed/:token', async (req, res) => {
 router.get('/:token', (req, res) => {
   const token = req.params.token;
   if (!token || !/^[a-f0-9]{32}$/i.test(token)) {
-    return res.status(404).render('client_status', { account: null, error: 'Lien invalide.' });
+    return res.status(404).render('client_status', { error: 'Lien invalide.' });
   }
 
+  // 1. Look up standard client first
+  const normalClient = db.prepare('SELECT * FROM clients WHERE status_token = ? AND deleted = 0').get(token);
+  if (normalClient) {
+    const usedBytes   = readUsedBytes(normalClient.identifier);
+    const quotaBytes  = (normalClient.quota_gb && normalClient.quota_gb > 0) ? Math.round(normalClient.quota_gb * 1024 * 1024 * 1024) : 0;
+    const remainBytes = quotaBytes > 0 ? Math.max(0, quotaBytes - usedBytes) : null;
+    const percentUsed = quotaBytes > 0 ? Math.min(100, Math.round((usedBytes / quotaBytes) * 100)) : 0;
+
+    const onlineCount  = normalClient.type === 'ssh' ? getOnlineCount(normalClient.identifier) : 0;
+    const maxDevices   = normalClient.max_connections || 1;
+    const history14    = getLast14Days(normalClient.identifier);
+    const maxDayBytes  = Math.max(...history14.map(d => d.bytes), 1);
+    const timeLeft     = timeRemaining(normalClient.expiry_date);
+    const isExpired    = normalClient.expiry_date && new Date(normalClient.expiry_date) < new Date();
+
+    return res.render('client_status', {
+      error: null,
+      token:       normalClient.status_token,
+      username:    normalClient.identifier,
+      state:       normalClient.status,
+      isExpired,
+      quotaGb:     normalClient.quota_gb || 0,
+      usedBytes,
+      remainBytes,
+      percentUsed,
+      quotaBytes,
+      expiryDate:  normalClient.expiry_date || null,
+      timeLeft,
+      onlineCount,
+      maxDevices,
+      history14,
+      maxDayBytes,
+      fmtBytes
+    });
+  }
+
+  // 2. Fallback to app_accounts
   const account = db.prepare(`
     SELECT a.*, p.name AS profile_name
     FROM app_accounts a
@@ -122,7 +167,7 @@ router.get('/:token', (req, res) => {
   `).get(token);
 
   if (!account) {
-    return res.status(404).render('client_status', { account: null, error: 'Compte introuvable ou lien invalide.' });
+    return res.status(404).render('client_status', { error: 'Compte introuvable ou lien invalide.' });
   }
 
   const usedBytes   = readUsedBytes(account.username);
@@ -137,8 +182,7 @@ router.get('/:token', (req, res) => {
   const timeLeft     = timeRemaining(account.expiry_date);
   const isExpired    = account.expiry_date && new Date(account.expiry_date) < new Date();
 
-  res.render('client_status', {
-    account: null, // not needed inside the template (we pass everything as separate vars)
+  return res.render('client_status', {
     error: null,
     token:       account.status_token,
     username:    account.username,
