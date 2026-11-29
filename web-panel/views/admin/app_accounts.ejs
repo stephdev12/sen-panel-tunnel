@@ -107,10 +107,7 @@
                 <div style="font-weight:600;"><%= a.username %></div>
                 <div class="dim" style="font-size:11px;">#<%= a.id %></div>
                 <% if (a.status_token) {
-                     const proto = domain ? 'https' : 'http';
-                     const host  = domain || '127.0.0.1';
-                     const port  = publicPort ? ':' + publicPort : '';
-                     const clientUrl = proto + '://' + host + port + '/client/' + a.status_token;
+                     const clientUrl = panelBaseUrl + '/client/' + a.status_token;
                 %>
                   <div style="margin-top:4px;">
                     <a href="<%= clientUrl %>" target="_blank" rel="noopener" class="dim"

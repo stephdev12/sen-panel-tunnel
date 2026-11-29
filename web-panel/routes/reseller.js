@@ -81,9 +81,14 @@ router.get('/', (req, res) => {
   const createdKey = req.session.createdKey || null;
   req.session.createdKey = null;
 
+  // Build base URL dynamically from the current request — works on any server
+  const rPublicPort = process.env.PUBLIC_PORT || '';
+  const rIsStdPort = !rPublicPort || rPublicPort === '80' || rPublicPort === '443';
+  const panelBaseUrl = req.protocol + '://' + req.hostname + (rIsStdPort ? '' : ':' + rPublicPort);
+
   res.render('reseller/dashboard', {
     reseller, stats, clients, deletedClients, activity, allowedProtocols,
-    surfeoAccounts: surfeoAccountsWithUsage, profiles, createdKey,
+    surfeoAccounts: surfeoAccountsWithUsage, profiles, createdKey, panelBaseUrl,
     error: req.query.error, success: req.query.success
   });
 });

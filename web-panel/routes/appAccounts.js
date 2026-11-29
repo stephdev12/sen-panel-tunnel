@@ -62,8 +62,18 @@ router.get('/', (req, res) => {
     accounts: accountsWithUsage,
     profiles,
     createdKey,
-    domain: process.env.DOMAIN || '',
-    publicPort: process.env.PUBLIC_PORT || '',
+    // Build the base URL dynamically from the incoming request so this works on any
+    // server without any hardcoded domain: req.hostname is whatever domain/IP the
+    // admin is currently browsing from (sen.surflab.space, 1.2.3.4, etc.), and
+    // req.protocol reflects the actual scheme (https behind Nginx, or http locally).
+    // We append the port only when it's non-standard (not 80/443).
+    panelBaseUrl: (function() {
+      const proto = req.protocol;                      // 'https' or 'http'
+      const host  = req.hostname;                      // e.g. 'sen.surflab.space'
+      const port  = process.env.PUBLIC_PORT || '';
+      const isStdPort = !port || port === '80' || port === '443';
+      return proto + '://' + host + (isStdPort ? '' : ':' + port);
+    })(),
     error: req.query.error,
     success: req.query.success
   });
