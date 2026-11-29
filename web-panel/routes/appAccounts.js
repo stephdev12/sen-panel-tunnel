@@ -1,6 +1,7 @@
 const express = require('express');
 const fs = require('fs');
 const path = require('path');
+const crypto = require('crypto');
 const config = require('../config');
 const db = require('../db/database');
 const system = require('../lib/system');
@@ -61,6 +62,8 @@ router.get('/', (req, res) => {
     accounts: accountsWithUsage,
     profiles,
     createdKey,
+    domain: process.env.DOMAIN || '',
+    publicPort: process.env.PUBLIC_PORT || '',
     error: req.query.error,
     success: req.query.success
   });
@@ -90,20 +93,25 @@ router.post('/create', (req, res) => {
     }
 
     // Create system / users.db entry for SSH
+    // datetime-local sends "YYYY-MM-DDTHH:MM" — chage only understands YYYY-MM-DD
+    const expiryDateForSystem = expiry_date ? expiry_date.slice(0, 10) : '';
     const finalPassword = password && password.trim() ? password.trim() : system.randomPassword(16);
     system.createSshUser({
       username,
       password: finalPassword,
-      expiryDate: expiry_date || '',
+      expiryDate: expiryDateForSystem,
       maxConnections: parseInt(max_connections, 10) || maxDev,
       quotaGb: quota_gb === '' ? null : parseFloat(quota_gb)
     });
 
+    // Generate a unique status_token for the public client status page
+    const statusToken = crypto.randomBytes(16).toString('hex');
+
     // Insert into app_accounts
     const insertAccount = db.prepare(`
-      INSERT INTO app_accounts (username, type, profile_id, device_id, state, quota_gb, expiry_date, password, max_devices)
-      VALUES (?, ?, ?, ?, 'pending', ?, ?, ?, ?)
-    `).run(username, type || 'ssh', profile_id, formattedDeviceId, parseFloat(quota_gb) || 0, expiry_date || '', finalPassword, maxDev);
+      INSERT INTO app_accounts (username, type, profile_id, device_id, state, quota_gb, expiry_date, password, max_devices, status_token)
+      VALUES (?, ?, ?, ?, 'pending', ?, ?, ?, ?, ?)
+    `).run(username, type || 'ssh', profile_id, formattedDeviceId, parseFloat(quota_gb) || 0, expiry_date || '', finalPassword, maxDev, statusToken);
 
     const accountId = insertAccount.lastInsertRowid;
 
@@ -167,7 +175,7 @@ router.post('/:id/reset-traffic', (req, res) => {
     try { system.unlockSshUser(account.username); } catch {}
 
     const today = new Date().toISOString().slice(0, 10);
-    const isDateExpired = account.expiry_date && account.expiry_date < today;
+    const isDateExpired = account.expiry_date && new Date(account.expiry_date) < new Date();
     if ((account.state === 'expired' || account.state === 'quota_exceeded') && !isDateExpired) {
       db.prepare("UPDATE app_accounts SET state = 'active' WHERE id = ?").run(id);
     }

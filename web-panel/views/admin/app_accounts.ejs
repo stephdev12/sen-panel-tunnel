@@ -106,6 +106,25 @@
               <td>
                 <div style="font-weight:600;"><%= a.username %></div>
                 <div class="dim" style="font-size:11px;">#<%= a.id %></div>
+                <% if (a.status_token) {
+                     const proto = domain ? 'https' : 'http';
+                     const host  = domain || '127.0.0.1';
+                     const port  = publicPort ? ':' + publicPort : '';
+                     const clientUrl = proto + '://' + host + port + '/client/' + a.status_token;
+                %>
+                  <div style="margin-top:4px;">
+                    <a href="<%= clientUrl %>" target="_blank" rel="noopener" class="dim"
+                       style="font-size:10.5px; display:inline-flex; align-items:center; gap:3px; text-decoration:none;"
+                       title="Page statut client">
+                      <i data-lucide="link" style="width:11px; height:11px;"></i> Lien client
+                    </a>
+                    <button class="icon-btn" style="padding:0 4px; height:20px; font-size:10px; margin-left:3px;"
+                            onclick="navigator.clipboard.writeText('<%= clientUrl %>').then(()=>alert('Lien copié !'))"
+                            title="Copier le lien client">
+                      <i data-lucide="copy" style="width:11px; height:11px;"></i>
+                    </button>
+                  </div>
+                <% } %>
               </td>
               <td>
                 <span class="mono" style="font-weight:600; color:var(--text);">
@@ -237,8 +256,8 @@
             </select>
           </div>
           <div>
-            <label for="expiry_date">Date d'expiration (vide = jamais)</label>
-            <input type="date" id="expiry_date" name="expiry_date">
+            <label for="expiry_date">Date et heure d'expiration (vide = jamais)</label>
+            <input type="datetime-local" id="expiry_date" name="expiry_date">
           </div>
         </div>
 

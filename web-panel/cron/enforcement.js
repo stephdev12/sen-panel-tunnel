@@ -10,13 +10,23 @@ function today() {
   return new Date().toISOString().slice(0, 10);
 }
 
+/** Returns true if expiryDateStr (YYYY-MM-DD or YYYY-MM-DDTHH:MM) is in the past */
+function isExpiredNow(expiryDateStr) {
+  if (!expiryDateStr) return false;
+  // new Date() handles both "YYYY-MM-DD" (treated as UTC midnight) and
+  // "YYYY-MM-DDTHH:MM" (treated as local time by most engines — good enough here)
+  const exp = new Date(expiryDateStr);
+  if (isNaN(exp.getTime())) return false;
+  return exp < new Date();
+}
+
 function runEnforcement() {
   const t = today();
 
   // --- 1. Reseller-level expiry and real quota cascade ---
   const resellers = db.prepare('SELECT * FROM resellers').all();
   for (const reseller of resellers) {
-    const isExpired = reseller.expiry_date && reseller.expiry_date < t;
+    const isExpired = reseller.expiry_date && isExpiredNow(reseller.expiry_date);
     let isQuotaExhausted = false;
     let stats = null;
 
@@ -64,7 +74,7 @@ function runEnforcement() {
   // --- 2. Client-level individual expiry (independent of reseller status) ---
   const activeClients = db.prepare(`SELECT * FROM clients WHERE deleted = 0 AND status = 'active'`).all();
   for (const c of activeClients) {
-    if (c.expiry_date && c.expiry_date < t) {
+    if (c.expiry_date && isExpiredNow(c.expiry_date)) {
       try {
         clientsLib.lockClient(c.id, SYSTEM_ACTOR);
         db.prepare(`UPDATE clients SET status = 'locked_expired' WHERE id = ?`).run(c.id);

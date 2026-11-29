@@ -1,0 +1,385 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0">
+  <title>Statut du compte — SEN PANEL</title>
+  <style>
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+
+    :root {
+      --bg: #f4f6fb;
+      --card: #ffffff;
+      --text: #1a1d2e;
+      --dim: #6b7280;
+      --accent: #6366f1;
+      --accent-soft: #eef2ff;
+      --success: #10b981;
+      --danger: #ef4444;
+      --warning: #f59e0b;
+      --bar-fill: #6366f1;
+      --bar-bg: #e5e7eb;
+      --quota-track: #e5e7eb;
+      --quota-fill: #f59e0b;
+      --quota-danger: #ef4444;
+      --radius: 16px;
+      --radius-sm: 10px;
+      --shadow: 0 2px 16px rgba(0,0,0,.07);
+    }
+
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      min-height: 100vh;
+      padding: 0 0 40px;
+    }
+
+    /* ── Header band ── */
+    .header {
+      background: linear-gradient(135deg, #6366f1 0%, #818cf8 100%);
+      padding: 36px 20px 24px;
+      text-align: center;
+      color: #fff;
+    }
+    .header .avatar {
+      width: 56px; height: 56px;
+      border-radius: 50%;
+      background: rgba(255,255,255,.25);
+      display: flex; align-items: center; justify-content: center;
+      font-size: 22px; font-weight: 700;
+      margin: 0 auto 12px;
+      letter-spacing: 0;
+    }
+    .header .name {
+      font-size: 20px; font-weight: 700;
+      margin-bottom: 4px;
+    }
+    .header .subtitle {
+      font-size: 13px;
+      opacity: .78;
+    }
+    .state-pill {
+      display: inline-block;
+      margin-top: 10px;
+      padding: 3px 12px;
+      border-radius: 20px;
+      font-size: 12px; font-weight: 600;
+      background: rgba(255,255,255,.25);
+      color: #fff;
+    }
+    .state-pill.expired { background: rgba(239,68,68,.3); }
+
+    /* ── Wrapper ── */
+    .wrap {
+      max-width: 440px;
+      margin: -16px auto 0;
+      padding: 0 14px;
+    }
+
+    /* ── Generic card ── */
+    .card {
+      background: var(--card);
+      border-radius: var(--radius);
+      box-shadow: var(--shadow);
+      padding: 20px;
+      margin-bottom: 14px;
+    }
+    .card-title {
+      font-size: 11px;
+      font-weight: 600;
+      text-transform: uppercase;
+      letter-spacing: .08em;
+      color: var(--dim);
+      margin-bottom: 14px;
+      display: flex;
+      align-items: center;
+      gap: 7px;
+    }
+    .card-title svg { flex-shrink: 0; }
+
+    /* ── DATA USAGE card ── */
+    .data-big {
+      font-size: 36px;
+      font-weight: 800;
+      line-height: 1;
+      margin-bottom: 4px;
+      color: var(--text);
+    }
+    .data-big .unit { font-size: 22px; font-weight: 700; }
+    .data-sub {
+      font-size: 13px;
+      color: var(--dim);
+      margin-bottom: 14px;
+    }
+
+    /* Progress bar */
+    .quota-track {
+      height: 10px;
+      background: var(--quota-track);
+      border-radius: 999px;
+      overflow: hidden;
+      margin-bottom: 8px;
+    }
+    .quota-fill {
+      height: 100%;
+      border-radius: 999px;
+      background: var(--quota-fill);
+      transition: width .6s ease;
+    }
+    .quota-fill.danger { background: var(--quota-danger); }
+
+    .quota-row {
+      display: flex;
+      justify-content: space-between;
+      font-size: 13px;
+      color: var(--dim);
+    }
+    .quota-row b { color: var(--text); font-weight: 600; }
+
+    /* ── Info rows card ── */
+    .info-row {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      padding: 13px 0;
+      border-bottom: 1px solid #f0f0f4;
+    }
+    .info-row:last-child { border-bottom: none; padding-bottom: 0; }
+    .info-row:first-child { padding-top: 0; }
+    .info-label { font-size: 14px; color: var(--dim); }
+    .info-value {
+      font-size: 14px;
+      font-weight: 700;
+      color: var(--text);
+      text-align: right;
+    }
+    .info-value.expired-text { color: var(--danger); }
+    .speed-row { gap: 16px; }
+    .speed-item { display: flex; align-items: center; gap: 5px; font-size: 13px; font-weight: 700; }
+    .speed-down { color: #3b82f6; }
+    .speed-up   { color: #10b981; }
+
+    /* ── 14 days chart ── */
+    .chart-wrap {
+      display: flex;
+      align-items: flex-end;
+      gap: 5px;
+      height: 72px;
+      margin-top: 4px;
+    }
+    .bar-col {
+      flex: 1;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 3px;
+      height: 100%;
+    }
+    .bar-spacer { flex: 1; }
+    .bar-fill {
+      width: 100%;
+      background: var(--bar-fill);
+      border-radius: 4px 4px 0 0;
+      min-height: 3px;
+      opacity: .82;
+    }
+    .bar-fill.today { opacity: 1; background: #818cf8; }
+    .bar-label {
+      font-size: 8.5px;
+      color: var(--dim);
+      text-align: center;
+      white-space: nowrap;
+    }
+    .chart-no-data {
+      width: 100%;
+      text-align: center;
+      color: var(--dim);
+      font-size: 13px;
+      padding: 24px 0;
+    }
+
+    /* ── Error / not found ── */
+    .error-state {
+      max-width: 340px;
+      margin: 60px auto;
+      text-align: center;
+      padding: 0 20px;
+    }
+    .error-state .icon { font-size: 48px; margin-bottom: 16px; }
+    .error-state h2 { font-size: 18px; margin-bottom: 8px; color: var(--text); }
+    .error-state p { font-size: 14px; color: var(--dim); }
+
+    /* ── Footer ── */
+    .footer {
+      text-align: center;
+      font-size: 11px;
+      color: var(--dim);
+      margin-top: 24px;
+      opacity: .6;
+    }
+
+    @media (prefers-color-scheme: dark) {
+      :root {
+        --bg: #0f1117;
+        --card: #1a1d2e;
+        --text: #f0f1f5;
+        --dim: #9ca3af;
+        --bar-bg: #2a2d3e;
+        --quota-track: #2a2d3e;
+        --shadow: 0 2px 16px rgba(0,0,0,.35);
+      }
+    }
+  </style>
+</head>
+<body>
+
+<% if (error) { %>
+  <div class="error-state">
+    <div class="icon">🔗</div>
+    <h2>Lien invalide</h2>
+    <p><%= error %></p>
+  </div>
+<% } else { %>
+
+  <%
+    // ─── Helpers utilisés dans le template ───────────────────────────────
+    function fmt(b) { return fmtBytes(b); }
+
+    function dayLabel(dateStr) {
+      // Returns "dim", "lun", etc. in fr
+      const days = ['dim','lun','mar','mer','jeu','ven','sam'];
+      return days[new Date(dateStr + 'T12:00:00').getDay()];
+    }
+    const totalDayBytes = history14.reduce((s, d) => s + d.bytes, 0);
+    const hasHistory    = totalDayBytes > 0;
+    const today         = new Date().toISOString().slice(0, 10);
+  %>
+
+  <!-- Header -->
+  <div class="header">
+    <div class="avatar"><%= username.charAt(0).toUpperCase() %></div>
+    <div class="name"><%= username %></div>
+    <div class="subtitle">Statut de votre compte Surfeo</div>
+    <span class="state-pill <%= isExpired ? 'expired' : '' %>">
+      <%= isExpired ? '⛔ Expiré' : (state === 'active' ? '✅ Actif' : state) %>
+    </span>
+  </div>
+
+  <div class="wrap">
+
+    <!-- DATA USAGE card -->
+    <div class="card">
+      <div class="card-title">
+        <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg>
+        DATA USAGE
+      </div>
+
+      <% if (quotaBytes > 0 && remainBytes !== null) { %>
+        <div class="data-big">
+          <%= fmt(remainBytes).replace(/\s/g, '&nbsp;').replace('Go','<span class="unit">Go</span>').replace('Mo','<span class="unit">Mo</span>').replace('Ko','<span class="unit">Ko</span>') %>
+        </div>
+        <div class="data-sub">restants sur <%= quotaGb %> Go</div>
+        <div class="quota-track">
+          <div class="quota-fill <%= percentUsed >= 90 ? 'danger' : '' %>" style="width:<%= percentUsed %>%;"></div>
+        </div>
+        <div class="quota-row">
+          <span><b><%= fmt(usedBytes) %></b> utilisés</span>
+          <span><b><%= percentUsed %> %</b></span>
+        </div>
+      <% } else { %>
+        <div class="data-big"><%= fmt(usedBytes).replace(/\s/g, '&nbsp;') %></div>
+        <div class="data-sub">consommés · quota illimité</div>
+      <% } %>
+    </div>
+
+    <!-- Info rows card -->
+    <div class="card">
+      <div class="info-row">
+        <span class="info-label">Expiration</span>
+        <span class="info-value <%= isExpired ? 'expired-text' : '' %>">
+          <%= expiryDate ? expiryDate.replace('T', ' ') : 'Illimitée' %>
+        </span>
+      </div>
+      <div class="info-row">
+        <span class="info-label">Temps restant</span>
+        <span class="info-value <%= (timeLeft === 'Expiré') ? 'expired-text' : '' %>">
+          <%= timeLeft || (expiryDate ? 'Expiré' : '∞') %>
+        </span>
+      </div>
+      <div class="info-row">
+        <span class="info-label">Connexions</span>
+        <span class="info-value"><%= onlineCount %> / <%= maxDevices %></span>
+      </div>
+      <div class="info-row">
+        <span class="info-label">Vitesse actuelle</span>
+        <div class="info-value speed-row" style="display:flex; gap:12px; flex-wrap:wrap; justify-content:flex-end;">
+          <span class="speed-item speed-down">
+            <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><line x1="12" y1="5" x2="12" y2="19"/><polyline points="19 12 12 19 5 12"/></svg>
+            <span id="rx-speed">—</span>
+          </span>
+          <span class="speed-item speed-up">
+            <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><line x1="12" y1="19" x2="12" y2="5"/><polyline points="5 12 12 5 19 12"/></svg>
+            <span id="tx-speed">—</span>
+          </span>
+        </div>
+      </div>
+    </div>
+
+    <!-- 14 derniers jours chart -->
+    <div class="card">
+      <div class="card-title">
+        <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="20" x2="18" y2="10"/><line x1="12" y1="20" x2="12" y2="4"/><line x1="6" y1="20" x2="6" y2="14"/></svg>
+        14 DERNIERS JOURS
+      </div>
+
+      <% if (!hasHistory) { %>
+        <div class="chart-no-data">Aucune donnée disponible pour cette période.</div>
+      <% } else { %>
+        <div class="chart-wrap">
+          <% history14.forEach(function(d) {
+            const heightPct = maxDayBytes > 0 ? Math.round((d.bytes / maxDayBytes) * 100) : 0;
+            const isToday = (d.date === today);
+          %>
+          <div class="bar-col" title="<%= d.date %> : <%= fmtBytes(d.bytes) %>">
+            <div class="bar-spacer"></div>
+            <div class="bar-fill <%= isToday ? 'today' : '' %>" style="height:<%= Math.max(heightPct, d.bytes > 0 ? 4 : 0) %>%;"></div>
+            <div class="bar-label"><%= dayLabel(d.date) %></div>
+          </div>
+          <% }); %>
+        </div>
+      <% } %>
+    </div>
+
+    <div class="footer">SEN PANEL TUNNEL · Surfeo</div>
+
+  </div><!-- .wrap -->
+
+<% } %>
+
+<script>
+  // Poll live speed from /client/speed/:token every 3s
+  const TOKEN = '<%= typeof token !== "undefined" ? token : "" %>';
+  async function fetchSpeed() {
+    try {
+      const r = await fetch('/client/speed/' + TOKEN);
+      if (!r.ok) return;
+      const d = await r.json();
+      const fmt = (bps) => {
+        if (bps >= 1024*1024) return (bps/(1024*1024)).toFixed(2) + ' Mo/s';
+        if (bps >= 1024)      return (bps/1024).toFixed(1) + ' Ko/s';
+        return bps.toFixed(0) + ' o/s';
+      };
+      const rxEl = document.getElementById('rx-speed');
+      const txEl = document.getElementById('tx-speed');
+      if (rxEl && d.rxBps != null) rxEl.textContent = fmt(d.rxBps);
+      if (txEl && d.txBps != null) txEl.textContent = fmt(d.txBps);
+    } catch {}
+  }
+  if (TOKEN) {
+    fetchSpeed();
+    setInterval(fetchSpeed, 3000);
+  }
+</script>
+</body>
+</html>

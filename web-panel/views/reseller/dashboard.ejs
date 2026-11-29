@@ -249,8 +249,8 @@
             <input type="number" step="0.1" id="quota_gb" name="quota_gb" placeholder="Vide = Illimité" <%= reseller.surfeo_quota_gb ? 'max="' + reseller.surfeo_quota_gb + '"' : '' %>>
           </div>
           <div>
-            <label for="expiry_date">Date d'expiration</label>
-            <input type="date" id="expiry_date" name="expiry_date">
+            <label for="expiry_date">Date et heure d'expiration</label>
+            <input type="datetime-local" id="expiry_date" name="expiry_date">
           </div>
         </div>
 

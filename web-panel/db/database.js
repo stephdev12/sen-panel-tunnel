@@ -120,6 +120,20 @@ try { db.exec('ALTER TABLE app_accounts ADD COLUMN max_devices INTEGER DEFAULT 2
 try { db.exec('ALTER TABLE resellers ADD COLUMN max_surfeo_users INTEGER DEFAULT 5'); } catch {}
 try { db.exec('ALTER TABLE resellers ADD COLUMN surfeo_quota_gb REAL'); } catch {}
 try { db.exec('ALTER TABLE app_accounts ADD COLUMN reseller_id INTEGER REFERENCES resellers(id) ON DELETE CASCADE'); } catch {}
+// Migration: status_token for public client status page (unique shareable link per account)
+try { db.exec('ALTER TABLE app_accounts ADD COLUMN status_token TEXT'); } catch {}
+// Back-fill tokens for existing accounts that don't have one yet
+try {
+  const crypto = require('crypto');
+  const noToken = db.prepare("SELECT id FROM app_accounts WHERE status_token IS NULL OR status_token = ''").all();
+  const fill = db.prepare("UPDATE app_accounts SET status_token = ? WHERE id = ?");
+  const fillAll = db.transaction(() => {
+    for (const row of noToken) {
+      fill.run(crypto.randomBytes(16).toString('hex'), row.id);
+    }
+  });
+  fillAll();
+} catch (e) { console.error('status_token backfill error:', e.message); }
 
 db.exec(`
 CREATE TABLE IF NOT EXISTS app_account_devices (

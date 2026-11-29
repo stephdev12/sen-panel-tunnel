@@ -18,6 +18,7 @@ const appApiRoutes = require('./routes/appApi');
 const profilesRoutes = require('./routes/profiles');
 const serversRoutes = require('./routes/servers');
 const appAccountsRoutes = require('./routes/appAccounts');
+const clientStatusRoutes = require('./routes/client');
 const { runEnforcement } = require('./cron/enforcement');
 const i18n = require('./lib/i18n');
 const format = require('./lib/format');
@@ -90,6 +91,7 @@ app.get('/', (req, res) => {
 app.get('/about', (req, res) => res.render('about'));
 
 app.use('/api/app/v1', appApiRoutes);
+app.use('/client', clientStatusRoutes);
 app.use(authRoutes);
 app.use('/admin/profiles', profilesRoutes);
 app.use('/admin/servers', serversRoutes);

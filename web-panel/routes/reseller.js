@@ -230,18 +230,24 @@ router.post('/surfeo/create', (req, res) => {
     }
 
     const finalPassword = password && password.trim() ? password.trim() : system.randomPassword(16);
+    // datetime-local gives "YYYY-MM-DDTHH:MM" — chage only understands YYYY-MM-DD
+    const expiryDateForSystem = expiry_date ? expiry_date.slice(0, 10) : '';
     system.createSshUser({
       username,
       password: finalPassword,
-      expiryDate: expiry_date || '',
+      expiryDate: expiryDateForSystem,
       maxConnections: maxDev,
       quotaGb: quota_gb === '' ? null : parseFloat(quota_gb)
     });
 
+    // Generate a unique status_token for the public client status page
+    const crypto = require('crypto');
+    const statusToken = crypto.randomBytes(16).toString('hex');
+
     const insertAccount = db.prepare(`
-      INSERT INTO app_accounts (username, type, profile_id, device_id, state, quota_gb, expiry_date, password, reseller_id, max_devices)
-      VALUES (?, ?, ?, ?, 'pending', ?, ?, ?, ?, ?)
-    `).run(username, type || 'ssh', profile_id, formattedDeviceId, parseFloat(quota_gb) || 0, expiry_date || '', finalPassword, reseller.id, maxDev);
+      INSERT INTO app_accounts (username, type, profile_id, device_id, state, quota_gb, expiry_date, password, reseller_id, max_devices, status_token)
+      VALUES (?, ?, ?, ?, 'pending', ?, ?, ?, ?, ?, ?)
+    `).run(username, type || 'ssh', profile_id, formattedDeviceId, parseFloat(quota_gb) || 0, expiry_date || '', finalPassword, reseller.id, maxDev, statusToken);
 
     const accountId = insertAccount.lastInsertRowid;
 
