@@ -653,7 +653,7 @@ setup_limiter_service() {
     # Combined limiter + bandwidth monitoring
     cat > "$LIMITER_SCRIPT" << 'EOF'
 #!/bin/bash
-# NOVA XTUNNEL limiter version 2026-12-01.2
+# NOVA XTUNNEL limiter version 2026-12-02.1
 DB_FILE="/etc/novaxtunnel/users.db"
 BW_DIR="/etc/novaxtunnel/bandwidth"
 PID_DIR="$BW_DIR/pidtrack"
@@ -662,6 +662,7 @@ SCAN_INTERVAL=30
 
 mkdir -p "$BW_DIR" "$PID_DIR"
 shopt -s nullglob
+declare -A expiry_cache=()
 
 write_banner_if_changed() {
     local user="$1"
@@ -799,7 +800,13 @@ while true; do
             if [[ "$expiry_norm" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}$ ]]; then
                 expiry_norm="${expiry_norm} 23:59:59"
             fi
-            expiry_ts=$(date -d "$expiry_norm" +%s 2>/dev/null || echo 0)
+            if [[ -n "${expiry_cache[$expiry_norm]+x}" ]]; then
+                expiry_ts=${expiry_cache[$expiry_norm]}
+            else
+                expiry_ts=$(date -d "$expiry_norm" +%s 2>/dev/null || echo 0)
+                (( ${#expiry_cache[@]} > 5000 )) && expiry_cache=()
+                expiry_cache[$expiry_norm]=$expiry_ts
+            fi
             if [[ "$expiry_ts" =~ ^[0-9]+$ ]] && (( expiry_ts > 0 && expiry_ts < current_ts )); then
                 if ! $user_locked; then
                     usermod -L "$user" &>/dev/null
@@ -995,7 +1002,7 @@ EOF
 }
 
 sync_runtime_components_if_needed() {
-    local limiter_marker="# NOVA XTUNNEL limiter version 2026-12-01.2"
+    local limiter_marker="# NOVA XTUNNEL limiter version 2026-12-02.1"
     cleanup_legacy_bandwidth_runtime
     ensure_ssh_client_alive_config
     ensure_high_concurrency_tuning
@@ -2400,7 +2407,7 @@ install_badvpn() {
 Description=BadVPN UDP Gateway
 After=network.target
 [Service]
-ExecStart=$badvpn_binary --listen-addr 0.0.0.0:7300 --max-clients 1000 --max-connections-for-client 8
+ExecStart=$badvpn_binary --listen-addr 0.0.0.0:7300 --max-clients 4000 --max-connections-for-client 256
 User=root
 Restart=always
 RestartSec=3
@@ -2793,6 +2800,9 @@ EOF
 
 write_haproxy_edge_config() {
     mkdir -p /etc/haproxy
+    # Native senproxy (sen-turbo.sh) listens on 127.0.0.1:2444; legacy Python proxy on 444.
+    local ws_backend_port=444
+    [[ -f /etc/systemd/system/senproxy-ws.service ]] && ws_backend_port=2444
     cat > "$HAPROXY_CONFIG" <<EOF
 global
     log /dev/log local0
@@ -2812,6 +2822,7 @@ defaults
     option  dontlognull
     option  clitcpka
     option  srvtcpka
+    option  splice-auto
     maxconn 50000
     timeout connect 10s
     timeout client  24h
@@ -2882,11 +2893,11 @@ backend direct_ssh
 
 backend direct_sshp
     mode tcp
-    server ssh_server 127.0.0.1:444
+    server ssh_server 127.0.0.1:${ws_backend_port}
 
 backend direct_ssht
     mode tcp
-    server ssh_server 127.0.0.1:444
+    server ssh_server 127.0.0.1:${ws_backend_port}
 
 backend nginx_cleartext
     mode tcp
@@ -3262,6 +3273,12 @@ install_pyproxy() {
     echo -e "\n${C_GREEN}📝 Writing proxy script (Python 3)...${C_RESET}"
     _write_pyproxy_script
 
+    local proxy_exec="/usr/bin/python3 $PYPROXY_SCRIPT"
+    if [[ -x /usr/local/bin/senproxy ]] && /usr/local/bin/senproxy --version &>/dev/null; then
+        proxy_exec="/usr/local/bin/senproxy"
+        echo -e "${C_GREEN}⚡ Proxy natif senproxy détecté : utilisé à la place de Python.${C_RESET}"
+    fi
+
     echo -e "${C_GREEN}📝 Creating systemd services...${C_RESET}"
     cat > "$PYPROXY_SOCKS_SERVICE" <<EOF
 [Unit]
@@ -3271,9 +3288,10 @@ After=network.target
 [Service]
 User=root
 Type=simple
-ExecStart=/usr/bin/python3 $PYPROXY_SCRIPT -p $socks_port --response-code 200 --response-msg @Labokingfreesurf --default-host 0.0.0.0:22
+ExecStart=$proxy_exec -p $socks_port --response-code 200 --response-msg @Labokingfreesurf --default-host 0.0.0.0:22
 Restart=always
 RestartSec=2s
+LimitNOFILE=1048576
 
 [Install]
 WantedBy=default.target
@@ -3287,7 +3305,7 @@ After=network.target
 [Service]
 User=root
 Type=simple
-ExecStart=/usr/bin/python3 $PYPROXY_SCRIPT -p $ws_port --response-code 101 --response-msg @Labokingfreesurf --default-host 127.0.0.1:22
+ExecStart=$proxy_exec -p $ws_port --response-code 101 --response-msg @Labokingfreesurf --default-host 127.0.0.1:22
 Restart=always
 RestartSec=2s
 
@@ -4875,6 +4893,7 @@ traffic_monitor_menu() {
 }
 
 torrent_block_is_enabled() {
+    if iptables -S SEN_TORRENT 2>/dev/null | grep -q "BitTorrent"; then return 0; fi
     if iptables -L FORWARD | grep -q "ipp2p"; then return 0; fi
     if iptables -L OUTPUT | grep -q "BitTorrent"; then return 0; fi
     return 1
@@ -4887,24 +4906,21 @@ torrent_block_is_enabled() {
 torrent_block_enable() {
     echo -e "\n${C_BLUE}🛡️ Applying Anti-Torrent rules...${C_RESET}"
     _flush_torrent_rules
-    iptables -A FORWARD -m string --string "BitTorrent" --algo bm -j DROP
-    iptables -A FORWARD -m string --string "BitTorrent protocol" --algo bm -j DROP
-    iptables -A FORWARD -m string --string "peer_id=" --algo bm -j DROP
-    iptables -A FORWARD -m string --string ".torrent" --algo bm -j DROP
-    iptables -A FORWARD -m string --string "announce.php?passkey=" --algo bm -j DROP
-    iptables -A FORWARD -m string --string "torrent" --algo bm -j DROP
-    iptables -A FORWARD -m string --string "info_hash" --algo bm -j DROP
-    iptables -A FORWARD -m string --string "get_peers" --algo bm -j DROP
-    iptables -A FORWARD -m string --string "find_node" --algo bm -j DROP
-    iptables -A OUTPUT -m string --string "BitTorrent" --algo bm -j DROP
-    iptables -A OUTPUT -m string --string "BitTorrent protocol" --algo bm -j DROP
-    iptables -A OUTPUT -m string --string "peer_id=" --algo bm -j DROP
-    iptables -A OUTPUT -m string --string ".torrent" --algo bm -j DROP
-    iptables -A OUTPUT -m string --string "announce.php?passkey=" --algo bm -j DROP
-    iptables -A OUTPUT -m string --string "torrent" --algo bm -j DROP
-    iptables -A OUTPUT -m string --string "info_hash" --algo bm -j DROP
-    iptables -A OUTPUT -m string --string "get_peers" --algo bm -j DROP
-    iptables -A OUTPUT -m string --string "find_node" --algo bm -j DROP
+    # Dedicated chain: loopback traffic (HAProxy -> proxy -> sshd) is never scanned, and
+    # with connbytes only the first 256 KB of each connection (where torrent handshakes
+    # live) is inspected - the old per-packet scan of ALL traffic capped throughput.
+    sysctl -qw net.netfilter.nf_conntrack_acct=1 2>/dev/null || true
+    iptables -N SEN_TORRENT 2>/dev/null || iptables -F SEN_TORRENT
+    local k match=()
+    for k in "BitTorrent" "BitTorrent protocol" "peer_id=" ".torrent" "announce.php?passkey=" "torrent" "info_hash" "get_peers" "find_node"; do
+        iptables -A SEN_TORRENT -m string --string "$k" --algo bm -j DROP
+    done
+    if iptables -I SEN_TORRENT 1 -m connbytes --connbytes 0:262144 --connbytes-dir both --connbytes-mode bytes -j RETURN &>/dev/null; then
+        iptables -D SEN_TORRENT 1
+        match=(-m connbytes --connbytes 0:262144 --connbytes-dir both --connbytes-mode bytes)
+    fi
+    iptables -I OUTPUT 1 ! -o lo "${match[@]}" -j SEN_TORRENT
+    iptables -I FORWARD 1 "${match[@]}" -j SEN_TORRENT
     if dpkg -s iptables-persistent &>/dev/null; then
         netfilter-persistent save &>/dev/null
     fi
@@ -4955,6 +4971,16 @@ torrent_block_menu() {
 
 
 _flush_torrent_rules() {
+    # New-style dedicated chain
+    local chain chain_rule
+    for chain in OUTPUT FORWARD; do
+        while read -r chain_rule; do
+            [[ -n "$chain_rule" ]] && iptables ${chain_rule/-A /-D } 2>/dev/null
+        done < <(iptables -S "$chain" 2>/dev/null | grep -- '-j SEN_TORRENT')
+    done
+    iptables -F SEN_TORRENT 2>/dev/null
+    iptables -X SEN_TORRENT 2>/dev/null
+    # Legacy per-packet rules
     # Helper to remove rules containing specific strings
     # This is a bit brute-force but effective for this script's scope
     iptables -D FORWARD -m string --string "BitTorrent" --algo bm -j DROP 2>/dev/null

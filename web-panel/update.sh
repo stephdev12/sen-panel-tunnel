@@ -45,6 +45,11 @@ if [ -f "$ROOT_DIR/terminal-panel/menu.sh" ] && [ -x /usr/local/bin/menu ]; then
   echo "[OK] Composants runtime (limiter/keepalive/proxy) synchronisés"
 fi
 
+# Accélération du trafic : proxy natif senproxy (idempotent, sans coupure des clients)
+if [ -f "$ROOT_DIR/sen-turbo.sh" ]; then
+  bash "$ROOT_DIR/sen-turbo.sh" >/dev/null 2>&1 && echo "[OK] sen-turbo appliqué (senproxy natif)" || echo "[INFO] sen-turbo : voir 'bash $ROOT_DIR/sen-turbo.sh --status'"
+fi
+
 # Mise à jour de la commande CLI novaxpanel
 if [ -f "$SCRIPT_DIR/deploy/novaxpanel-cli.sh" ]; then
   sed -e "s|__PROJECT_DIR__|$SCRIPT_DIR|g" "$SCRIPT_DIR/deploy/novaxpanel-cli.sh" > /usr/local/bin/novaxpanel

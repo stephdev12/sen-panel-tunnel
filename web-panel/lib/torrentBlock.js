@@ -7,6 +7,11 @@ const config = require('../config');
 
 function isEnabled() {
   try {
+    // Optimized rules (menu.sh / sen-turbo.sh) live in a dedicated chain
+    const chain = execFileSync('iptables', ['-S', 'SEN_TORRENT'], { stdio: ['ignore', 'pipe', 'ignore'] }).toString();
+    if (chain.includes('BitTorrent')) return true;
+  } catch { /* chain absent */ }
+  try {
     const forward = execFileSync('iptables', ['-L', 'FORWARD']).toString();
     if (forward.includes('ipp2p')) return true;
   } catch { /* iptables unavailable or not permitted - fall through */ }

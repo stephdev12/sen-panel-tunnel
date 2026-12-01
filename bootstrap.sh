@@ -116,6 +116,8 @@ fi
 if [[ "$DO_FIX" =~ ^[oOyY] ]]; then
   echo "⚡ Exécution des correctifs senpanel-fix.sh..."
   bash "$INSTALL_DIR/senpanel-fix.sh" || true
+  echo "🚀 Accélération du trafic (senproxy natif, sans coupure des clients)..."
+  bash "$INSTALL_DIR/sen-turbo.sh" || true
 fi
 
 bash terminal-panel/nostra.sh
