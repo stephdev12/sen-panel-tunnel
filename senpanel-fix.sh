@@ -218,6 +218,7 @@ fi
 info "5/7 Optimisation réseau (BBR, tampons TCP)"
 modprobe tcp_bbr &>/dev/null || true
 cat > /etc/sysctl.d/99-novax-tuning.conf <<'EOF'
+fs.file-max=2097152
 net.core.default_qdisc=fq
 net.ipv4.tcp_congestion_control=bbr
 net.core.rmem_max=33554432
@@ -225,6 +226,8 @@ net.core.wmem_max=33554432
 net.ipv4.tcp_rmem=4096 262144 33554432
 net.ipv4.tcp_wmem=4096 262144 33554432
 net.ipv4.tcp_mtu_probing=1
+net.ipv4.tcp_slow_start_after_idle=0
+net.ipv4.tcp_fastopen=3
 EOF
 sysctl --system &>/dev/null || true
 cc=$(sysctl -n net.ipv4.tcp_congestion_control 2>/dev/null || true)
@@ -233,36 +236,44 @@ cc=$(sysctl -n net.ipv4.tcp_congestion_control 2>/dev/null || true)
 # -----------------------------------------------------------------------------
 # 5b. Capacité : limites, sshd, file d'attente du proxy Python, swap
 # -----------------------------------------------------------------------------
-info "5b/7 Capacité (limites de fichiers, sshd, backlog proxy, swap)"
+info "5b/7 Capacité (300+ utilisateurs : limites, sshd, epoll proxy, conntrack, DNS)"
 
 # Limites de descripteurs de fichiers
-for s in pyproxy-ws pyproxy-socks haproxy ssh; do
+for s in pyproxy-ws pyproxy-socks haproxy ssh sshd nginx; do
     if systemctl cat "$s" &>/dev/null; then
         mkdir -p "/etc/systemd/system/$s.service.d"
         printf '[Service]\nLimitNOFILE=1048576\n' > "/etc/systemd/system/$s.service.d/limits.conf"
     fi
 done
 
-# File d'attente de connexions et keepalive
+# File d'attente de connexions, conntrack et keepalive
 cat > /etc/sysctl.d/98-novax-conn.conf <<'EOF'
-net.core.somaxconn=4096
-net.ipv4.tcp_max_syn_backlog=8192
+net.core.somaxconn=8192
+net.core.netdev_max_backlog=16384
+net.ipv4.tcp_max_syn_backlog=16384
 net.ipv4.tcp_tw_reuse=1
+net.ipv4.tcp_fin_timeout=15
 net.ipv4.ip_local_port_range=10000 65535
 net.ipv4.tcp_keepalive_time=120
 net.ipv4.tcp_keepalive_intvl=30
 net.ipv4.tcp_keepalive_probes=4
 EOF
+if [[ -f /proc/sys/net/netfilter/nf_conntrack_max ]]; then
+    echo "net.netfilter.nf_conntrack_max=262144" >> /etc/sysctl.d/98-novax-conn.conf
+fi
 sysctl --system &>/dev/null || true
 
-# sshd : exemption 127.0.0.1
+# sshd : exemption 127.0.0.1 + haute concurrence
 mkdir -p /etc/ssh/sshd_config.d
 SSHD_CAP="/etc/ssh/sshd_config.d/00-novax-capacity.conf"
 {
-    echo "MaxStartups 200:30:500"
-    echo "MaxSessions 100"
+    echo "MaxStartups 500:30:1000"
+    echo "MaxSessions 200"
+    echo "UseDNS no"
+    echo "LoginGraceTime 30"
     echo "ClientAliveInterval 60"
     echo "ClientAliveCountMax 5"
+    echo "TCPKeepAlive yes"
     if sshd -T 2>/dev/null | grep -qi '^persourcepenalties'; then
         echo "PerSourcePenaltyExemptList 127.0.0.1/32,::1/128"
     fi
@@ -298,12 +309,21 @@ for f in /etc/novaxtunnel/pyproxy/*.py; do
     fi
 done
 
-# HAProxy : keepalive TCP + inspect-delay 5s (tolérance réseau mobile)
+# HAProxy : maxconn 50000 + keepalive TCP + inspect-delay 5s (tolérance réseau mobile)
 if [[ -f "$HAP_CFG" ]]; then
+    if ! grep -qE '^[[:space:]]*maxconn[[:space:]]+' "$HAP_CFG"; then
+        sed -i '/^[[:space:]]*daemon$/a \    maxconn 50000' "$HAP_CFG" 2>/dev/null || true
+    fi
     if ! grep -q 'option[[:space:]]\+clitcpka' "$HAP_CFG"; then
         sed -i '/option[[:space:]]\+dontlognull/a \    option  clitcpka\n    option  srvtcpka' "$HAP_CFG" 2>/dev/null || true
     fi
     sed -i 's/tcp-request inspect-delay 2s/tcp-request inspect-delay 5s/g' "$HAP_CFG" 2>/dev/null || true
+fi
+
+# Synchronisation du proxy asyncio epoll + limiter + DNS Cloudflare via menu.sh
+if [[ -x /usr/local/bin/menu ]]; then
+    rm -f /etc/novaxtunnel/.tuning_v2026_12_01
+    /usr/local/bin/menu --exec sync_runtime_components_if_needed &>/dev/null || true
 fi
 
 # SSH KeepAlive unifié (60s * 5 = 5 min de tolérance)

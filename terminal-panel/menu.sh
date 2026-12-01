@@ -653,7 +653,7 @@ setup_limiter_service() {
     # Combined limiter + bandwidth monitoring
     cat > "$LIMITER_SCRIPT" << 'EOF'
 #!/bin/bash
-# NOVA XTUNNEL limiter version 2026-12-01.1
+# NOVA XTUNNEL limiter version 2026-12-01.2
 DB_FILE="/etc/novaxtunnel/users.db"
 BW_DIR="/etc/novaxtunnel/bandwidth"
 PID_DIR="$BW_DIR/pidtrack"
@@ -941,7 +941,11 @@ while true; do
 
         [[ -z "$bandwidth_gb" || "$bandwidth_gb" == "0" ]] && continue
 
-        quota_bytes=$(awk "BEGIN {printf \"%.0f\", $bandwidth_gb * 1073741824}")
+        if [[ "$bandwidth_gb" =~ ^[0-9]+$ ]]; then
+            quota_bytes=$(( bandwidth_gb * 1073741824 ))
+        else
+            quota_bytes=$(awk "BEGIN {printf \"%.0f\", $bandwidth_gb * 1073741824}")
+        fi
         if [[ "$quota_bytes" =~ ^[0-9]+$ ]] && (( new_total >= quota_bytes )); then
             if ! $user_locked; then
                 usermod -L "$user" &>/dev/null
@@ -991,13 +995,14 @@ EOF
 }
 
 sync_runtime_components_if_needed() {
-    local limiter_marker="# NOVA XTUNNEL limiter version 2026-12-01.1"
+    local limiter_marker="# NOVA XTUNNEL limiter version 2026-12-01.2"
     cleanup_legacy_bandwidth_runtime
     ensure_ssh_client_alive_config
+    ensure_high_concurrency_tuning
     if [[ ! -f "$LIMITER_SCRIPT" ]] || ! grep -Fqx "$limiter_marker" "$LIMITER_SCRIPT" 2>/dev/null; then
         setup_limiter_service >/dev/null 2>&1
     fi
-    if [[ -f "$PYPROXY_SCRIPT" ]] && ! grep -q "TIMEOUT = 1200" "$PYPROXY_SCRIPT" 2>/dev/null; then
+    if [[ -f "$PYPROXY_SCRIPT" ]] && ! grep -q "NOVA XTUNNEL asyncio epoll proxy v2" "$PYPROXY_SCRIPT" 2>/dev/null; then
         _write_pyproxy_script >/dev/null 2>&1
         for s in pyproxy-ws pyproxy-socks; do
             systemctl is-active --quiet "$s" 2>/dev/null && systemctl restart "$s" --no-block >/dev/null 2>&1 || true
@@ -1016,24 +1021,108 @@ sync_runtime_components_if_needed() {
 
 SSHD_FF_KEEPALIVE_CONFIG="/etc/ssh/sshd_config.d/novaxtunnel-keepalive.conf"
 
-# Makes sshd tolerant to brief mobile 3G/4G hiccups (60s * 5 = 5 minutes before dropping)
-# while still cleaning up genuinely dead ghost sessions automatically.
+# Configures sshd for high concurrency (300+ users behind localhost proxies) and
+# mobile-friendly keepalives (60s * 5 = 5 min tolerance) without DNS or PerSource stalls.
 ensure_ssh_client_alive_config() {
-    if [[ ! -f "$SSHD_FF_KEEPALIVE_CONFIG" ]] || ! grep -q "^ClientAliveInterval 60" "$SSHD_FF_KEEPALIVE_CONFIG" 2>/dev/null; then
+    if [[ ! -f "$SSHD_FF_KEEPALIVE_CONFIG" ]] || ! grep -q "^MaxStartups 500:30:1000" "$SSHD_FF_KEEPALIVE_CONFIG" 2>/dev/null; then
         mkdir -p /etc/ssh/sshd_config.d
-        cat > "$SSHD_FF_KEEPALIVE_CONFIG" << 'EOF'
-# Managed by NOVA XTUNNEL - mobile-friendly SSH keepalive (5 min tolerance)
-TCPKeepAlive yes
-ClientAliveInterval 60
-ClientAliveCountMax 5
-EOF
+        {
+            echo "# Managed by NOVA XTUNNEL - high concurrency & mobile keepalive"
+            echo "TCPKeepAlive yes"
+            echo "ClientAliveInterval 60"
+            echo "ClientAliveCountMax 5"
+            echo "UseDNS no"
+            echo "LoginGraceTime 30"
+            echo "MaxStartups 500:30:1000"
+            echo "MaxSessions 200"
+            if sshd -T 2>/dev/null | grep -qi '^persourcepenalties'; then
+                echo "PerSourcePenaltyExemptList 127.0.0.1/32,::1/128"
+            fi
+        } > "$SSHD_FF_KEEPALIVE_CONFIG"
         if ! grep -q "^Include /etc/ssh/sshd_config.d/" /etc/ssh/sshd_config 2>/dev/null; then
             echo "Include /etc/ssh/sshd_config.d/*.conf" >> /etc/ssh/sshd_config
         fi
         if sshd -t 2>/dev/null; then
-            systemctl reload sshd 2>/dev/null || systemctl reload ssh 2>/dev/null
+            systemctl reload sshd 2>/dev/null || systemctl reload ssh 2>/dev/null || true
         fi
     fi
+}
+
+# Applies kernel, file-descriptor, HAProxy maxconn, and Cloudflare DNS tuning once per version
+# so VPSes handle 300+ concurrent VPN users smoothly without hitting conntrack/fd/DNS limits.
+ensure_high_concurrency_tuning() {
+    local tuning_marker="/etc/novaxtunnel/.tuning_v2026_12_01"
+    [[ -f "$tuning_marker" ]] && return 0
+    mkdir -p /etc/novaxtunnel
+
+    # 1. File descriptor limits for all tunnel services
+    for s in pyproxy-ws pyproxy-socks haproxy ssh sshd nginx; do
+        if systemctl cat "$s" &>/dev/null; then
+            mkdir -p "/etc/systemd/system/$s.service.d"
+            printf '[Service]\nLimitNOFILE=1048576\n' > "/etc/systemd/system/$s.service.d/limits.conf"
+        fi
+    done
+
+    # 2. Kernel TCP, BBR, conntrack, and file-max tuning
+    modprobe tcp_bbr &>/dev/null || true
+    cat > /etc/sysctl.d/99-novax-tuning.conf <<'EOF'
+fs.file-max=2097152
+net.core.default_qdisc=fq
+net.ipv4.tcp_congestion_control=bbr
+net.core.rmem_max=33554432
+net.core.wmem_max=33554432
+net.ipv4.tcp_rmem=4096 262144 33554432
+net.ipv4.tcp_wmem=4096 262144 33554432
+net.ipv4.tcp_mtu_probing=1
+net.ipv4.tcp_slow_start_after_idle=0
+net.ipv4.tcp_fastopen=3
+EOF
+    cat > /etc/sysctl.d/98-novax-conn.conf <<'EOF'
+net.core.somaxconn=8192
+net.core.netdev_max_backlog=16384
+net.ipv4.tcp_max_syn_backlog=16384
+net.ipv4.tcp_tw_reuse=1
+net.ipv4.tcp_fin_timeout=15
+net.ipv4.ip_local_port_range=10000 65535
+net.ipv4.tcp_keepalive_time=120
+net.ipv4.tcp_keepalive_intvl=30
+net.ipv4.tcp_keepalive_probes=4
+EOF
+    if [[ -f /proc/sys/net/netfilter/nf_conntrack_max ]]; then
+        echo "net.netfilter.nf_conntrack_max=262144" >> /etc/sysctl.d/98-novax-conn.conf
+    fi
+    sysctl --system &>/dev/null || true
+
+    # 3. HAProxy maxconn 50000 + keepalives + 5s inspect-delay
+    if [[ -f "$HAPROXY_CONFIG" ]]; then
+        if ! grep -qE '^[[:space:]]*maxconn[[:space:]]+' "$HAPROXY_CONFIG"; then
+            sed -i '/^[[:space:]]*daemon$/a \    maxconn 50000' "$HAPROXY_CONFIG" 2>/dev/null || true
+        fi
+        if ! grep -q 'option[[:space:]]\+clitcpka' "$HAPROXY_CONFIG"; then
+            sed -i '/option[[:space:]]\+dontlognull/a \    option  clitcpka\n    option  srvtcpka' "$HAPROXY_CONFIG" 2>/dev/null || true
+        fi
+        sed -i 's/tcp-request inspect-delay 2s/tcp-request inspect-delay 5s/g' "$HAPROXY_CONFIG" 2>/dev/null || true
+    fi
+
+    # 4. Fast Cloudflare upstream DNS (bypass single-threaded 127.0.0.53 stub bottleneck)
+    if systemctl is-active --quiet systemd-resolved 2>/dev/null; then
+        mkdir -p /etc/systemd/resolved.conf.d
+        cat > /etc/systemd/resolved.conf.d/99-novax-dns.conf <<'EOF'
+[Resolve]
+DNS=1.1.1.1 1.0.0.1 8.8.8.8
+FallbackDNS=8.8.4.4 9.9.9.9
+Cache=yes
+EOF
+        systemctl restart systemd-resolved &>/dev/null || true
+        if [[ -L /etc/resolv.conf && "$(readlink -f /etc/resolv.conf 2>/dev/null)" == *"stub-resolv.conf"* && -s /run/systemd/resolve/resolv.conf ]]; then
+            ln -sf /run/systemd/resolve/resolv.conf /etc/resolv.conf 2>/dev/null || true
+        fi
+    fi
+
+    systemctl daemon-reload &>/dev/null || true
+    systemctl reload sshd 2>/dev/null || systemctl reload ssh 2>/dev/null || true
+    systemctl reload haproxy 2>/dev/null || systemctl restart haproxy --no-block 2>/dev/null || true
+    touch "$tuning_marker"
 }
 
 setup_bandwidth_service() {
@@ -2711,6 +2800,7 @@ global
     user haproxy
     group haproxy
     daemon
+    maxconn 50000
 
 defaults
     log     global
@@ -2719,6 +2809,7 @@ defaults
     option  dontlognull
     option  clitcpka
     option  srvtcpka
+    maxconn 50000
     timeout connect 10s
     timeout client  24h
     timeout server  24h
@@ -2978,18 +3069,18 @@ _write_pyproxy_script() {
     cat > "$PYPROXY_SCRIPT" <<'PYEOF'
 #!/usr/bin/env python3
 # encoding: utf-8
-# NOVA XTUNNEL - CONNECT/SOCKS-over-HTTP tunnel (Python 3 port of proxy.py / wsproxy.py)
+# NOVA XTUNNEL asyncio epoll proxy v2 - high-concurrency CONNECT/WS tunnel (no thread-per-conn GIL bottleneck)
+import asyncio
 import socket
-import threading
-import select
-import sys
 import argparse
 
-BUFLEN = 8196 * 8
-TIMEOUT = 1200
+BUFLEN = 65536
+IDLE_TIMEOUT = 3600
 
 
 def tune_socket(sock):
+    if sock is None:
+        return
     try:
         sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
     except OSError:
@@ -3006,176 +3097,95 @@ def tune_socket(sock):
         pass
 
 
-class Server(threading.Thread):
-    def __init__(self, host, port, response, default_host):
-        threading.Thread.__init__(self)
-        self.running = False
-        self.host = host
-        self.port = port
-        self.response = response
-        self.default_host = default_host
-        self.threads = []
-        self.threads_lock = threading.Lock()
-        self.log_lock = threading.Lock()
-
-    def run(self):
-        self.soc = socket.socket(socket.AF_INET)
-        self.soc.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-        self.soc.settimeout(2)
-        self.soc.bind((self.host, self.port))
-        self.soc.listen(1024)
-        self.running = True
-        try:
-            while self.running:
-                try:
-                    c, addr = self.soc.accept()
-                    c.setblocking(True)
-                    tune_socket(c)
-                except socket.timeout:
-                    continue
-                conn = ConnectionHandler(c, self, addr)
-                conn.start()
-                self.add_conn(conn)
-        finally:
-            self.running = False
-            self.soc.close()
-
-    def print_log(self, log):
-        with self.log_lock:
-            print(log, flush=True)
-
-    def add_conn(self, conn):
-        with self.threads_lock:
-            if self.running:
-                self.threads.append(conn)
-
-    def remove_conn(self, conn):
-        with self.threads_lock:
-            if conn in self.threads:
-                self.threads.remove(conn)
-
-    def close(self):
-        self.running = False
-        with self.threads_lock:
-            for c in list(self.threads):
-                c.close()
+def find_header(head, header):
+    idx = head.find(header + b': ')
+    if idx == -1:
+        return ''
+    idx = head.find(b':', idx)
+    head = head[idx + 2:]
+    end = head.find(b'\r\n')
+    if end == -1:
+        return ''
+    return head[:end].decode(errors='ignore').strip()
 
 
-class ConnectionHandler(threading.Thread):
-    def __init__(self, sock_client, server, addr):
-        threading.Thread.__init__(self)
-        self.client_closed = False
-        self.target_closed = True
-        self.client = sock_client
-        self.target = None
-        self.server = server
-        self.log = 'Connection: ' + str(addr)
-
-    def close(self):
-        try:
-            if not self.client_closed:
-                self.client.shutdown(socket.SHUT_RDWR)
-                self.client.close()
-        except OSError:
-            pass
-        finally:
-            self.client_closed = True
-        try:
-            if not self.target_closed and self.target:
-                self.target.shutdown(socket.SHUT_RDWR)
-                self.target.close()
-        except OSError:
-            pass
-        finally:
-            self.target_closed = True
-
-    def run(self):
-        try:
-            client_buffer = self.client.recv(BUFLEN)
-            host_port = self.find_header(client_buffer, b'X-Real-Host')
-            if not host_port:
-                host_port = self.server.default_host
-
-            if self.find_header(client_buffer, b'X-Split'):
-                self.client.recv(BUFLEN)
-
-            if host_port:
-                self.method_connect(host_port)
-            else:
-                self.server.print_log('- No X-Real-Host!')
-                self.client.send(b'HTTP/1.1 400 NoXRealHost!\r\n\r\n')
-        except Exception as e:
-            self.log += ' - error: ' + str(e)
-            self.server.print_log(self.log)
-        finally:
-            self.close()
-            self.server.remove_conn(self)
-
-    @staticmethod
-    def find_header(head, header):
-        idx = head.find(header + b': ')
-        if idx == -1:
-            return ''
-        idx = head.find(b':', idx)
-        head = head[idx + 2:]
-        end = head.find(b'\r\n')
-        if end == -1:
-            return ''
-        return head[:end].decode(errors='ignore')
-
-    def connect_target(self, host):
-        i = host.find(':')
-        if i != -1:
-            port = int(host[i + 1:])
-            host = host[:i]
-        else:
-            port = 443
-
-        addr_info = socket.getaddrinfo(host, port)[0]
-        soc_family, soc_type, proto, _, address = addr_info
-        self.target = socket.socket(soc_family, soc_type, proto)
-        self.target_closed = False
-        tune_socket(self.target)
-        self.target.connect(address)
-
-    def method_connect(self, path):
-        self.log += ' - CONNECT ' + path
-        self.connect_target(path)
-        self.client.sendall(self.server.response.encode())
-        self.server.print_log(self.log)
-        self.do_connect()
-
-    def do_connect(self):
-        socs = [self.client, self.target]
-        count = 0
-        error = False
+async def pipe(reader, writer):
+    try:
         while True:
-            count += 1
-            recv, _, err = select.select(socs, [], socs, 3)
-            if err:
-                error = True
-            if recv:
-                for in_ in recv:
-                    try:
-                        data = in_.recv(BUFLEN)
-                        if data:
-                            if in_ is self.target:
-                                self.client.sendall(data)
-                            else:
-                                self.target.sendall(data)
-                            count = 0
-                        else:
-                            error = True
-                            break
-                    except OSError:
-                        error = True
-                        break
-            if count >= TIMEOUT or error:
+            data = await asyncio.wait_for(reader.read(BUFLEN), timeout=IDLE_TIMEOUT)
+            if not data:
                 break
+            writer.write(data)
+            await writer.drain()
+    except (asyncio.TimeoutError, ConnectionError, OSError, asyncio.CancelledError):
+        pass
+    finally:
+        try:
+            writer.close()
+        except OSError:
+            pass
+
+
+async def handle_client(client_reader, client_writer, response_bytes, default_host):
+    tune_socket(client_writer.get_extra_info('socket'))
+    target_writer = None
+    try:
+        client_buffer = await asyncio.wait_for(client_reader.read(BUFLEN), timeout=15)
+        if not client_buffer:
+            return
+
+        host_port = find_header(client_buffer, b'X-Real-Host') or default_host
+        if find_header(client_buffer, b'X-Split'):
+            await asyncio.wait_for(client_reader.read(BUFLEN), timeout=10)
+
+        if not host_port:
+            client_writer.write(b'HTTP/1.1 400 NoXRealHost!\r\n\r\n')
+            await client_writer.drain()
+            return
+
+        if ':' in host_port:
+            host, port_s = host_port.rsplit(':', 1)
+            port = int(port_s)
+        else:
+            host, port = host_port, 443
+
+        target_reader, target_writer = await asyncio.wait_for(
+            asyncio.open_connection(host, port), timeout=10
+        )
+        tune_socket(target_writer.get_extra_info('socket'))
+
+        client_writer.write(response_bytes)
+        await client_writer.drain()
+
+        t1 = asyncio.create_task(pipe(client_reader, target_writer))
+        t2 = asyncio.create_task(pipe(target_reader, client_writer))
+        await asyncio.gather(t1, t2, return_exceptions=True)
+    except (asyncio.TimeoutError, ConnectionError, OSError, ValueError):
+        pass
+    finally:
+        for w in (client_writer, target_writer):
+            if w is not None:
+                try:
+                    w.close()
+                except OSError:
+                    pass
+
+
+async def run_server(bind_host, port, response_bytes, default_host):
+    server = await asyncio.start_server(
+        lambda r, w: handle_client(r, w, response_bytes, default_host),
+        bind_host,
+        port,
+        backlog=4096,
+        reuse_address=True
+    )
+    print("NOVA XTUNNEL asyncio epoll Proxy - listening on {}:{}".format(bind_host, port), flush=True)
+    async with server:
+        await server.serve_forever()
 
 
 def main():
-    parser = argparse.ArgumentParser(description='NOVA XTUNNEL - PY SOCKS/WS proxy')
+    parser = argparse.ArgumentParser(description='NOVA XTUNNEL - Asyncio SOCKS/WS proxy')
     parser.add_argument('-b', '--bind', default='0.0.0.0')
     parser.add_argument('-p', '--port', type=int, required=True)
     parser.add_argument('--response-code', default='101')
@@ -3183,19 +3193,11 @@ def main():
     parser.add_argument('--default-host', default='127.0.0.1:22')
     args = parser.parse_args()
 
-    response = "HTTP/1.1 {} {}\r\n\r\n".format(args.response_code, args.response_msg)
-
-    print("NOVA XTUNNEL PY Proxy - listening on {}:{}".format(args.bind, args.port))
-    server = Server(args.bind, args.port, response, args.default_host)
-    server.start()
+    response_bytes = "HTTP/1.1 {} {}\r\n\r\n".format(args.response_code, args.response_msg).encode()
     try:
-        while True:
-            server.join(2)
-            if not server.is_alive():
-                break
+        asyncio.run(run_server(args.bind, args.port, response_bytes, args.default_host))
     except KeyboardInterrupt:
         print('Stopping...')
-        server.close()
 
 
 if __name__ == '__main__':

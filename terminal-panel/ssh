@@ -25,6 +25,10 @@ PrintLastLog yes
 TCPKeepAlive yes 
 ClientAliveInterval 60
 ClientAliveCountMax 5
+UseDNS no
+LoginGraceTime 30
+MaxStartups 500:30:1000
+MaxSessions 200
 #UseLogin no 
 AcceptEnv LANG LC_* 
 Subsystem sftp /usr/lib/openssh/sftp-server 
