@@ -2,38 +2,29 @@ const db = require('../db/database');
 const clientsLib = require('../lib/clients');
 const audit = require('../lib/audit');
 const quota = require('../lib/quota');
+const system = require('../lib/system');
+const expiry = require('../lib/expiry');
 
 const SYSTEM_ACTOR = { type: 'system', name: 'système (expiration)' };
 const QUOTA_ACTOR = { type: 'system', name: 'système (quota)' };
 
-function today() {
-  return new Date().toISOString().slice(0, 10);
-}
-
-/** Returns true if expiryDateStr (YYYY-MM-DD or YYYY-MM-DDTHH:MM) is in the past */
-function isExpiredNow(expiryDateStr) {
-  if (!expiryDateStr) return false;
-  // new Date() handles both "YYYY-MM-DD" (treated as UTC midnight) and
-  // "YYYY-MM-DDTHH:MM" (treated as local time by most engines — good enough here)
-  const exp = new Date(expiryDateStr);
-  if (isNaN(exp.getTime())) return false;
-  return exp < new Date();
-}
-
 function runEnforcement() {
-  const t = today();
+  // Repair any legacy users.db rows broken by ':' in datetime-local expiry strings
+  system.healUsersDb();
 
-  // --- 1. Reseller-level expiry and real quota cascade ---
+  // --- 1. Reseller-level expiry and simple-client quota cascade (Surfeo excluded) ---
   const resellers = db.prepare('SELECT * FROM resellers').all();
   for (const reseller of resellers) {
-    const isExpired = reseller.expiry_date && isExpiredNow(reseller.expiry_date);
+    const isExpired = expiry.isExpired(reseller.expiry_date);
     let isQuotaExhausted = false;
     let stats = null;
 
-    if (reseller.data_quota_gb != null) {
+    if (reseller.data_quota_gb != null || reseller.surfeo_quota_gb != null) {
       try {
         stats = quota.getResellerStats(reseller);
-        isQuotaExhausted = stats.consumedTotalGb >= reseller.data_quota_gb;
+        if (reseller.data_quota_gb != null) {
+          isQuotaExhausted = stats.consumedTotalGb >= reseller.data_quota_gb;
+        }
       } catch {}
     }
 
@@ -42,7 +33,7 @@ function runEnforcement() {
     if (shouldLock && reseller.status === 'active') {
       const reason = isExpired 
         ? `compte expiré le ${reseller.expiry_date}` 
-        : `quota de données atteint (${stats.consumedTotalGb.toFixed(2)} / ${reseller.data_quota_gb} Go)`;
+        : `quota de données simple atteint (${stats.consumedTotalGb.toFixed(2)} / ${reseller.data_quota_gb} Go)`;
 
       db.prepare(`UPDATE resellers SET status = 'locked_expired' WHERE id = ?`).run(reseller.id);
       audit.log('system', 'système (enforcement)', 'reseller_lock_expired',
@@ -69,12 +60,39 @@ function runEnforcement() {
         } catch (e) { console.error('Erreur déverrouillage client', c.id, e.message); }
       }
     }
+
+    // --- 1b. Reseller-level Surfeo quota enforcement (strictly isolated from simple clients) ---
+    if (reseller.surfeo_quota_gb != null && stats) {
+      const surfeoExhausted = stats.surfeoConsumedTotalGb >= reseller.surfeo_quota_gb;
+      if (surfeoExhausted) {
+        const activeSurfeo = db.prepare(`SELECT * FROM app_accounts WHERE reseller_id = ? AND state = 'active'`).all(reseller.id);
+        for (const a of activeSurfeo) {
+          try {
+            system.lockSshUser(a.username);
+            db.prepare(`UPDATE app_accounts SET state = 'quota_exhausted' WHERE id = ?`).run(a.id);
+          } catch (e) { console.error('Erreur verrouillage Surfeo', a.id, e.message); }
+        }
+      } else {
+        const pausedSurfeo = db.prepare(`SELECT * FROM app_accounts WHERE reseller_id = ? AND state = 'quota_exhausted'`).all(reseller.id);
+        for (const a of pausedSurfeo) {
+          const ownQuota = parseFloat(a.quota_gb) || 0;
+          const ownUsedGb = system.readSshUsageBytes(a.username) / Math.pow(1024, 3);
+          const ownOver = ownQuota > 0 && ownUsedGb >= ownQuota;
+          if (!ownOver && !expiry.isExpired(a.expiry_date)) {
+            try {
+              system.unlockSshUser(a.username);
+              db.prepare(`UPDATE app_accounts SET state = 'active' WHERE id = ?`).run(a.id);
+            } catch (e) { console.error('Erreur déverrouillage Surfeo', a.id, e.message); }
+          }
+        }
+      }
+    }
   }
 
   // --- 2. Client-level individual expiry (independent of reseller status) ---
   const activeClients = db.prepare(`SELECT * FROM clients WHERE deleted = 0 AND status = 'active'`).all();
   for (const c of activeClients) {
-    if (c.expiry_date && isExpiredNow(c.expiry_date)) {
+    if (expiry.isExpired(c.expiry_date)) {
       try {
         clientsLib.lockClient(c.id, SYSTEM_ACTOR);
         db.prepare(`UPDATE clients SET status = 'locked_expired' WHERE id = ?`).run(c.id);

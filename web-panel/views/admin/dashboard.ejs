@@ -102,8 +102,8 @@
                 <% } %>
               </td>
               <td>
-                <span class="mono" style="font-weight:600; color:var(--accent);"><%= r.max_surfeo_users || 0 %> cptes</span>
-                <span class="dim">(<%= r.surfeo_quota_gb ? r.surfeo_quota_gb + ' Go' : 'Illimité' %>)</span>
+                <span class="mono" style="font-weight:600; color:var(--accent);"><%= r.stats.surfeoAccountCount || 0 %> / <%= r.max_surfeo_users != null ? r.max_surfeo_users : 5 %> cptes</span>
+                <div class="dim mono" style="font-size:11.5px;"><%= fmtData(r.stats.surfeoConsumedTotalGb || 0) %> / <%= r.surfeo_quota_gb != null ? fmtData(r.surfeo_quota_gb) : t('common.unlimited') %></div>
               </td>
               <td class="mono dim"><%= r.stats.lockedClientCount %> / <%= r.stats.expiredClientCount %></td>
               <td class="mono dim"><%= r.expiry_date || t('common.never') %></td>

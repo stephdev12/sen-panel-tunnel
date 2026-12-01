@@ -119,6 +119,13 @@ cmd_update() {
     sed -e "s|__PROJECT_DIR__|$PROJECT_DIR|g" "$PROJECT_DIR/deploy/novaxpanel-cli.sh" > /usr/local/bin/novaxpanel
     chmod +x /usr/local/bin/novaxpanel
   fi
+  local root_repo
+  root_repo="$(dirname "$PROJECT_DIR")"
+  if [[ -f "$root_repo/terminal-panel/menu.sh" && -x /usr/local/bin/menu ]]; then
+    cp "$root_repo/terminal-panel/menu.sh" /usr/local/bin/menu
+    chmod +x /usr/local/bin/menu
+    /usr/local/bin/menu --exec sync_runtime_components_if_needed >/dev/null 2>&1 || true
+  fi
   restart_panel
   sep_short
 }

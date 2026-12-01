@@ -1,6 +1,7 @@
 const fs = require('fs');
 const { execFileSync } = require('child_process');
 const config = require('../config');
+const expiry = require('./expiry');
 
 // Accepts upper AND lower case letters (Linux itself is case-sensitive on usernames;
 // only login.defs/useradd's default POSIX check rejected uppercase, which is worked
@@ -36,13 +37,39 @@ function ensureGroup() {
 
 // ---- users.db (colon-separated: username:password:expire_date:conn_limit:bandwidth_gb) ----
 
+function parseUsersDbLine(line) {
+  const parts = line.split(':');
+  // Heal/parse lines where datetime-local ("YYYY-MM-DDTHH:MM") introduced an extra ':'
+  if (parts.length === 6 && /^\d{4}-\d{2}-\d{2}[T ]\d{2}$/.test(parts[2]) && /^\d{2}$/.test(parts[3])) {
+    return {
+      username: parts[0],
+      password: parts[1],
+      expireDate: `${parts[2]}:${parts[3]}`,
+      connLimit: parts[4],
+      bandwidthGb: parts[5],
+      _corruptedColon: true
+    };
+  }
+  const [username, password, rawExpire, connLimit, bandwidthGb] = parts;
+  return {
+    username,
+    password,
+    expireDate: expiry.normalizeExpiryStr(rawExpire),
+    connLimit,
+    bandwidthGb,
+    _corruptedColon: false
+  };
+}
+
+function serializeUsersDbLine(e) {
+  const safeExpire = expiry.toUsersDbValue(e.expireDate);
+  return `${e.username}:${e.password}:${safeExpire}:${e.connLimit}:${e.bandwidthGb}`;
+}
+
 function readUsersDb() {
   ensureDirs();
   const raw = fs.readFileSync(config.SSH_USERS_DB, 'utf8');
-  return raw.split('\n').filter(Boolean).map((line) => {
-    const [username, password, expireDate, connLimit, bandwidthGb] = line.split(':');
-    return { username, password, expireDate, connLimit, bandwidthGb };
-  });
+  return raw.split('\n').filter(Boolean).map(parseUsersDbLine);
 }
 
 function writeUsersDbLine(entry) {
@@ -50,7 +77,7 @@ function writeUsersDbLine(entry) {
   const lines = readUsersDb().filter((e) => e.username !== entry.username);
   lines.push(entry);
   const content = lines
-    .map((e) => `${e.username}:${e.password}:${e.expireDate}:${e.connLimit}:${e.bandwidthGb}`)
+    .map(serializeUsersDbLine)
     .join('\n') + (lines.length ? '\n' : '');
   fs.writeFileSync(config.SSH_USERS_DB, content);
 }
@@ -58,9 +85,25 @@ function writeUsersDbLine(entry) {
 function removeUsersDbLine(username) {
   const lines = readUsersDb().filter((e) => e.username !== username);
   const content = lines
-    .map((e) => `${e.username}:${e.password}:${e.expireDate}:${e.connLimit}:${e.bandwidthGb}`)
+    .map(serializeUsersDbLine)
     .join('\n') + (lines.length ? '\n' : '');
   fs.writeFileSync(config.SSH_USERS_DB, content);
+}
+
+/** Repair any existing users.db lines whose datetime-local colon broke the 5-column format */
+function healUsersDb() {
+  try {
+    if (!fs.existsSync(config.SSH_USERS_DB)) return 0;
+    const raw = fs.readFileSync(config.SSH_USERS_DB, 'utf8');
+    const parsed = raw.split('\n').filter(Boolean).map(parseUsersDbLine);
+    const corrupted = parsed.filter((e) => e._corruptedColon);
+    if (corrupted.length === 0) return 0;
+    const content = parsed.map(serializeUsersDbLine).join('\n') + (parsed.length ? '\n' : '');
+    fs.writeFileSync(config.SSH_USERS_DB, content);
+    return corrupted.length;
+  } catch {
+    return 0;
+  }
 }
 
 function sshUserExistsOnSystem(username) {
@@ -109,8 +152,8 @@ function createSshUser({ username, password, expiryDate, maxConnections, quotaGb
   execFileSync('usermod', ['-aG', config.FF_USERS_GROUP, username]);
   execFileSync('chpasswd', { input: `${username}:${finalPassword}\n` });
   if (expire) {
-    const chageDate = expire.slice(0, 10);
-    execFileSync('chage', ['-E', chageDate, username]);
+    const chageDate = expiry.toChageDate(expire);
+    if (chageDate) execFileSync('chage', ['-E', chageDate, username]);
   }
 
   writeUsersDbLine({
@@ -155,8 +198,8 @@ function renewSshUser(username, newExpiryDate, newMaxConnections, newQuotaGb) {
     // NEVER used to mean "leave unchanged" (the only caller, editClient, always passes an
     // explicit value, since the edit form always submits the expiry field). `chage -E -1`
     // is the standard way to remove an account expiration date entirely.
-    const chageDate = newExpiryDate ? newExpiryDate.slice(0, 10) : '-1';
-    execFileSync('chage', ['-E', chageDate, username]);
+    const chageDate = newExpiryDate ? expiry.toChageDate(newExpiryDate) : '-1';
+    execFileSync('chage', ['-E', chageDate || '-1', username]);
   }
   const entries = readUsersDb();
   const existing = entries.find((e) => e.username === username);
@@ -327,6 +370,8 @@ module.exports = {
   renewSshUser,
   getSshPassword,
   changeSshPassword,
+  readUsersDb,
+  healUsersDb,
   getOnlineSshCounts,
   readSshUsageBytes,
   resetSshUsage

@@ -11,6 +11,7 @@ const config = require('../config');
 const db = require('../db/database');
 const system = require('../lib/system');
 const trafficMonitor = require('../lib/trafficMonitor');
+const expiry = require('../lib/expiry');
 
 const router = express.Router();
 
@@ -66,9 +67,8 @@ function fmtBytes(b) {
 
 /** Relative time remaining from now to an ISO date/datetime string */
 function timeRemaining(expiryStr) {
-  if (!expiryStr) return null;
-  const exp = new Date(expiryStr);
-  if (isNaN(exp.getTime())) return null;
+  const exp = expiry.parseExpiryDate(expiryStr);
+  if (!exp) return null;
   const diffMs = exp.getTime() - Date.now();
   if (diffMs <= 0) return 'Expiré';
   const diffSec = Math.floor(diffMs / 1000);
@@ -135,7 +135,7 @@ router.get('/:token', (req, res) => {
     const history14    = getLast14Days(normalClient.identifier);
     const maxDayBytes  = Math.max(...history14.map(d => d.bytes), 1);
     const timeLeft     = timeRemaining(normalClient.expiry_date);
-    const isExpired    = normalClient.expiry_date && new Date(normalClient.expiry_date) < new Date();
+    const isExpired    = expiry.isExpired(normalClient.expiry_date);
 
     return res.render('client_status', {
       error: null,
@@ -180,7 +180,7 @@ router.get('/:token', (req, res) => {
   const history14    = getLast14Days(account.username);
   const maxDayBytes  = Math.max(...history14.map(d => d.bytes), 1);
   const timeLeft     = timeRemaining(account.expiry_date);
-  const isExpired    = account.expiry_date && new Date(account.expiry_date) < new Date();
+  const isExpired    = expiry.isExpired(account.expiry_date);
 
   return res.render('client_status', {
     error: null,

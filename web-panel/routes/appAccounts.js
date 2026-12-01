@@ -9,6 +9,7 @@ const { validateDeviceId, formatDeviceId } = require('../lib/crockford');
 const { createActivationKey } = require('../lib/activationKey');
 const { requireAdmin } = require('../middleware/auth');
 const audit = require('../lib/audit');
+const expiry = require('../lib/expiry');
 
 const router = express.Router();
 router.use(requireAdmin);
@@ -103,13 +104,11 @@ router.post('/create', (req, res) => {
     }
 
     // Create system / users.db entry for SSH
-    // datetime-local sends "YYYY-MM-DDTHH:MM" — chage only understands YYYY-MM-DD
-    const expiryDateForSystem = expiry_date ? expiry_date.slice(0, 10) : '';
     const finalPassword = password && password.trim() ? password.trim() : system.randomPassword(16);
     system.createSshUser({
       username,
       password: finalPassword,
-      expiryDate: expiryDateForSystem,
+      expiryDate: expiry_date || '',
       maxConnections: parseInt(max_connections, 10) || maxDev,
       quotaGb: quota_gb === '' ? null : parseFloat(quota_gb)
     });
@@ -184,8 +183,7 @@ router.post('/:id/reset-traffic', (req, res) => {
     system.resetSshUsage(account.username);
     try { system.unlockSshUser(account.username); } catch {}
 
-    const today = new Date().toISOString().slice(0, 10);
-    const isDateExpired = account.expiry_date && new Date(account.expiry_date) < new Date();
+    const isDateExpired = expiry.isExpired(account.expiry_date);
     if ((account.state === 'expired' || account.state === 'quota_exceeded') && !isDateExpired) {
       db.prepare("UPDATE app_accounts SET state = 'active' WHERE id = ?").run(id);
     }

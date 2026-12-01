@@ -4,6 +4,7 @@ const system = require('./system');
 const zivpn = require('./zivpn');
 const quota = require('./quota');
 const audit = require('./audit');
+const expiry = require('./expiry');
 
 const SYSTEM_ACTOR = { type: 'system', name: 'system' };
 
@@ -137,7 +138,7 @@ function resetClientUsage(clientId, actor) {
   system.resetSshUsage(client.identifier);
   try { system.unlockSshUser(client.identifier); } catch {}
 
-  const isDateExpired = client.expiry_date && new Date(client.expiry_date) < new Date();
+  const isDateExpired = expiry.isExpired(client.expiry_date);
   if (client.status === 'locked_expired' && !isDateExpired) {
     db.prepare("UPDATE clients SET status = 'active' WHERE id = ?").run(client.id);
   }
@@ -170,7 +171,7 @@ function editClient(clientId, input, actor) {
     zivpn.editMeta(client.identifier, { expires: newExpiry || 'never', quotaGb: newQuotaGb });
   }
 
-  const stillExpiredByDate = newExpiry && new Date(newExpiry) < new Date();
+  const stillExpiredByDate = expiry.isExpired(newExpiry);
   // The client's consumed usage doesn't change from this edit itself (only the quota
   // ceiling / expiry date do), so re-check it against the NEW quota to decide whether a
   // client that had been auto-locked for hitting its data quota is still over it after

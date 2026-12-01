@@ -7,6 +7,7 @@ const audit = require('../lib/audit');
 const connectionInfo = require('../lib/connectionInfo');
 const config = require('../config');
 const system = require('../lib/system');
+const expiry = require('../lib/expiry');
 const { requireAdmin } = require('../middleware/auth');
 
 const router = express.Router();
@@ -53,10 +54,9 @@ router.post('/users/:username/reset-quota', (req, res) => {
     system.resetSshUsage(username);
     try { system.unlockSshUser(username); } catch {}
 
-    const today = new Date().toISOString().slice(0, 10);
     const client = db.prepare('SELECT * FROM clients WHERE identifier = ? AND deleted = 0').get(username);
     if (client) {
-      const isDateExpired = client.expiry_date && client.expiry_date < today;
+      const isDateExpired = expiry.isExpired(client.expiry_date);
       if (client.status === 'locked_expired' && !isDateExpired) {
         db.prepare("UPDATE clients SET status = 'active' WHERE id = ?").run(client.id);
       }
@@ -64,7 +64,7 @@ router.post('/users/:username/reset-quota', (req, res) => {
 
     const appAcc = db.prepare('SELECT * FROM app_accounts WHERE username = ?').get(username);
     if (appAcc && (appAcc.state === 'expired' || appAcc.state === 'quota_exceeded')) {
-      const isDateExpired = appAcc.expiry_date && appAcc.expiry_date < today;
+      const isDateExpired = expiry.isExpired(appAcc.expiry_date);
       if (!isDateExpired) {
         db.prepare("UPDATE app_accounts SET state = 'active' WHERE id = ?").run(appAcc.id);
       }
@@ -280,16 +280,33 @@ router.post('/resellers/:id/reset-quota', (req, res) => {
 
     // Si le revendeur était bloqué pour dépassement de quota et n'a pas dépassé sa date d'expiration, le réactiver
     if (reseller.status === 'locked_expired') {
-      const today = new Date().toISOString().slice(0, 10);
-      const isDateExpired = reseller.expiry_date && reseller.expiry_date < today;
+      const isDateExpired = expiry.isExpired(reseller.expiry_date);
       if (!isDateExpired) {
         db.prepare("UPDATE resellers SET status = 'active' WHERE id = ?").run(id);
       }
     }
 
     audit.log('admin', req.session.username, 'reseller_reset_quota',
-      `Quota consommé remis à zéro pour "${reseller.username}" (consommation précédente : ${statsBefore.consumedTotalGb.toFixed(2)} Go)`, id);
-    res.redirect(`/admin/resellers/${id}?success=` + encodeURIComponent('Quota de consommation du revendeur réinitialisé avec succès.'));
+      `Quota simple consommé remis à zéro pour "${reseller.username}" (consommation précédente : ${statsBefore.consumedTotalGb.toFixed(2)} Go)`, id);
+    res.redirect(`/admin/resellers/${id}?success=` + encodeURIComponent('Quota de consommation simple du revendeur réinitialisé avec succès.'));
+  } catch (e) {
+    res.redirect(`/admin/resellers/${id}?error=` + encodeURIComponent(e.message));
+  }
+});
+
+router.post('/resellers/:id/reset-surfeo-quota', (req, res) => {
+  const id = req.params.id;
+  try {
+    const reseller = db.prepare('SELECT * FROM resellers WHERE id = ?').get(id);
+    if (!reseller) throw new Error('Reseller introuvable.');
+
+    const statsBefore = quota.getResellerStats(reseller);
+    const rawSurfeoTotalGb = statsBefore.surfeoConsumedTotalGb + (reseller.surfeo_quota_reset_offset_gb || 0);
+    db.prepare('UPDATE resellers SET surfeo_quota_reset_offset_gb = ? WHERE id = ?').run(rawSurfeoTotalGb, id);
+
+    audit.log('admin', req.session.username, 'reseller_reset_surfeo_quota',
+      `Quota Surfeo consommé remis à zéro pour "${reseller.username}" (consommation précédente : ${statsBefore.surfeoConsumedTotalGb.toFixed(2)} Go)`, id);
+    res.redirect(`/admin/resellers/${id}?success=` + encodeURIComponent('Quota de consommation Surfeo du revendeur réinitialisé avec succès.'));
   } catch (e) {
     res.redirect(`/admin/resellers/${id}?error=` + encodeURIComponent(e.message));
   }

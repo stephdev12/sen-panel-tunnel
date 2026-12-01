@@ -4,6 +4,7 @@ const path = require('path');
 const db = require('../db/database');
 const config = require('../config');
 const system = require('../lib/system');
+const expiry = require('../lib/expiry');
 const { validateDeviceId, formatDeviceId } = require('../lib/crockford');
 const { hashActivationKey, normalizeKey } = require('../lib/activationKey');
 const { signResponse, verifyDeviceRequest } = require('../lib/appSecurity');
@@ -65,11 +66,7 @@ function buildSubscriptionInfo(appAccount) {
 
     const expireDate = userEntry.expireDate || appAccount.expiry_date || null;
     const now = new Date();
-    let isExpired = false;
-    if (expireDate) {
-      const exp = new Date(expireDate);
-      if (exp < now) isExpired = true;
-    }
+    const isExpired = expiry.isExpired(expireDate, now);
 
     let isQuotaExhausted = false;
     if (quotaBytes > 0 && usedBytes >= quotaBytes) {
@@ -85,11 +82,7 @@ function buildSubscriptionInfo(appAccount) {
     // Count active sessions safely
     let activeSessions = 0;
     try {
-      const managedUsers = new Set([appAccount.username]);
-      const pids = system.mapSshdPidsToUsers(managedUsers);
-      for (const [, user] of pids.entries()) {
-        if (user === appAccount.username) activeSessions++;
-      }
+      activeSessions = system.getOnlineSshCounts().get(appAccount.username) || 0;
     } catch {
       activeSessions = 0;
     }
@@ -98,7 +91,7 @@ function buildSubscriptionInfo(appAccount) {
       state,
       quotaBytes,
       usedBytes,
-      expiresAt: expireDate ? `${expireDate}T23:59:59Z` : null,
+      expiresAt: expiry.toApiIso(expireDate),
       activeSessions,
       serverTime: now.toISOString()
     };

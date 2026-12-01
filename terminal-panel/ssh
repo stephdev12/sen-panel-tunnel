@@ -23,8 +23,8 @@ X11DisplayOffset 10
 PrintMotd no 
 PrintLastLog yes 
 TCPKeepAlive yes 
-ClientAliveInterval 15
-ClientAliveCountMax 3
+ClientAliveInterval 60
+ClientAliveCountMax 5
 #UseLogin no 
 AcceptEnv LANG LC_* 
 Subsystem sftp /usr/lib/openssh/sftp-server 

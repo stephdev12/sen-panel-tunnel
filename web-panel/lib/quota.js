@@ -46,23 +46,34 @@ function getResellerStats(reseller) {
     return { ...c, _online: online, usageGb: usageGb };
   });
 
-  // Prise en compte également de la consommation des comptes Surfeo/App liés au revendeur
+  // Consommation réelle totale du revendeur pour les clients simples UNIQUEMENT
+  const consumedTotalGb = Math.max(0, consumedActiveGb + (reseller.consumed_quota_gb || 0) - (reseller.quota_reset_offset_gb || 0));
+
+  // Quota réel restant (clients simples uniquement)
+  const remainingRealGb = reseller.data_quota_gb != null
+    ? Math.max(0, reseller.data_quota_gb - consumedTotalGb)
+    : null;
+
+  // Décompte strictement séparé pour les comptes Surfeo (app_accounts)
+  let surfeoActiveGb = 0;
+  let surfeoAccountCount = 0;
   try {
     const appAccounts = db.prepare('SELECT username FROM app_accounts WHERE reseller_id = ?').all(reseller.id);
+    surfeoAccountCount = appAccounts.length;
     for (const a of appAccounts) {
       if (a.username) {
         const bytes = system.readSshUsageBytes(a.username);
-        if (bytes > 0) consumedActiveGb += bytes / Math.pow(1024, 3);
+        if (bytes > 0) surfeoActiveGb += bytes / Math.pow(1024, 3);
       }
     }
   } catch {}
 
-  // Consommation réelle totale du revendeur (comptage réel)
-  const consumedTotalGb = Math.max(0, consumedActiveGb + (reseller.consumed_quota_gb || 0) - (reseller.quota_reset_offset_gb || 0));
-
-  // Quota réel restant
-  const remainingRealGb = reseller.data_quota_gb != null 
-    ? Math.max(0, reseller.data_quota_gb - consumedTotalGb) 
+  const surfeoConsumedTotalGb = Math.max(
+    0,
+    surfeoActiveGb + (reseller.surfeo_consumed_quota_gb || 0) - (reseller.surfeo_quota_reset_offset_gb || 0)
+  );
+  const surfeoRemainingGb = reseller.surfeo_quota_gb != null
+    ? Math.max(0, reseller.surfeo_quota_gb - surfeoConsumedTotalGb)
     : null;
 
   return {
@@ -74,9 +85,12 @@ function getResellerStats(reseller) {
     consumedByDeletedGb: reseller.consumed_quota_gb || 0,
     consumedTotalGb: consumedTotalGb,
     remainingRealGb: remainingRealGb,
-    totalCommittedGb: consumedTotalGb, // Aligné sur la consommation réelle
+    totalCommittedGb: consumedTotalGb, // Aligné sur la consommation réelle simple
     allocatedConnections: allocatedConnections,
-    clients: clientsWithLive
+    clients: clientsWithLive,
+    surfeoAccountCount,
+    surfeoConsumedTotalGb,
+    surfeoRemainingGb
   };
 }
 
@@ -131,11 +145,45 @@ function assertCanCreateClient(reseller, { quotaGb, protocols, maxConnections, t
   }
 }
 
+/**
+ * Vérifie si un revendeur peut créer un compte Surfeo en utilisant UNIQUEMENT
+ * ses limites Surfeo (max_surfeo_users et surfeo_quota_gb), sans jamais
+ * toucher au quota des clients simples (data_quota_gb).
+ */
+function assertCanCreateSurfeoAccount(reseller, requestedQuotaGb) {
+  if (reseller.status !== 'active') {
+    throw new Error('Votre compte reseller est verrouillé, vous ne pouvez pas créer de nouveaux comptes.');
+  }
+
+  const stats = getResellerStats(reseller);
+  const maxSurfeo = reseller.max_surfeo_users != null ? reseller.max_surfeo_users : 5;
+  if (stats.surfeoAccountCount >= maxSurfeo) {
+    throw new Error(`Limite atteinte : votre allocation est de ${maxSurfeo} compte(s) Surfeo maximum.`);
+  }
+
+  if (reseller.surfeo_quota_gb == null) {
+    return; // Quota Surfeo illimité
+  }
+
+  const remainingSurfeo = stats.surfeoRemainingGb != null
+    ? stats.surfeoRemainingGb
+    : Math.max(0, reseller.surfeo_quota_gb - stats.surfeoConsumedTotalGb);
+
+  if (remainingSurfeo <= 0) {
+    throw new Error(`Quota Surfeo épuisé : votre enveloppe Surfeo (${reseller.surfeo_quota_gb} Go) est entièrement consommée.`);
+  }
+
+  if (requestedQuotaGb != null && requestedQuotaGb > 0 && requestedQuotaGb > remainingSurfeo) {
+    throw new Error(`Quota Surfeo insuffisant : le quota demandé (${requestedQuotaGb} Go) dépasse votre quota Surfeo restant disponible (${format.formatDataSize(remainingSurfeo, 'fr')}).`);
+  }
+}
+
 module.exports = {
   getActiveClients,
   getAllocatedQuotaSum,
   getAllocatedConnectionsSum,
   getResellerStats,
   assertCanCreateClient,
+  assertCanCreateSurfeoAccount,
   assertConnectionsWithinLimit
 };

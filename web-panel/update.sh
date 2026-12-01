@@ -37,6 +37,14 @@ echo "=========================================================="
 cd "$SCRIPT_DIR"
 npm install --omit=dev --silent 2>/dev/null || npm install --omit=dev
 
+# Mise à jour du panel terminal & synchronisation limiter/keepalive/proxy
+if [ -f "$ROOT_DIR/terminal-panel/menu.sh" ] && [ -x /usr/local/bin/menu ]; then
+  cp "$ROOT_DIR/terminal-panel/menu.sh" /usr/local/bin/menu
+  chmod +x /usr/local/bin/menu
+  /usr/local/bin/menu --exec sync_runtime_components_if_needed >/dev/null 2>&1 || true
+  echo "[OK] Composants runtime (limiter/keepalive/proxy) synchronisés"
+fi
+
 # Mise à jour de la commande CLI novaxpanel
 if [ -f "$SCRIPT_DIR/deploy/novaxpanel-cli.sh" ]; then
   sed -e "s|__PROJECT_DIR__|$SCRIPT_DIR|g" "$SCRIPT_DIR/deploy/novaxpanel-cli.sh" > /usr/local/bin/novaxpanel

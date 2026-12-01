@@ -10,6 +10,7 @@ const { createActivationKey } = require('../lib/activationKey');
 const audit = require('../lib/audit');
 const connectionInfo = require('../lib/connectionInfo');
 const config = require('../config');
+const expiry = require('../lib/expiry');
 const { requireReseller } = require('../middleware/auth');
 
 const router = express.Router();
@@ -201,24 +202,9 @@ router.post('/surfeo/create', (req, res) => {
       throw new Error('Nom d\'utilisateur, ID appareil et profil sont requis.');
     }
 
-    // Check reseller allocation limits
-    const currentCount = db.prepare('SELECT COUNT(*) AS c FROM app_accounts WHERE reseller_id = ?').get(reseller.id).c;
-    const maxSurfeo = reseller.max_surfeo_users != null ? reseller.max_surfeo_users : 5;
-    if (currentCount >= maxSurfeo) {
-      throw new Error(`Limite atteinte : votre allocation est de ${maxSurfeo} compte(s) Surfeo maximum.`);
-    }
-
-    const stats = quota.getResellerStats(reseller);
-    const requestedQuota = parseFloat(quota_gb) || 0;
-    const remainingReal = stats.remainingRealGb != null ? stats.remainingRealGb : (reseller.data_quota_gb != null ? Math.max(0, reseller.data_quota_gb - stats.consumedTotalGb) : null);
-
-    if (reseller.surfeo_quota_gb != null) {
-      if (requestedQuota > reseller.surfeo_quota_gb) {
-        throw new Error(`Le quota demandé (${requestedQuota} Go) dépasse votre quota Surfeo alloué (${reseller.surfeo_quota_gb} Go).`);
-      }
-    } else if (remainingReal != null && requestedQuota > 0 && requestedQuota > remainingReal) {
-      throw new Error(`Quota insuffisant : le quota demandé (${requestedQuota} Go) dépasse votre quota restant disponible (${format.formatDataSize(remainingReal, 'fr')}).`);
-    }
+    // Check Surfeo-only allocation & quota limits (completely independent of simple client quota)
+    const requestedQuota = quota_gb === '' || quota_gb == null ? 0 : (parseFloat(quota_gb) || 0);
+    quota.assertCanCreateSurfeoAccount(reseller, requestedQuota);
 
     let formattedDeviceId = '';
     if (device_id && device_id.trim()) {
@@ -235,12 +221,10 @@ router.post('/surfeo/create', (req, res) => {
     }
 
     const finalPassword = password && password.trim() ? password.trim() : system.randomPassword(16);
-    // datetime-local gives "YYYY-MM-DDTHH:MM" — chage only understands YYYY-MM-DD
-    const expiryDateForSystem = expiry_date ? expiry_date.slice(0, 10) : '';
     system.createSshUser({
       username,
       password: finalPassword,
-      expiryDate: expiryDateForSystem,
+      expiryDate: expiry_date || '',
       maxConnections: maxDev,
       quotaGb: quota_gb === '' ? null : parseFloat(quota_gb)
     });
@@ -315,11 +299,17 @@ router.post('/surfeo/:id/reset-traffic', (req, res) => {
     const acc = db.prepare('SELECT * FROM app_accounts WHERE id = ? AND reseller_id = ?').get(id, reseller.id);
     if (!acc) throw new Error('Compte Surfeo introuvable ou non autorisé.');
 
+    // Bank consumed Surfeo GB into surfeo_consumed_quota_gb (never simple consumed_quota_gb)
+    const usedGb = system.readSshUsageBytes(acc.username) / Math.pow(1024, 3);
+    if (usedGb > 0) {
+      db.prepare('UPDATE resellers SET surfeo_consumed_quota_gb = COALESCE(surfeo_consumed_quota_gb, 0) + ? WHERE id = ?')
+        .run(usedGb, reseller.id);
+    }
+
     system.resetSshUsage(acc.username);
     try { system.unlockSshUser(acc.username); } catch {}
 
-    const today = new Date().toISOString().slice(0, 10);
-    const isDateExpired = acc.expiry_date && acc.expiry_date < today;
+    const isDateExpired = expiry.isExpired(acc.expiry_date);
     if ((acc.state === 'expired' || acc.state === 'quota_exceeded') && !isDateExpired) {
       db.prepare("UPDATE app_accounts SET state = 'active' WHERE id = ?").run(id);
     }
@@ -358,6 +348,13 @@ router.post('/surfeo/:id/delete', (req, res) => {
   const id = req.params.id;
   const acc = db.prepare('SELECT * FROM app_accounts WHERE id = ? AND reseller_id = ?').get(id, reseller.id);
   if (!acc) return res.redirect('/reseller?error=Compte Surfeo introuvable');
+
+  // Bank consumed Surfeo GB before deleting so Surfeo quota accounting remains accurate
+  const usedGb = system.readSshUsageBytes(acc.username) / Math.pow(1024, 3);
+  if (usedGb > 0) {
+    db.prepare('UPDATE resellers SET surfeo_consumed_quota_gb = COALESCE(surfeo_consumed_quota_gb, 0) + ? WHERE id = ?')
+      .run(usedGb, reseller.id);
+  }
 
   system.deleteSshUser(acc.username);
   db.prepare('DELETE FROM app_accounts WHERE id = ?').run(id);

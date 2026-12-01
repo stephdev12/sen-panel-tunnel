@@ -287,14 +287,29 @@ else
     rm -f "$SSHD_CAP"
 fi
 
-# Proxy Python : backlog 5 -> 1024
+# Proxy Python : backlog 5 -> 1024, timeout 60 -> 1200 (1h), sendall sur client
 for f in /etc/novaxtunnel/pyproxy/*.py; do
-    if [[ -f "$f" ]] && grep -q '\.listen(5)' "$f"; then
+    if [[ -f "$f" ]]; then
         backup "$f"
-        sed -i 's/\.listen(5)/.listen(1024)/' "$f"
-        ok "Backlog du proxy relevé : $(basename "$f")"
+        sed -i 's/\.listen(5)/.listen(1024)/g' "$f"
+        sed -i 's/^TIMEOUT = 60$/TIMEOUT = 1200/' "$f"
+        sed -i 's/self\.client\.send(data)/self.client.sendall(data)/g' "$f"
+        ok "Proxy Python optimisé : $(basename "$f")"
     fi
 done
+
+# HAProxy : keepalive TCP + inspect-delay 5s (tolérance réseau mobile)
+if [[ -f "$HAP_CFG" ]]; then
+    if ! grep -q 'option[[:space:]]\+clitcpka' "$HAP_CFG"; then
+        sed -i '/option[[:space:]]\+dontlognull/a \    option  clitcpka\n    option  srvtcpka' "$HAP_CFG" 2>/dev/null || true
+    fi
+    sed -i 's/tcp-request inspect-delay 2s/tcp-request inspect-delay 5s/g' "$HAP_CFG" 2>/dev/null || true
+fi
+
+# SSH KeepAlive unifié (60s * 5 = 5 min de tolérance)
+if [[ -f /etc/ssh/sshd_config.d/novaxtunnel-keepalive.conf ]]; then
+    sed -i -e 's/^ClientAliveInterval 15$/ClientAliveInterval 60/' -e 's/^ClientAliveCountMax 3$/ClientAliveCountMax 5/' /etc/ssh/sshd_config.d/novaxtunnel-keepalive.conf
+fi
 
 # Swap si RAM < 2,5 Go
 if [[ -f /proc/meminfo ]]; then

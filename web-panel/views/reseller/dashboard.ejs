@@ -41,16 +41,36 @@
 
       <div class="stat-card">
         <div class="stat-header">
-          <span class="stat-label">Comptes Surfeo</span>
+          <span class="stat-label">Quota Surfeo</span>
           <i data-lucide="smartphone" class="stat-icon" style="color:var(--accent);"></i>
         </div>
-        <div class="stat-value accent"><%= surfeoAccounts.length %> <span class="dim" style="font-size:16px;">/ <%= reseller.max_surfeo_users != null ? reseller.max_surfeo_users : 5 %></span></div>
-        <div class="quota-text"><span class="quota-text-label">Quota:</span> <span class="quota-text-value"><%= reseller.surfeo_quota_gb ? reseller.surfeo_quota_gb + ' Go' : 'Illimité' %></span></div>
+        <div class="stat-value accent">
+          <%= fmtData(stats.surfeoConsumedTotalGb || 0) %>
+          <span class="dim" style="font-size:15px;">/ <%= reseller.surfeo_quota_gb != null ? fmtData(reseller.surfeo_quota_gb) : t('common.unlimited') %></span>
+        </div>
+        <% if (reseller.surfeo_quota_gb != null) {
+             const surfeoUsedPct = Math.min(100, Math.round(((stats.surfeoConsumedTotalGb || 0) / reseller.surfeo_quota_gb) * 100));
+             const surfeoBarLevel = surfeoUsedPct >= 90 ? 'quota-bar-danger' : (surfeoUsedPct >= 75 ? 'quota-bar-warning' : '');
+             const surfeoRemGb = Math.max(0, reseller.surfeo_quota_gb - (stats.surfeoConsumedTotalGb || 0));
+        %>
+          <div class="quota-bar-row" style="margin-top:6px;">
+            <div class="quota-bar-track">
+              <div class="quota-bar-fill <%= surfeoBarLevel %>" style="width: <%= surfeoUsedPct %>%;"></div>
+            </div>
+            <span class="quota-bar-pct <%= surfeoBarLevel %>"><%= surfeoUsedPct %>%</span>
+          </div>
+          <div class="quota-text" style="margin-top:6px; display:flex; justify-content:space-between; align-items:center;">
+            <div><span class="quota-text-label">Restant :</span> <span class="quota-text-value" style="font-weight:600;"><%= fmtData(surfeoRemGb) %></span></div>
+            <div><span class="quota-text-label">Comptes :</span> <span class="quota-text-value"><%= surfeoAccounts.length %> / <%= reseller.max_surfeo_users != null ? reseller.max_surfeo_users : 5 %></span></div>
+          </div>
+        <% } else { %>
+          <div class="quota-text"><span class="quota-text-label">Comptes :</span> <span class="quota-text-value"><%= surfeoAccounts.length %> / <%= reseller.max_surfeo_users != null ? reseller.max_surfeo_users : 5 %></span></div>
+        <% } %>
       </div>
 
       <div class="stat-card">
         <div class="stat-header">
-          <span class="stat-label"><%= t('reseller_dash.stat.quota_consumed') %></span>
+          <span class="stat-label"><%= t('reseller_dash.stat.quota_consumed') %> (Simple)</span>
           <i data-lucide="activity" class="stat-icon"></i>
         </div>
         <div class="stat-value">
@@ -245,8 +265,11 @@
             </select>
           </div>
           <div>
-            <label for="quota_gb">Quota de données (Go)</label>
-            <input type="number" step="0.1" id="quota_gb" name="quota_gb" placeholder="Vide = Illimité" <%= reseller.surfeo_quota_gb ? 'max="' + reseller.surfeo_quota_gb + '"' : '' %>>
+            <label for="quota_gb">Quota de données Surfeo (Go)</label>
+            <input type="number" step="0.1" id="quota_gb" name="quota_gb" placeholder="Vide = Illimité" <%= reseller.surfeo_quota_gb != null ? 'max="' + reseller.surfeo_quota_gb + '"' : '' %>>
+            <% if (reseller.surfeo_quota_gb != null) { %>
+              <span class="dim" style="display:block; margin-top:3px;">Restant Surfeo : <%= fmtData(stats.surfeoRemainingGb != null ? stats.surfeoRemainingGb : reseller.surfeo_quota_gb) %> / <%= fmtData(reseller.surfeo_quota_gb) %></span>
+            <% } %>
           </div>
           <div>
             <label for="expiry_date">Date et heure d'expiration</label>

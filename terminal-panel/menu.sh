@@ -653,7 +653,7 @@ setup_limiter_service() {
     # Combined limiter + bandwidth monitoring
     cat > "$LIMITER_SCRIPT" << 'EOF'
 #!/bin/bash
-# NOVA XTUNNEL limiter version 2026-08-10.1
+# NOVA XTUNNEL limiter version 2026-12-01.1
 DB_FILE="/etc/novaxtunnel/users.db"
 BW_DIR="/etc/novaxtunnel/bandwidth"
 PID_DIR="$BW_DIR/pidtrack"
@@ -771,6 +771,13 @@ while true; do
     while IFS=: read -r user pass expiry limit bandwidth_gb _extra; do
         [[ -z "$user" || "$user" == \#* ]] && continue
 
+        # Guard against un-repaired 6-column datetime-local lines (YYYY-MM-DDTHH:MM split by ':')
+        if [[ "$expiry" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}[T\ ][0-9]{2}$ && "$limit" =~ ^[0-9]{2}$ && -n "$_extra" ]]; then
+            expiry="${expiry}:${limit}"
+            limit="$bandwidth_gb"
+            bandwidth_gb="${_extra%%:*}"
+        fi
+
         declare -A unique_pids=()
         for pid in ${session_pids["$user"]} ${loginuid_pids["$user"]}; do
             [[ "$pid" =~ ^[0-9]+$ ]] && unique_pids["$pid"]=1
@@ -778,9 +785,7 @@ while true; do
 
         # online_count (used for the connection-limit enforcement AND the banner display
         # below) counts DISTINCT SSHD SESSION PROCESSES - each entry in unique_pids is one
-        # real login (see session_pids/loginuid_pids above). This is the actual number of
-        # open connections against the account's limit, independent of how many outbound
-        # destinations that session's tunneled traffic happens to be touching right now.
+        # real login (see session_pids/loginuid_pids above).
         online_count=${#unique_pids[@]}
         user_locked=false
         if [[ -n "${locked_users[$user]+x}" ]]; then
@@ -789,7 +794,12 @@ while true; do
 
         expiry_ts=0
         if [[ "$expiry" != "Never" && -n "$expiry" ]]; then
-            expiry_ts=$(date -d "$expiry" +%s 2>/dev/null || echo 0)
+            expiry_norm="${expiry//./:}"
+            expiry_norm="${expiry_norm/T/ }"
+            if [[ "$expiry_norm" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}$ ]]; then
+                expiry_norm="${expiry_norm} 23:59:59"
+            fi
+            expiry_ts=$(date -d "$expiry_norm" +%s 2>/dev/null || echo 0)
             if [[ "$expiry_ts" =~ ^[0-9]+$ ]] && (( expiry_ts > 0 && expiry_ts < current_ts )); then
                 if ! $user_locked; then
                     usermod -L "$user" &>/dev/null
@@ -802,14 +812,20 @@ while true; do
 
         [[ "$limit" =~ ^[0-9]+$ ]] || limit=1
         if (( online_count > limit )); then
-            if ! $user_locked; then
-                usermod -L "$user" &>/dev/null
-                killall -u "$user" -9 &>/dev/null
-                (sleep 120; usermod -U "$user" &>/dev/null) &
-                locked_users["$user"]=1
-                user_locked=true
-            else
-                killall -u "$user" -9 &>/dev/null
+            # Disconnect only the oldest excess session(s) without locking the account or
+            # dropping the newest active reconnection (prevents drops on 4G/Wi-Fi handoff).
+            excess=$(( online_count - limit ))
+            if (( excess > 0 )); then
+                pid_list=$(printf '%s,' "${!unique_pids[@]}")
+                pid_list="${pid_list%,}"
+                mapfile -t oldest_pids < <(ps -o etimes=,pid= -p "$pid_list" 2>/dev/null | sort -rn | awk '{print $2}')
+                killed=0
+                for old_pid in "${oldest_pids[@]}"; do
+                    [[ "$old_pid" =~ ^[0-9]+$ ]] || continue
+                    kill -9 "$old_pid" &>/dev/null || true
+                    killed=$((killed + 1))
+                    (( killed >= excess )) && break
+                done
             fi
         fi
 
@@ -859,8 +875,6 @@ while true; do
             banner_content+="<font color=\"white\">🔌 <b>Sessions   :</b> $online_count/$limit</font><br><br>"
             write_banner_if_changed "$user" "$banner_content"
         fi
-
-        [[ -z "$bandwidth_gb" || "$bandwidth_gb" == "0" ]] && continue
 
         usagefile="$BW_DIR/${user}.usage"
         accumulated=0
@@ -914,6 +928,19 @@ while true; do
         new_total=$((accumulated + delta_total))
         printf "%s\n" "$new_total" > "$usagefile"
 
+        if (( delta_total > 0 )); then
+            today_str=$(date +%F)
+            daily_file="$BW_DIR/${user}-${today_str}.usage"
+            daily_prev=0
+            if [[ -f "$daily_file" ]]; then
+                read -r daily_prev < "$daily_file"
+                [[ "$daily_prev" =~ ^[0-9]+$ ]] || daily_prev=0
+            fi
+            printf "%s\n" "$((daily_prev + delta_total))" > "$daily_file"
+        fi
+
+        [[ -z "$bandwidth_gb" || "$bandwidth_gb" == "0" ]] && continue
+
         quota_bytes=$(awk "BEGIN {printf \"%.0f\", $bandwidth_gb * 1073741824}")
         if [[ "$quota_bytes" =~ ^[0-9]+$ ]] && (( new_total >= quota_bytes )); then
             if ! $user_locked; then
@@ -964,11 +991,17 @@ EOF
 }
 
 sync_runtime_components_if_needed() {
-    local limiter_marker="# NOVA XTUNNEL limiter version 2026-04-05.1"
+    local limiter_marker="# NOVA XTUNNEL limiter version 2026-12-01.1"
     cleanup_legacy_bandwidth_runtime
     ensure_ssh_client_alive_config
     if [[ ! -f "$LIMITER_SCRIPT" ]] || ! grep -Fqx "$limiter_marker" "$LIMITER_SCRIPT" 2>/dev/null; then
         setup_limiter_service >/dev/null 2>&1
+    fi
+    if [[ -f "$PYPROXY_SCRIPT" ]] && ! grep -q "TIMEOUT = 1200" "$PYPROXY_SCRIPT" 2>/dev/null; then
+        _write_pyproxy_script >/dev/null 2>&1
+        for s in pyproxy-ws pyproxy-socks; do
+            systemctl is-active --quiet "$s" 2>/dev/null && systemctl restart "$s" --no-block >/dev/null 2>&1 || true
+        done
     fi
     if [[ -f "$BADVPN_SERVICE_FILE" ]]; then
         ensure_badvpn_service_is_quiet
@@ -983,22 +1016,16 @@ sync_runtime_components_if_needed() {
 
 SSHD_FF_KEEPALIVE_CONFIG="/etc/ssh/sshd_config.d/novaxtunnel-keepalive.conf"
 
-# Makes sshd send a protocol-level "are you still there?" probe to each client every 15s,
-# and drop the session if it misses 3 in a row (~45s). Without this, a client that loses
-# network (common on mobile: tower handoff, app backgrounded, poor signal) leaves its old
-# sshd session sitting as ESTABLISHED indefinitely - TCPKeepAlive alone relies on the
-# kernel's default probe timers, which are typically hours. Those stale "ghost" sessions
-# were exactly what made a 1-person account show "2/2 online" (an old dead session plus
-# the real new one) and get locked out by the connection-limit enforcement.
+# Makes sshd tolerant to brief mobile 3G/4G hiccups (60s * 5 = 5 minutes before dropping)
+# while still cleaning up genuinely dead ghost sessions automatically.
 ensure_ssh_client_alive_config() {
-    if [[ ! -f "$SSHD_FF_KEEPALIVE_CONFIG" ]] || ! grep -q "^ClientAliveInterval 15" "$SSHD_FF_KEEPALIVE_CONFIG" 2>/dev/null; then
+    if [[ ! -f "$SSHD_FF_KEEPALIVE_CONFIG" ]] || ! grep -q "^ClientAliveInterval 60" "$SSHD_FF_KEEPALIVE_CONFIG" 2>/dev/null; then
         mkdir -p /etc/ssh/sshd_config.d
         cat > "$SSHD_FF_KEEPALIVE_CONFIG" << 'EOF'
-# Managed by NOVA XTUNNEL - detects and drops dead/ghost SSH sessions quickly
-# (e.g. mobile clients that lost network without a clean disconnect), so the
-# online/connection-limit count reflects reality instead of counting stale sessions.
-ClientAliveInterval 15
-ClientAliveCountMax 3
+# Managed by NOVA XTUNNEL - mobile-friendly SSH keepalive (5 min tolerance)
+TCPKeepAlive yes
+ClientAliveInterval 60
+ClientAliveCountMax 5
 EOF
         if ! grep -q "^Include /etc/ssh/sshd_config.d/" /etc/ssh/sshd_config 2>/dev/null; then
             echo "Include /etc/ssh/sshd_config.d/*.conf" >> /etc/ssh/sshd_config
@@ -2651,7 +2678,9 @@ server {
     }
 
     location / {
-        proxy_read_timeout 3600s;
+        client_body_timeout 1d;
+        proxy_read_timeout 1d;
+        proxy_send_timeout 1d;
         proxy_buffering off;
         proxy_request_buffering off;
         proxy_http_version 1.1;
@@ -2688,7 +2717,9 @@ defaults
     mode    tcp
     option  tcplog
     option  dontlognull
-    timeout connect 5s
+    option  clitcpka
+    option  srvtcpka
+    timeout connect 10s
     timeout client  24h
     timeout server  24h
 
@@ -2698,7 +2729,7 @@ defaults
 frontend port_80_edge
     bind *:80
     mode tcp
-    tcp-request inspect-delay 2s
+    tcp-request inspect-delay 5s
 
     acl is_ssh payload(0,7) -m bin 5353482d322e30
     acl is_payload payload(0,16) -m reg "^(GET|POST|OPTIONS|ACL|TRACE|CONNECT|PATCH|HEAD|PUT|DELETE|POLL|HTTP/)"
@@ -2716,7 +2747,7 @@ frontend port_80_edge
 frontend port_443_edge
     bind *:443
     mode tcp
-    tcp-request inspect-delay 2s
+    tcp-request inspect-delay 5s
 
     acl is_ssh payload(0,7) -m bin 5353482d322e30
     acl is_tls req.ssl_hello_type 1
@@ -2739,7 +2770,7 @@ frontend port_443_edge
 frontend internal_decryptor
     bind 127.0.0.1:${HAPROXY_INTERNAL_DECRYPT_PORT} ssl crt ${SSL_CERT_FILE}
     mode tcp
-    tcp-request inspect-delay 2s
+    tcp-request inspect-delay 5s
 
     acl is_ssh payload(0,7) -m bin 5353482d322e30
     tcp-request content accept if is_ssh
@@ -2955,7 +2986,24 @@ import sys
 import argparse
 
 BUFLEN = 8196 * 8
-TIMEOUT = 60
+TIMEOUT = 1200
+
+
+def tune_socket(sock):
+    try:
+        sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+    except OSError:
+        pass
+    try:
+        sock.setsockopt(socket.SOL_SOCKET, socket.SO_KEEPALIVE, 1)
+        if hasattr(socket, 'TCP_KEEPIDLE'):
+            sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_KEEPIDLE, 60)
+        if hasattr(socket, 'TCP_KEEPINTVL'):
+            sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_KEEPINTVL, 15)
+        if hasattr(socket, 'TCP_KEEPCNT'):
+            sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_KEEPCNT, 4)
+    except OSError:
+        pass
 
 
 class Server(threading.Thread):
@@ -2982,6 +3030,7 @@ class Server(threading.Thread):
                 try:
                     c, addr = self.soc.accept()
                     c.setblocking(True)
+                    tune_socket(c)
                 except socket.timeout:
                     continue
                 conn = ConnectionHandler(c, self, addr)
@@ -3086,6 +3135,7 @@ class ConnectionHandler(threading.Thread):
         soc_family, soc_type, proto, _, address = addr_info
         self.target = socket.socket(soc_family, soc_type, proto)
         self.target_closed = False
+        tune_socket(self.target)
         self.target.connect(address)
 
     def method_connect(self, path):
@@ -3110,11 +3160,9 @@ class ConnectionHandler(threading.Thread):
                         data = in_.recv(BUFLEN)
                         if data:
                             if in_ is self.target:
-                                self.client.send(data)
+                                self.client.sendall(data)
                             else:
-                                while data:
-                                    sent = self.target.send(data)
-                                    data = data[sent:]
+                                self.target.sendall(data)
                             count = 0
                         else:
                             error = True
@@ -5078,7 +5126,8 @@ if [[ "$1" == "--exec" ]]; then
         install_udp_custom|uninstall_udp_custom|\
         install_ssl_tunnel|uninstall_ssl_tunnel|\
         install_zivpn|uninstall_zivpn|\
-        torrent_block_enable|torrent_block_disable)
+        torrent_block_enable|torrent_block_disable|\
+        sync_runtime_components_if_needed)
             "$action" </dev/null
             exit $?
             ;;
