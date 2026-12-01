@@ -228,6 +228,8 @@ net.ipv4.tcp_wmem=4096 262144 33554432
 net.ipv4.tcp_mtu_probing=1
 net.ipv4.tcp_slow_start_after_idle=0
 net.ipv4.tcp_fastopen=3
+net.ipv4.tcp_window_scaling=1
+net.ipv4.tcp_notsent_lowat=16384
 EOF
 sysctl --system &>/dev/null || true
 cc=$(sysctl -n net.ipv4.tcp_congestion_control 2>/dev/null || true)
@@ -269,6 +271,7 @@ SSHD_CAP="/etc/ssh/sshd_config.d/00-novax-capacity.conf"
 {
     echo "MaxStartups 500:30:1000"
     echo "MaxSessions 200"
+    echo "Compression no"
     echo "UseDNS no"
     echo "LoginGraceTime 30"
     echo "ClientAliveInterval 60"
@@ -322,7 +325,7 @@ fi
 
 # Synchronisation du proxy asyncio epoll + limiter + DNS Cloudflare via menu.sh
 if [[ -x /usr/local/bin/menu ]]; then
-    rm -f /etc/novaxtunnel/.tuning_v2026_12_01
+    rm -f /etc/novaxtunnel/.tuning_v2026_12_01 /etc/novaxtunnel/.tuning_v2026_12_01_b
     /usr/local/bin/menu --exec sync_runtime_components_if_needed &>/dev/null || true
 fi
 

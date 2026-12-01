@@ -25,6 +25,7 @@ PrintLastLog yes
 TCPKeepAlive yes 
 ClientAliveInterval 60
 ClientAliveCountMax 5
+Compression no
 UseDNS no
 LoginGraceTime 30
 MaxStartups 500:30:1000

@@ -1002,7 +1002,7 @@ sync_runtime_components_if_needed() {
     if [[ ! -f "$LIMITER_SCRIPT" ]] || ! grep -Fqx "$limiter_marker" "$LIMITER_SCRIPT" 2>/dev/null; then
         setup_limiter_service >/dev/null 2>&1
     fi
-    if [[ -f "$PYPROXY_SCRIPT" ]] && ! grep -q "NOVA XTUNNEL asyncio epoll proxy v2" "$PYPROXY_SCRIPT" 2>/dev/null; then
+    if [[ -f "$PYPROXY_SCRIPT" ]] && ! grep -q "NOVA XTUNNEL asyncio epoll proxy v3" "$PYPROXY_SCRIPT" 2>/dev/null; then
         _write_pyproxy_script >/dev/null 2>&1
         for s in pyproxy-ws pyproxy-socks; do
             systemctl is-active --quiet "$s" 2>/dev/null && systemctl restart "$s" --no-block >/dev/null 2>&1 || true
@@ -1024,13 +1024,14 @@ SSHD_FF_KEEPALIVE_CONFIG="/etc/ssh/sshd_config.d/novaxtunnel-keepalive.conf"
 # Configures sshd for high concurrency (300+ users behind localhost proxies) and
 # mobile-friendly keepalives (60s * 5 = 5 min tolerance) without DNS or PerSource stalls.
 ensure_ssh_client_alive_config() {
-    if [[ ! -f "$SSHD_FF_KEEPALIVE_CONFIG" ]] || ! grep -q "^MaxStartups 500:30:1000" "$SSHD_FF_KEEPALIVE_CONFIG" 2>/dev/null; then
+    if [[ ! -f "$SSHD_FF_KEEPALIVE_CONFIG" ]] || ! grep -q "^Compression no" "$SSHD_FF_KEEPALIVE_CONFIG" 2>/dev/null; then
         mkdir -p /etc/ssh/sshd_config.d
         {
-            echo "# Managed by NOVA XTUNNEL - high concurrency & mobile keepalive"
+            echo "# Managed by NOVA XTUNNEL - high concurrency, throughput & mobile keepalive"
             echo "TCPKeepAlive yes"
             echo "ClientAliveInterval 60"
             echo "ClientAliveCountMax 5"
+            echo "Compression no"
             echo "UseDNS no"
             echo "LoginGraceTime 30"
             echo "MaxStartups 500:30:1000"
@@ -1051,7 +1052,7 @@ ensure_ssh_client_alive_config() {
 # Applies kernel, file-descriptor, HAProxy maxconn, and Cloudflare DNS tuning once per version
 # so VPSes handle 300+ concurrent VPN users smoothly without hitting conntrack/fd/DNS limits.
 ensure_high_concurrency_tuning() {
-    local tuning_marker="/etc/novaxtunnel/.tuning_v2026_12_01"
+    local tuning_marker="/etc/novaxtunnel/.tuning_v2026_12_01_b"
     [[ -f "$tuning_marker" ]] && return 0
     mkdir -p /etc/novaxtunnel
 
@@ -1076,6 +1077,8 @@ net.ipv4.tcp_wmem=4096 262144 33554432
 net.ipv4.tcp_mtu_probing=1
 net.ipv4.tcp_slow_start_after_idle=0
 net.ipv4.tcp_fastopen=3
+net.ipv4.tcp_window_scaling=1
+net.ipv4.tcp_notsent_lowat=16384
 EOF
     cat > /etc/sysctl.d/98-novax-conn.conf <<'EOF'
 net.core.somaxconn=8192
@@ -3069,12 +3072,13 @@ _write_pyproxy_script() {
     cat > "$PYPROXY_SCRIPT" <<'PYEOF'
 #!/usr/bin/env python3
 # encoding: utf-8
-# NOVA XTUNNEL asyncio epoll proxy v2 - high-concurrency CONNECT/WS tunnel (no thread-per-conn GIL bottleneck)
+# NOVA XTUNNEL asyncio epoll proxy v3 - high-throughput (1MB buffers) CONNECT/WS tunnel
 import asyncio
 import socket
 import argparse
 
-BUFLEN = 65536
+BUFLEN = 262144
+STREAM_LIMIT = 1048576
 IDLE_TIMEOUT = 3600
 
 
@@ -3086,6 +3090,11 @@ def tune_socket(sock):
     except OSError:
         pass
     try:
+        sock.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, STREAM_LIMIT)
+        sock.setsockopt(socket.SOL_SOCKET, socket.SO_SNDBUF, STREAM_LIMIT)
+    except OSError:
+        pass
+    try:
         sock.setsockopt(socket.SOL_SOCKET, socket.SO_KEEPALIVE, 1)
         if hasattr(socket, 'TCP_KEEPIDLE'):
             sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_KEEPIDLE, 60)
@@ -3094,6 +3103,13 @@ def tune_socket(sock):
         if hasattr(socket, 'TCP_KEEPCNT'):
             sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_KEEPCNT, 4)
     except OSError:
+        pass
+
+
+def tune_writer(writer):
+    try:
+        writer.transport.set_write_buffer_limits(high=STREAM_LIMIT, low=262144)
+    except Exception:
         pass
 
 
@@ -3128,6 +3144,7 @@ async def pipe(reader, writer):
 
 async def handle_client(client_reader, client_writer, response_bytes, default_host):
     tune_socket(client_writer.get_extra_info('socket'))
+    tune_writer(client_writer)
     target_writer = None
     try:
         client_buffer = await asyncio.wait_for(client_reader.read(BUFLEN), timeout=15)
@@ -3150,9 +3167,10 @@ async def handle_client(client_reader, client_writer, response_bytes, default_ho
             host, port = host_port, 443
 
         target_reader, target_writer = await asyncio.wait_for(
-            asyncio.open_connection(host, port), timeout=10
+            asyncio.open_connection(host, port, limit=STREAM_LIMIT), timeout=10
         )
         tune_socket(target_writer.get_extra_info('socket'))
+        tune_writer(target_writer)
 
         client_writer.write(response_bytes)
         await client_writer.drain()
@@ -3176,6 +3194,7 @@ async def run_server(bind_host, port, response_bytes, default_host):
         lambda r, w: handle_client(r, w, response_bytes, default_host),
         bind_host,
         port,
+        limit=STREAM_LIMIT,
         backlog=4096,
         reuse_address=True
     )
