@@ -14,6 +14,21 @@ const expiry = require('../lib/expiry');
 const { requireReseller } = require('../middleware/auth');
 
 const router = express.Router();
+
+// Admin "view as reseller" -> back to the admin session (must run before requireReseller
+// so it still works if the reseller got deleted meanwhile).
+router.post('/exit-impersonation', (req, res) => {
+  const imp = req.session && req.session.impersonator;
+  if (!imp) return res.redirect('/login');
+  const resellerId = req.session.userId;
+  const lang = req.session.lang;
+  req.session.regenerate((err) => {
+    if (err) return res.redirect('/login');
+    Object.assign(req.session, { role: 'admin', userId: imp.id, username: imp.username, lang });
+    req.session.save(() => res.redirect(resellerId ? `/admin/resellers/${resellerId}` : '/admin'));
+  });
+});
+
 router.use(requireReseller);
 
 function getUserUsedBytes(username) {
@@ -271,7 +286,7 @@ router.post('/surfeo/create', (req, res) => {
 
 // Reset devices for reseller app account
 function handleResetDevices(req, res) {
-  const reseller = req.reseller;
+  const reseller = loadSelf(req);
   const id = req.params.id;
   try {
     const acc = db.prepare('SELECT * FROM app_accounts WHERE id = ? AND reseller_id = ?').get(id, reseller.id);

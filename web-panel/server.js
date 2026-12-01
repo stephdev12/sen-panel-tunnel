@@ -65,6 +65,7 @@ app.use((req, res, next) => {
   res.locals.username = req.session ? req.session.username : null;
   res.locals.version = config.VERSION;
   res.locals.currentPath = req.path;
+  res.locals.impersonator = req.session && req.session.impersonator ? req.session.impersonator : null;
   const lang = (req.session && req.session.lang === 'en') ? 'en' : 'fr';
   res.locals.lang = lang;
   res.locals.t = (key) => i18n.t(key, lang);
@@ -86,7 +87,7 @@ app.get('/lang/:code', (req, res) => {
 });
 
 app.get('/', (req, res) => {
-  if (req.session.role === 'admin') return res.redirect('/admin/system');
+  if (req.session.role === 'admin') return res.redirect('/admin');
   if (req.session.role === 'reseller') return res.redirect('/reseller');
   res.redirect('/login');
 });

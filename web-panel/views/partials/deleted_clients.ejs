@@ -1,27 +1,23 @@
-<div class="panel">
-  <div class="panel-head">
-    <h2><%= t('deleted.title') %></h2>
-  </div>
+<section>
   <% if (deletedClients.length === 0) { %>
-    <div class="empty-state"><%= t('deleted.empty') %></div>
+    <div class="list-empty"><i data-lucide="archive"></i><div><%= t('deleted.empty') %></div></div>
   <% } else { %>
-  <div class="table-scroll">
-  <table>
-    <thead>
-      <tr><th><%= t('clients.th.identifier') %></th><th><%= t('clients.th.type') %></th><th><%= t('deleted.th.quota_kept') %></th><th><%= t('deleted.th.created') %></th><th><%= t('deleted.th.deleted') %></th></tr>
-    </thead>
-    <tbody>
-      <% deletedClients.forEach(c => { %>
-      <tr>
-        <td class="mono"><%= c.identifier %></td>
-        <td><%= c.type === 'ssh' ? 'SSH' : 'ZiVPN' %></td>
-        <td class="mono"><%= c.usage_at_deletion_gb == null ? t('deleted.unlimited_uncounted') : fmtData(c.usage_at_deletion_gb) %></td>
-        <td class="mono"><%= c.created_at %></td>
-        <td class="mono"><%= c.deleted_at %></td>
-      </tr>
-      <% }) %>
-    </tbody>
-  </table>
+  <p class="dim" style="margin-bottom:10px;">La consommation des comptes supprimés reste comptée dans le quota du revendeur.</p>
+  <div class="data-list">
+    <% deletedClients.forEach(c => { %>
+    <article class="item">
+      <div class="item-row">
+        <div>
+          <div class="item-title"><span class="name mono"><%= c.identifier %></span><span class="type-badge"><%= c.type === 'ssh' ? 'SSH' : 'ZiVPN' %></span><span class="pill deleted">supprimé</span></div>
+          <div class="item-sub"><span><%= t('deleted.th.created') %> : <%= c.created_at %></span><span><%= t('deleted.th.deleted') %> : <%= c.deleted_at %></span></div>
+        </div>
+        <div class="metric" style="text-align:right;">
+          <div class="metric-label"><%= t('deleted.th.quota_kept') %></div>
+          <div class="metric-value"><%= c.usage_at_deletion_gb == null ? t('deleted.unlimited_uncounted') : fmtData(c.usage_at_deletion_gb) %></div>
+        </div>
+      </div>
+    </article>
+    <% }) %>
   </div>
   <% } %>
-</div>
+</section>

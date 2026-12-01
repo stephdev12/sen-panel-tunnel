@@ -6,7 +6,7 @@
 const path = require('path');
 
 module.exports = {
-  VERSION: '2.0.0',
+  VERSION: '3.0.0',
 
   // Web server
   PORT: process.env.PORT || 3000,

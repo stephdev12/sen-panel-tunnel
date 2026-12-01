@@ -9,6 +9,7 @@ const config = require('../config');
 const system = require('../lib/system');
 const expiry = require('../lib/expiry');
 const { requireAdmin } = require('../middleware/auth');
+const systemInfo = require('../lib/systemInfo');
 
 const router = express.Router();
 router.use(requireAdmin);
@@ -17,14 +18,56 @@ function actorFrom(req) {
   return { type: 'admin', name: req.session.username };
 }
 
+function daysUntil(dateStr) {
+  if (!dateStr) return null;
+  const d = new Date(String(dateStr).replace(' ', 'T'));
+  if (Number.isNaN(d.getTime())) return null;
+  return Math.ceil((d.getTime() - Date.now()) / 86400000);
+}
+
 router.get('/', (req, res) => {
   const resellers = db.prepare('SELECT * FROM resellers ORDER BY created_at DESC').all();
-  const enriched = resellers.map((r) => ({ ...r, stats: quota.getResellerStats(r) }));
-  const activity = audit.recent(null, 10);
+  const enriched = resellers.map((r) => {
+    const stats = quota.getResellerStats(r);
+    const quotaPct = r.data_quota_gb ? Math.min(100, Math.round((stats.consumedTotalGb / r.data_quota_gb) * 100)) : null;
+    const surfeoPct = r.surfeo_quota_gb ? Math.min(100, Math.round((stats.surfeoConsumedTotalGb / r.surfeo_quota_gb) * 100)) : null;
+    return { ...r, stats, quotaPct, surfeoPct, daysLeft: daysUntil(r.expiry_date) };
+  });
+
+  // Alerts: what needs the admin's attention right now
+  const alerts = [];
+  for (const r of enriched) {
+    if (r.status !== 'active') alerts.push({ level: 'danger', icon: 'lock', resellerId: r.id, text: `${r.username} : compte verrouillé` });
+    else if (r.daysLeft != null && r.daysLeft <= 7) alerts.push({ level: 'warning', icon: 'calendar-clock', resellerId: r.id, text: `${r.username} : expire dans ${Math.max(0, r.daysLeft)} j` });
+    if (r.quotaPct != null && r.quotaPct >= 85) alerts.push({ level: r.quotaPct >= 100 ? 'danger' : 'warning', icon: 'database', resellerId: r.id, text: `${r.username} : quota simple à ${r.quotaPct}%` });
+    if (r.surfeoPct != null && r.surfeoPct >= 85) alerts.push({ level: r.surfeoPct >= 100 ? 'danger' : 'warning', icon: 'smartphone', resellerId: r.id, text: `${r.username} : quota Surfeo à ${r.surfeoPct}%` });
+  }
+
+  const totals = {
+    resellers: enriched.length,
+    resellersActive: enriched.filter((r) => r.status === 'active').length,
+    clients: enriched.reduce((a, r) => a + r.stats.activeClientCount, 0),
+    clientsLocked: enriched.reduce((a, r) => a + r.stats.lockedClientCount, 0),
+    online: enriched.reduce((a, r) => a + r.stats.onlineClientCount, 0),
+    capacity: enriched.reduce((a, r) => a + (r.max_users || 0), 0),
+    consumedGb: enriched.reduce((a, r) => a + r.stats.consumedTotalGb, 0),
+    surfeoGb: enriched.reduce((a, r) => a + (r.stats.surfeoConsumedTotalGb || 0), 0),
+    surfeoAccounts: db.prepare('SELECT COUNT(*) AS n FROM app_accounts').get().n,
+    surfeoActive: db.prepare("SELECT COUNT(*) AS n FROM app_accounts WHERE state = 'active'").get().n
+  };
+  const topConsumers = [...enriched]
+    .sort((a, b) => (b.stats.consumedTotalGb + (b.stats.surfeoConsumedTotalGb || 0)) - (a.stats.consumedTotalGb + (a.stats.surfeoConsumedTotalGb || 0)))
+    .slice(0, 5);
+
   res.render('admin/dashboard', {
     resellers: enriched,
     protocols: config.PROTOCOLS,
-    activity,
+    activity: audit.recent(null, 8),
+    alerts,
+    totals,
+    topConsumers,
+    health: systemInfo.getHealth(),
+    uptime: systemInfo.getUptime(),
     error: req.query.error,
     success: req.query.success
   });
@@ -174,6 +217,38 @@ router.post('/resellers/:id/edit', (req, res) => {
   } catch (e) {
     res.redirect(`/admin/resellers/${id}?error=` + encodeURIComponent(e.message));
   }
+});
+
+// Dedicated reseller password form (the detail page already posted here, but the route was
+// missing and returned a 404).
+router.post('/resellers/:id/password', (req, res) => {
+  const id = req.params.id;
+  try {
+    const { new_password } = req.body;
+    if (!new_password || new_password.length < 6) throw new Error('Le mot de passe doit contenir au moins 6 caractères.');
+    const reseller = db.prepare('SELECT * FROM resellers WHERE id = ?').get(id);
+    if (!reseller) throw new Error('Reseller introuvable.');
+    db.prepare('UPDATE resellers SET password_hash = ? WHERE id = ?').run(bcrypt.hashSync(new_password, 10), id);
+    audit.log('admin', req.session.username, 'reseller_password', `Mot de passe du reseller "${reseller.username}" changé`, id);
+    res.redirect(`/admin/resellers/${id}?success=` + encodeURIComponent('Mot de passe du reseller mis à jour.'));
+  } catch (e) {
+    res.redirect(`/admin/resellers/${id}?error=` + encodeURIComponent(e.message));
+  }
+});
+
+// "View as reseller": the admin opens the reseller's own dashboard to help/support them.
+// The admin identity is kept in session.impersonator; a banner offers to switch back.
+router.post('/resellers/:id/impersonate', (req, res) => {
+  const reseller = db.prepare('SELECT * FROM resellers WHERE id = ?').get(req.params.id);
+  if (!reseller) return res.redirect('/admin?error=' + encodeURIComponent('Reseller introuvable.'));
+  const admin = { id: req.session.userId, username: req.session.username };
+  const lang = req.session.lang;
+  audit.log('admin', admin.username, 'reseller_impersonate', `Connexion à l'espace du reseller "${reseller.username}"`, reseller.id);
+  req.session.regenerate((err) => {
+    if (err) return res.redirect('/admin?error=' + encodeURIComponent('Session indisponible.'));
+    Object.assign(req.session, { role: 'reseller', userId: reseller.id, username: reseller.username, impersonator: admin, lang });
+    req.session.save(() => res.redirect('/reseller'));
+  });
 });
 
 router.post('/resellers/:id/toggle-lock', (req, res) => {
@@ -342,7 +417,6 @@ router.post('/clients/:clientId/password', (req, res) => {
 const protocolManager = require('../lib/protocolManager');
 const trafficMonitor = require('../lib/trafficMonitor');
 const torrentBlock = require('../lib/torrentBlock');
-const systemInfo = require('../lib/systemInfo');
 
 router.get('/system', (req, res) => {
   const iface = trafficMonitor.getDefaultInterface();

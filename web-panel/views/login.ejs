@@ -1,46 +1,36 @@
 <%- include('partials/head', { title: 'Connexion — SEN PANEL TUNNEL' }) %>
 <div class="login-shell">
   <div class="login-card">
-    <div class="brand">
-      <span class="brand-dot"></span>
-      <span class="brand-text">SEN PANEL TUNNEL</span>
+    <div class="brand" style="flex-direction:column; gap:12px; margin-bottom:8px;">
+      <span class="kpi-icon blue" style="width:48px;height:48px;border-radius:14px;"><i data-lucide="shield-check" style="width:24px;height:24px;"></i></span>
+      <span class="brand-text" style="font-size:18px;">SEN PANEL TUNNEL</span>
     </div>
-    <p class="login-sub"><%= t('login.subtitle') %></p>
-
-    <div style="display:flex; justify-content:center; gap:8px; margin: -10px 0 20px; font-size: 12px;">
-      <a href="/lang/fr" class="dim" style="<%= lang === 'fr' ? 'color:var(--text); font-weight:700;' : '' %>">FR</a>
-      <span class="dim">·</span>
-      <a href="/lang/en" class="dim" style="<%= lang === 'en' ? 'color:var(--text); font-weight:700;' : '' %>">EN</a>
-    </div>
+    <p class="login-sub" style="margin:0 0 20px;"><%= t('login.subtitle') %></p>
 
     <% if (error) { %>
-      <div class="alert error">
-        <i data-lucide="alert-circle"></i>
-        <span><%= error %></span>
-      </div>
+      <div class="alert error"><i data-lucide="alert-circle"></i><span><%= error %></span></div>
     <% } %>
 
     <form method="POST" action="/login">
-      <div>
+      <div class="field">
         <label for="username"><%= t('login.username') %></label>
-        <input type="text" id="username" name="username" required autofocus autocomplete="username">
+        <input type="text" id="username" name="username" required autofocus autocomplete="username" autocapitalize="none" spellcheck="false">
       </div>
-
-      <div style="margin-top:12px;">
+      <div class="field" style="margin-top:12px;">
         <label for="password"><%= t('login.password') %></label>
         <input type="password" id="password" name="password" required autocomplete="current-password">
       </div>
-
-      <button class="btn" type="submit" style="width:100%; margin-top:20px; height:40px;">
-        <i data-lucide="log-in" style="width:15px; height:15px;"></i> <%= t('login.submit') %>
+      <button class="btn block" type="submit" style="margin-top:20px; height:44px;">
+        <i data-lucide="log-in"></i> <%= t('login.submit') %>
       </button>
     </form>
 
-    <div class="login-footer">
-      <span>SEN PANEL TUNNEL v<%= typeof version !== 'undefined' ? version : '2.0' %></span>
-      <span> · </span>
-      <a href="/about" target="_blank" rel="noopener"><%= t('nav.about') %></a>
+    <div class="login-footer" style="display:flex; justify-content:center; gap:10px; align-items:center;">
+      <a href="/lang/fr" class="<%= lang === 'fr' ? '' : 'dim' %>">FR</a><span class="dim">·</span><a href="/lang/en" class="<%= lang === 'en' ? '' : 'dim' %>">EN</a>
+      <span class="dim">·</span><button type="button" class="link-btn" data-theme-toggle style="color:var(--dim);"><i data-lucide="sun-moon"></i> Thème</button>
+      <span class="dim">·</span><a href="/about" target="_blank" rel="noopener" class="dim"><%= t('nav.about') %></a>
     </div>
+    <div class="login-footer" style="margin-top:6px;">v<%= typeof version !== 'undefined' ? version : '2.0' %></div>
   </div>
 </div>
 </body>

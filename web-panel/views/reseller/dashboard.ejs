@@ -1,25 +1,34 @@
-<%- include('../partials/head', { title: 'Mes clients — SEN PANEL TUNNEL' }) %>
+<%- include('../partials/head', { title: 'Tableau de bord — SEN PANEL TUNNEL' }) %>
 <div class="shell">
-  <%- include('../partials/sidebar', { role: 'reseller' }) %>
-
+  <%- include('../partials/sidebar', { role: 'reseller', pageTitle: 'Tableau de bord' }) %>
+<%
+  const lvl = (pct) => pct >= 90 ? 'crit' : (pct >= 75 ? 'warn' : '');
+  const maxSurfeo = reseller.max_surfeo_users != null ? reseller.max_surfeo_users : 5;
+  const simplePct = reseller.data_quota_gb ? Math.min(100, Math.round((stats.consumedTotalGb / reseller.data_quota_gb) * 100)) : null;
+  const surfeoPct = reseller.surfeo_quota_gb ? Math.min(100, Math.round(((stats.surfeoConsumedTotalGb || 0) / reseller.surfeo_quota_gb) * 100)) : null;
+  const connPct = reseller.max_users ? Math.min(100, Math.round((stats.allocatedConnections / reseller.max_users) * 100)) : 0;
+  const stateLabel = { active: 'Actif', pending: 'En attente', expired: 'Expiré', quota_exhausted: 'Quota épuisé', quota_exceeded: 'Quota épuisé', locked_temporarily: 'Bloqué', revoked: 'Révoqué' };
+  function formatByteCount(b) {
+    if (b == null || b <= 0) return '0 o';
+    const units = ['o', 'Ko', 'Mo', 'Go', 'To'];
+    let idx = 0; let val = b;
+    while (val >= 1024 && idx < units.length - 1) { val /= 1024; idx++; }
+    return (idx === 0 ? Math.round(val) : val.toFixed(val < 10 ? 2 : 1)) + ' ' + units[idx];
+  }
+%>
   <main class="main">
-    <div class="topbar">
+    <div class="page-header">
       <div>
-        <h1 class="page-title"><%= t('nav.my_clients') %></h1>
+        <h1>Bonjour, <%= reseller.username %></h1>
         <p class="page-sub">
-          <span class="pill <%= reseller.status %>">
-            <%= reseller.status === 'active' ? t('common.account_active') : (reseller.status === 'locked_manual' ? t('common.account_locked') : t('common.account_expired')) %>
-          </span>
+          <span class="pill <%= reseller.status %>"><%= reseller.status === 'active' ? t('common.account_active') : (reseller.status === 'locked_manual' ? t('common.account_locked') : t('common.account_expired')) %></span>
+          <span class="dim"><i data-lucide="calendar" style="width:12px;height:12px;vertical-align:-2px;"></i> Expire : <%= reseller.expiry_date || t('common.never') %></span>
         </p>
       </div>
-      <div class="user-chip">
-        <div class="avatar"><%= (username || '?').charAt(0).toUpperCase() %></div>
-        <span><%= t('common.connected_as') %> <b><%= username %></b></span>
+      <div class="header-actions">
+        <button class="btn subtle" data-open="dlg-reseller-password"><i data-lucide="key-round"></i> Mot de passe</button>
       </div>
     </div>
-
-    <% if (error) { %><div class="alert error"><i data-lucide="alert-circle"></i> <%= error %></div><% } %>
-    <% if (success) { %><div class="alert success"><i data-lucide="check-circle"></i> <%= success %></div><% } %>
 
     <% if (reseller.status !== 'active') { %>
       <div class="alert error">
@@ -28,285 +37,229 @@
       </div>
     <% } %>
 
-    <!-- 3X-UI Minimal Stat Grid -->
-    <div class="stat-grid">
-      <div class="stat-card">
-        <div class="stat-header">
-          <span class="stat-label"><%= t('reseller_dash.stat.online_users') %></span>
-          <i data-lucide="users" class="stat-icon"></i>
-        </div>
-        <div class="stat-value"><%= stats.onlineClientCount %> <span class="dim" style="font-size:16px;">/ <%= reseller.max_users %></span></div>
-        <div class="quota-text"><span class="quota-text-label">Allouées:</span> <span class="quota-text-value"><%= stats.allocatedConnections %> / <%= reseller.max_users %></span></div>
-      </div>
-
-      <div class="stat-card">
-        <div class="stat-header">
-          <span class="stat-label">Quota Surfeo</span>
-          <i data-lucide="smartphone" class="stat-icon" style="color:var(--accent);"></i>
-        </div>
-        <div class="stat-value accent">
-          <%= fmtData(stats.surfeoConsumedTotalGb || 0) %>
-          <span class="dim" style="font-size:15px;">/ <%= reseller.surfeo_quota_gb != null ? fmtData(reseller.surfeo_quota_gb) : t('common.unlimited') %></span>
-        </div>
-        <% if (reseller.surfeo_quota_gb != null) {
-             const surfeoUsedPct = Math.min(100, Math.round(((stats.surfeoConsumedTotalGb || 0) / reseller.surfeo_quota_gb) * 100));
-             const surfeoBarLevel = surfeoUsedPct >= 90 ? 'quota-bar-danger' : (surfeoUsedPct >= 75 ? 'quota-bar-warning' : '');
-             const surfeoRemGb = Math.max(0, reseller.surfeo_quota_gb - (stats.surfeoConsumedTotalGb || 0));
-        %>
-          <div class="quota-bar-row" style="margin-top:6px;">
-            <div class="quota-bar-track">
-              <div class="quota-bar-fill <%= surfeoBarLevel %>" style="width: <%= surfeoUsedPct %>%;"></div>
-            </div>
-            <span class="quota-bar-pct <%= surfeoBarLevel %>"><%= surfeoUsedPct %>%</span>
-          </div>
-          <div class="quota-text" style="margin-top:6px; display:flex; justify-content:space-between; align-items:center;">
-            <div><span class="quota-text-label">Restant :</span> <span class="quota-text-value" style="font-weight:600;"><%= fmtData(surfeoRemGb) %></span></div>
-            <div><span class="quota-text-label">Comptes :</span> <span class="quota-text-value"><%= surfeoAccounts.length %> / <%= reseller.max_surfeo_users != null ? reseller.max_surfeo_users : 5 %></span></div>
-          </div>
-        <% } else { %>
-          <div class="quota-text"><span class="quota-text-label">Comptes :</span> <span class="quota-text-value"><%= surfeoAccounts.length %> / <%= reseller.max_surfeo_users != null ? reseller.max_surfeo_users : 5 %></span></div>
-        <% } %>
-      </div>
-
-      <div class="stat-card">
-        <div class="stat-header">
-          <span class="stat-label"><%= t('reseller_dash.stat.quota_consumed') %> (Simple)</span>
-          <i data-lucide="activity" class="stat-icon"></i>
-        </div>
-        <div class="stat-value">
-          <%= fmtData(stats.consumedTotalGb) %>
-          <span class="dim" style="font-size:16px;">/ <%= reseller.data_quota_gb != null ? fmtData(reseller.data_quota_gb) : t('common.unlimited') %></span>
-        </div>
-        <% if (reseller.data_quota_gb != null) { 
-             const usedPct = Math.min(100, Math.round((stats.consumedTotalGb / reseller.data_quota_gb) * 100));
-             const barLevel = usedPct >= 90 ? 'quota-bar-danger' : (usedPct >= 75 ? 'quota-bar-warning' : '');
-             const remainingGb = Math.max(0, reseller.data_quota_gb - stats.consumedTotalGb);
-        %>
-          <div class="quota-bar-row" style="margin-top:6px;">
-            <div class="quota-bar-track">
-              <div class="quota-bar-fill <%= barLevel %>" style="width: <%= usedPct %>%;"></div>
-            </div>
-            <span class="quota-bar-pct <%= barLevel %>"><%= usedPct %>%</span>
-          </div>
-          <div class="quota-text" style="margin-top:6px; display:flex; justify-content:space-between; align-items:center;">
-            <div><span class="quota-text-label">Restant :</span> <span class="quota-text-value" style="font-weight:600;"><%= fmtData(remainingGb) %></span></div>
-            <div><span class="quota-text-label">Total :</span> <span class="quota-text-value"><%= fmtData(reseller.data_quota_gb) %></span></div>
-          </div>
-        <% } %>
-      </div>
-
-      <div class="stat-card">
-        <div class="stat-header">
-          <span class="stat-label"><%= t('reseller_dash.stat.account_expiry') %></span>
-          <i data-lucide="clock" class="stat-icon"></i>
-        </div>
-        <div class="stat-value mono" style="font-size:16px;"><%= reseller.expiry_date || t('common.never') %></div>
-      </div>
-    </div>
-
     <% if (typeof createdKey !== 'undefined' && createdKey) { %>
-    <div class="panel" style="border-color: var(--accent); background: var(--accent-soft);">
-      <div class="panel-head" style="border-color: var(--accent-border);">
-        <h2 style="color:var(--accent);"><i data-lucide="key"></i> Clé d'activation Surfeo générée</h2>
+    <div class="key-card">
+      <div class="card-head"><h2 style="color:var(--accent);"><i data-lucide="key-round"></i> Clé d'activation Surfeo</h2></div>
+      <p class="muted" style="margin-bottom:8px;">Compte <b><%= createdKey.username %></b> · Appareil <span class="mono"><%= createdKey.deviceId %></span></p>
+      <div class="key" id="copyKeyInput"><%= createdKey.key %></div>
+      <div class="details-actions">
+        <button class="btn" data-copy-target="copyKeyInput" data-copied-label="Clé copiée !"><i data-lucide="copy"></i> Copier la clé</button>
+        <button class="btn subtle" data-copy-target="copyKeyMsg" data-copied-label="Message copié !"><i data-lucide="message-square"></i> Copier le message client</button>
       </div>
-      <p style="margin-bottom:8px; font-size:13px;">Compte : <b><%= createdKey.username %></b> · Appareil : <code class="mono"><%= createdKey.deviceId %></code></p>
-      <div style="display:flex; align-items:center; gap:8px; margin: 12px 0;">
-        <input type="text" id="copyKeyInput" value="<%= createdKey.key %>" readonly class="mono" style="font-size:15px; font-weight:700; background:var(--bg); border-color:var(--accent-border);">
-        <button class="btn" data-copy-target="copyKeyInput" data-copied-label="Clé copiée !">
-          <i data-lucide="copy" style="width:14px; height:14px;"></i> Copier
-        </button>
-      </div>
-      <p class="dim" style="margin-bottom:0;">Message client : <code>Voici votre clé Surfeo pour l'appareil <%= createdKey.deviceId %> : <%= createdKey.key %></code></p>
+      <span id="copyKeyMsg" hidden>Voici votre clé Surfeo : <%= createdKey.key %>
+Installez l'application Surfeo, puis collez cette clé à l'écran d'activation.</span>
+      <p class="dim" style="margin-top:8px;">Cette clé ne sera plus affichée : copiez-la maintenant.</p>
     </div>
     <% } %>
 
-    <!-- Section Comptes Surfeo (Mobile App) -->
-    <div class="panel">
-      <div class="panel-head">
-        <h2><i data-lucide="smartphone"></i> Clients Surfeo (<%= surfeoAccounts.length %> / <%= reseller.max_surfeo_users != null ? reseller.max_surfeo_users : 5 %>)</h2>
+    <!-- KPIs -->
+    <div class="kpi-grid">
+      <div class="kpi">
+        <div class="kpi-top"><span class="kpi-label"><%= t('reseller_dash.stat.online_users') %></span><span class="kpi-icon green"><i data-lucide="radio"></i></span></div>
+        <div class="kpi-value"><%= stats.onlineClientCount %> <small>/ <%= reseller.max_users %></small></div>
+        <div class="progress <%= lvl(connPct) %>"><span style="width:<%= connPct %>%"></span></div>
+        <div class="kpi-foot"><span>Connexions allouées</span><b><%= stats.allocatedConnections %> / <%= reseller.max_users %></b></div>
       </div>
+      <div class="kpi">
+        <div class="kpi-top"><span class="kpi-label">Quota clients</span><span class="kpi-icon amber"><i data-lucide="database"></i></span></div>
+        <div class="kpi-value" style="font-size:20px;"><%= fmtData(stats.consumedTotalGb) %> <small>/ <%= reseller.data_quota_gb != null ? fmtData(reseller.data_quota_gb) : '∞' %></small></div>
+        <% if (simplePct != null) { %>
+          <div class="progress <%= lvl(simplePct) %>"><span style="width:<%= simplePct %>%"></span></div>
+          <div class="kpi-foot"><span>Restant</span><b><%= fmtData(Math.max(0, reseller.data_quota_gb - stats.consumedTotalGb)) %></b></div>
+        <% } else { %><div class="kpi-foot"><span>Illimité</span></div><% } %>
+      </div>
+      <div class="kpi">
+        <div class="kpi-top"><span class="kpi-label">Quota Surfeo</span><span class="kpi-icon blue"><i data-lucide="smartphone"></i></span></div>
+        <div class="kpi-value" style="font-size:20px;"><%= fmtData(stats.surfeoConsumedTotalGb || 0) %> <small>/ <%= reseller.surfeo_quota_gb != null ? fmtData(reseller.surfeo_quota_gb) : '∞' %></small></div>
+        <% if (surfeoPct != null) { %><div class="progress <%= lvl(surfeoPct) %>"><span style="width:<%= surfeoPct %>%"></span></div><% } %>
+        <div class="kpi-foot"><span>Comptes</span><b><%= surfeoAccounts.length %> / <%= maxSurfeo %></b></div>
+      </div>
+      <div class="kpi">
+        <div class="kpi-top"><span class="kpi-label">Clients</span><span class="kpi-icon"><i data-lucide="contact"></i></span></div>
+        <div class="kpi-value"><%= stats.activeClientCount %></div>
+        <div class="kpi-foot"><span><%= t('reseller_dash.stat.locked_clients') %></span><b><%= stats.lockedClientCount %></b></div>
+      </div>
+    </div>
 
-      <%
-      function formatByteCount(b) {
-        if (b == null || b <= 0) return '0 B';
-        const units = ['B', 'Ko', 'Mo', 'Go', 'To'];
-        let idx = 0;
-        let val = b;
-        while (val >= 1024 && idx < units.length - 1) {
-          val /= 1024;
-          idx++;
-        }
-        return (idx === 0 ? Math.round(val) : val.toFixed(val < 10 ? 2 : 1)) + ' ' + units[idx];
-      }
-      %>
+    <div class="tabs" data-tabs="main" role="tablist">
+      <button class="tab" data-tab="tab-clients" type="button"><i data-lucide="contact"></i> Clients <span class="count"><%= clients.length %></span></button>
+      <button class="tab" data-tab="tab-surfeo" type="button"><i data-lucide="smartphone"></i> Surfeo <span class="count"><%= surfeoAccounts.length %></span></button>
+      <button class="tab" data-tab="tab-deleted" type="button"><i data-lucide="archive"></i> Supprimés</button>
+      <button class="tab" data-tab="tab-activity" type="button"><i data-lucide="history"></i> Activité</button>
+    </div>
+
+    <div class="tab-panel" id="tab-clients">
+      <%- include('../partials/client_manager', { createAction: '/reseller/clients', clientBase: '/reseller/clients', clients, allowedProtocols }) %>
+    </div>
+
+    <div class="tab-panel" id="tab-surfeo">
+      <div class="toolbar">
+        <label class="search" style="margin:0;">
+          <i data-lucide="search"></i>
+          <input type="text" placeholder="Rechercher un compte Surfeo…" data-search-for="surfeo-list" aria-label="Rechercher">
+        </label>
+        <% if (surfeoAccounts.length < maxSurfeo) { %>
+          <button class="btn desktop-only" type="button" data-open="dlg-new-surfeo"><i data-lucide="plus"></i> Nouvelle clé Surfeo</button>
+        <% } %>
+      </div>
+      <div class="chips" data-filter-for="surfeo-list" style="margin-bottom:12px;">
+        <button type="button" class="chip active" data-filter="all">Tous</button>
+        <button type="button" class="chip" data-filter="active">Actifs</button>
+        <button type="button" class="chip" data-filter="pending">En attente</button>
+        <button type="button" class="chip" data-filter="blocked">Bloqués</button>
+      </div>
 
       <% if (surfeoAccounts.length === 0) { %>
-        <div class="empty-state">
-          <i data-lucide="smartphone" style="width:36px; height:36px; opacity:0.3; margin-bottom:8px;"></i>
-          <div>Aucun compte client Surfeo créé pour le moment.</div>
+        <div class="list-empty">
+          <i data-lucide="smartphone"></i>
+          <div>Aucun compte Surfeo pour le moment.</div>
+          <% if (maxSurfeo > 0) { %><button class="btn" type="button" style="margin-top:12px;" data-open="dlg-new-surfeo"><i data-lucide="plus"></i> Créer une clé</button><% } %>
         </div>
       <% } else { %>
-      <div class="table-scroll">
-        <table>
-          <thead>
-            <tr>
-              <th>Identifiant</th>
-              <th>Appareils</th>
-              <th>Profil</th>
-              <th>Statut</th>
-              <th>Trafic / Quota</th>
-              <th>Clé (Fin)</th>
-              <th style="text-align:right;">Actions</th>
-            </tr>
-          </thead>
-          <tbody>
-            <% surfeoAccounts.forEach(a => { %>
-            <tr>
-              <td><b><%= a.username %></b></td>
-              <td>
-                <span class="mono" style="font-weight:600;"><%= a.devices ? a.devices.length : (a.device_id ? 1 : 0) %> / <%= a.max_devices || 2 %></span>
-                <% if (a.devices && a.devices.length > 0) { %>
-                  <div style="display:flex; flex-wrap:wrap; gap:3px; margin-top:2px;">
-                    <% a.devices.forEach(d => { %>
-                      <span class="pill" style="font-size:9.5px; padding:0 5px;"><%= d.device_platform || 'device' %></span>
-                    <% }) %>
-                  </div>
-                <% } else if (a.device_id) { %>
-                  <div class="dim" style="font-size:10px;"><code class="mono"><%= a.device_id.slice(0, 9) %>...</code></div>
-                <% } else { %>
-                  <div class="dim" style="font-size:10px;">En attente</div>
-                <% } %>
-              </td>
-              <td><span class="mono" style="font-size:12px;"><%= a.profile_name || '-' %></span></td>
-              <td>
-                <span class="pill <%= a.state === 'active' ? 'active' : (a.state === 'pending' ? 'pending' : 'danger') %>">
-                  <%= a.state %>
-                </span>
-              </td>
-              <td>
-                <div style="min-width: 130px;">
-                  <div style="display:flex; justify-content:space-between; font-size:11.5px; margin-bottom:3px;">
-                    <span class="mono" style="font-weight:600;"><%= formatByteCount(a.usedBytes) %></span>
-                    <span class="dim"><%= a.quota_gb ? a.quota_gb + ' Go' : 'Illimité' %></span>
-                  </div>
-                  <% if (a.quota_gb > 0) { %>
-                    <div class="quota-bar-track">
-                      <div class="quota-bar-fill <%= a.percentUsed >= 90 ? 'quota-bar-danger' : (a.percentUsed >= 75 ? 'quota-bar-warning' : '') %>" style="width:<%= Math.min(100, a.percentUsed) %>%;"></div>
+      <div class="data-list" id="surfeo-list" data-list>
+        <% surfeoAccounts.forEach(a => {
+             const tag = a.state === 'active' ? 'active' : (a.state === 'pending' ? 'pending' : 'blocked');
+             const devCount = a.devices ? a.devices.length : (a.device_id ? 1 : 0);
+        %>
+        <article class="item" data-search="<%= a.username %> <%= a.profile_name || '' %>" data-tags="<%= tag %>">
+          <div class="item-row">
+            <div>
+              <div class="item-title">
+                <span class="name"><%= a.username %></span>
+                <span class="pill <%= a.state === 'active' ? 'active' : (a.state === 'pending' ? 'pending' : 'danger') %>"><%= stateLabel[a.state] || a.state %></span>
+              </div>
+              <div class="item-sub">
+                <span><i data-lucide="layers"></i><%= a.profile_name || '—' %></span>
+                <span><i data-lucide="calendar"></i><%= a.expiry_date || t('common.never') %></span>
+                <span><i data-lucide="key-round"></i>…<%= a.key_last4 || '----' %></span>
+              </div>
+            </div>
+            <div class="item-actions">
+              <button type="button" class="icon-btn" data-expand="manage" title="Gérer"><i data-lucide="settings-2"></i></button>
+            </div>
+            <div class="item-metrics">
+              <div class="metric">
+                <div class="metric-label">Appareils</div>
+                <div class="metric-value"><%= devCount %> <span class="dim">/ <%= a.max_devices || 2 %></span></div>
+              </div>
+              <div class="metric">
+                <div class="metric-label">Trafic</div>
+                <div class="metric-value"><%= formatByteCount(a.usedBytes) %> <span class="dim">/ <%= a.quota_gb ? a.quota_gb + ' Go' : '∞' %></span></div>
+                <% if (a.quota_gb > 0) { %><div class="progress <%= lvl(a.percentUsed) %>"><span style="width:<%= Math.min(100, a.percentUsed) %>%"></span></div><% } %>
+              </div>
+              <div class="metric">
+                <div class="metric-label">Dernière activité</div>
+                <div class="metric-value dim" style="font-size:12px;"><%= (a.devices && a.devices.length && a.devices[0].last_active_at) || a.last_active_at || '—' %></div>
+              </div>
+            </div>
+          </div>
+          <div class="item-details">
+            <div data-panel="manage">
+              <% if (a.devices && a.devices.length) { %>
+                <div class="kv">
+                  <% a.devices.forEach(d => { %>
+                    <div class="kv-block">
+                      <h4><%= d.device_platform || 'Appareil' %></h4>
+                      <span class="mono"><%= d.device_id %></span>
+                      <span class="dim">v<%= d.app_version || '?' %> · <%= d.last_active_at || '—' %></span>
                     </div>
-                  <% } %>
+                  <% }) %>
                 </div>
-              </td>
-              <td class="mono dim">...<%= a.key_last4 || '----' %></td>
-              <td class="actions-cell">
-                <div class="action-strip">
-                  <!-- 1-Click Direct Traffic Reset Button -->
-                  <form method="POST" action="/reseller/surfeo/<%= a.id %>/reset-traffic" class="inline" onsubmit="return confirm('Remettre le trafic de <%= a.username %> à zéro ?');">
-                    <button type="submit" class="icon-btn action-reset" title="Remettre le trafic à zéro (1-clic)">
-                      <i data-lucide="rotate-ccw"></i>
-                    </button>
-                  </form>
-
-                  <form method="POST" action="/reseller/surfeo/<%= a.id %>/regenerate-key" class="inline" onsubmit="return confirm('Générer une nouvelle clé pour <%= a.username %> ?');">
-                    <button type="submit" class="icon-btn" title="Régénérer la clé d'activation">
-                      <i data-lucide="key"></i>
-                    </button>
-                  </form>
-
-                  <form method="POST" action="/reseller/app-accounts/<%= a.id %>/reset-devices" class="inline" onsubmit="return confirm('Dissocier tous les appareils liés ?');">
-                    <button type="submit" class="icon-btn" title="Dissocier les appareils">
-                      <i data-lucide="smartphone-nfc"></i>
-                    </button>
-                  </form>
-
-                  <form method="POST" action="/reseller/surfeo/<%= a.id %>/delete" class="inline" onsubmit="return confirm('Supprimer ce compte Surfeo ?');">
-                    <button type="submit" class="icon-btn action-danger" title="Supprimer définitivement">
-                      <i data-lucide="trash-2"></i>
-                    </button>
-                  </form>
-                </div>
-              </td>
-            </tr>
-            <% }) %>
-          </tbody>
-        </table>
+              <% } else { %>
+                <p class="dim">Aucun appareil lié : la clé n'a pas encore été activée.</p>
+              <% } %>
+              <div class="details-actions">
+                <form method="POST" action="/reseller/surfeo/<%= a.id %>/reset-traffic" class="inline" data-confirm="Remettre le trafic de <%= a.username %> à zéro ?">
+                  <button type="submit" class="btn small subtle"><i data-lucide="rotate-ccw"></i> Trafic à zéro</button>
+                </form>
+                <form method="POST" action="/reseller/surfeo/<%= a.id %>/regenerate-key" class="inline" data-confirm="Générer une nouvelle clé pour <%= a.username %> ? L'ancienne ne fonctionnera plus.">
+                  <button type="submit" class="btn small subtle"><i data-lucide="key-round"></i> Nouvelle clé</button>
+                </form>
+                <form method="POST" action="/reseller/app-accounts/<%= a.id %>/reset-devices" class="inline" data-confirm="Dissocier tous les appareils liés ?">
+                  <button type="submit" class="btn small subtle"><i data-lucide="smartphone-nfc"></i> Dissocier les appareils</button>
+                </form>
+                <form method="POST" action="/reseller/surfeo/<%= a.id %>/delete" class="inline" data-confirm="Supprimer définitivement ce compte Surfeo ?">
+                  <button type="submit" class="btn small danger"><i data-lucide="trash-2"></i> Supprimer</button>
+                </form>
+              </div>
+            </div>
+          </div>
+        </article>
+        <% }) %>
+        <div class="list-empty no-match" data-empty-for="surfeo-list">Aucun compte ne correspond.</div>
       </div>
+      <% } %>
+      <% if (surfeoAccounts.length < maxSurfeo) { %>
+        <button class="fab" type="button" data-open="dlg-new-surfeo" aria-label="Nouvelle clé Surfeo"><i data-lucide="plus"></i></button>
       <% } %>
     </div>
 
-    <!-- Formulaire Création Compte Surfeo -->
-    <% if (surfeoAccounts.length < (reseller.max_surfeo_users != null ? reseller.max_surfeo_users : 5)) { %>
-    <div class="panel">
-      <div class="panel-head">
-        <h2><i data-lucide="plus-circle"></i> Créer une clé client Surfeo</h2>
-      </div>
-      <form method="POST" action="/reseller/surfeo/create">
-        <div class="grid-3">
-          <div>
-            <label for="username">Identifiant SSH</label>
-            <input type="text" id="username" name="username" required placeholder="ex: client01">
-          </div>
-          <div>
-            <label for="device_id">ID Appareil (Optionnel)</label>
-            <input type="text" id="device_id" name="device_id" placeholder="Vide = liaison auto" class="mono">
-          </div>
-          <div>
-            <label for="max_devices">Max appareils</label>
-            <input type="number" id="max_devices" name="max_devices" value="2" min="1" max="10">
-          </div>
-        </div>
-
-        <div class="grid-3" style="margin-top:14px;">
-          <div>
-            <label for="profile_id">Profil de connexion</label>
-            <select id="profile_id" name="profile_id" required>
-              <% profiles.forEach(p => { %>
-                <option value="<%= p.id %>"><%= p.name %> (<%= p.type.toUpperCase() %>)</option>
-              <% }) %>
-            </select>
-          </div>
-          <div>
-            <label for="quota_gb">Quota de données Surfeo (Go)</label>
-            <input type="number" step="0.1" id="quota_gb" name="quota_gb" placeholder="Vide = Illimité" <%= reseller.surfeo_quota_gb != null ? 'max="' + reseller.surfeo_quota_gb + '"' : '' %>>
-            <% if (reseller.surfeo_quota_gb != null) { %>
-              <span class="dim" style="display:block; margin-top:3px;">Restant Surfeo : <%= fmtData(stats.surfeoRemainingGb != null ? stats.surfeoRemainingGb : reseller.surfeo_quota_gb) %> / <%= fmtData(reseller.surfeo_quota_gb) %></span>
-            <% } %>
-          </div>
-          <div>
-            <label for="expiry_date">Date et heure d'expiration</label>
-            <input type="datetime-local" id="expiry_date" name="expiry_date">
-          </div>
-        </div>
-
-        <div style="margin-top:16px;">
-          <button type="submit" class="btn">
-            <i data-lucide="check" style="width:14px; height:14px;"></i> Générer l'accès Surfeo
-          </button>
-        </div>
-      </form>
-    </div>
-    <% } %>
-
-    <%- include('../partials/client_manager', {
-      createAction: '/reseller/clients',
-      clientBase: '/reseller/clients',
-      clients,
-      allowedProtocols
-    }) %>
-
-    <%- include('../partials/deleted_clients', { deletedClients }) %>
-
-    <div class="panel">
-      <div class="panel-head"><h2><i data-lucide="lock"></i> <%= t('reseller_dash.account_title') %></h2></div>
-      <form method="POST" action="/reseller/change-password">
-        <label><%= t('common.new_password') %></label>
-        <input type="password" name="new_password" required minlength="6">
-        <div style="margin-top:12px;">
-          <button class="btn" type="submit"><%= t('common.change_password') %></button>
-        </div>
-      </form>
+    <div class="tab-panel" id="tab-deleted">
+      <%- include('../partials/deleted_clients', { deletedClients }) %>
     </div>
 
+    <div class="tab-panel" id="tab-activity">
+      <%- include('../partials/activity_log', { activity, activityTitle: 'Mes dernières actions' }) %>
+      <a href="/reseller/activity" class="btn subtle">Tout l'historique</a>
+    </div>
   </main>
 </div>
+
+<% if (surfeoAccounts.length < maxSurfeo) { %>
+<dialog class="sheet" id="dlg-new-surfeo">
+  <div class="sheet-body">
+    <div class="sheet-grip"></div>
+    <div class="sheet-head">
+      <h3><i data-lucide="smartphone"></i> Nouvelle clé Surfeo</h3>
+      <button type="button" class="icon-btn" data-close aria-label="Fermer"><i data-lucide="x"></i></button>
+    </div>
+    <form method="POST" action="/reseller/surfeo/create">
+      <div class="form-grid two">
+        <div class="field"><label for="s_username">Identifiant</label><input type="text" id="s_username" name="username" required placeholder="ex: client01" autocomplete="off"></div>
+        <div class="field">
+          <label for="s_profile">Profil de connexion</label>
+          <select id="s_profile" name="profile_id" required>
+            <% profiles.forEach(p => { %><option value="<%= p.id %>"><%= p.name %> (<%= p.type.toUpperCase() %>)</option><% }) %>
+          </select>
+        </div>
+      </div>
+      <div class="form-grid three" style="margin-top:12px;">
+        <div class="field">
+          <label for="s_quota">Quota (Go)</label>
+          <input type="number" step="0.1" id="s_quota" name="quota_gb" placeholder="Vide = illimité" <%= reseller.surfeo_quota_gb != null ? 'max="' + reseller.surfeo_quota_gb + '"' : '' %>>
+          <% if (reseller.surfeo_quota_gb != null) { %><div class="hint">Restant : <%= fmtData(stats.surfeoRemainingGb != null ? stats.surfeoRemainingGb : reseller.surfeo_quota_gb) %></div><% } %>
+        </div>
+        <div class="field"><label for="s_maxdev">Appareils max</label><input type="number" id="s_maxdev" name="max_devices" value="2" min="1" max="10"></div>
+        <div class="field"><label for="s_expiry">Expiration</label><input type="datetime-local" id="s_expiry" name="expiry_date"></div>
+      </div>
+      <div class="field" style="margin-top:12px;">
+        <label for="s_device">ID appareil (optionnel)</label>
+        <input type="text" id="s_device" name="device_id" placeholder="Vide = liaison automatique à l'activation" class="mono">
+      </div>
+      <div class="sheet-foot">
+        <button type="button" class="btn subtle" data-close>Annuler</button>
+        <button type="submit" class="btn"><i data-lucide="check"></i> Générer la clé</button>
+      </div>
+    </form>
+  </div>
+</dialog>
+<% } %>
+
+<dialog class="sheet" id="dlg-reseller-password">
+  <div class="sheet-body">
+    <div class="sheet-grip"></div>
+    <div class="sheet-head">
+      <h3><i data-lucide="key-round"></i> <%= t('reseller_dash.account_title') %></h3>
+      <button type="button" class="icon-btn" data-close aria-label="Fermer"><i data-lucide="x"></i></button>
+    </div>
+    <form method="POST" action="/reseller/change-password">
+      <div class="field"><label><%= t('common.new_password') %></label><input type="password" name="new_password" required minlength="6" autocomplete="new-password"></div>
+      <div class="sheet-foot">
+        <button type="button" class="btn subtle" data-close>Annuler</button>
+        <button class="btn" type="submit"><%= t('common.change_password') %></button>
+      </div>
+    </form>
+  </div>
+</dialog>
 </body>
 </html>

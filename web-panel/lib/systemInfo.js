@@ -51,4 +51,38 @@ function getUptime() {
   return parts.join(', ');
 }
 
-module.exports = { getOsName, getServerIp, getUptime };
+// Live server health for the admin overview: CPU load, RAM, disk and the turbo engine.
+function getHealth() {
+  const cpus = os.cpus().length || 1;
+  const load = os.loadavg();
+  let memTotal = os.totalmem();
+  let memAvail = os.freemem();
+  try {
+    const mi = fs.readFileSync('/proc/meminfo', 'utf8');
+    const t = mi.match(/^MemTotal:\s+(\d+)/m);
+    const a = mi.match(/^MemAvailable:\s+(\d+)/m);
+    if (t) memTotal = parseInt(t[1], 10) * 1024;
+    if (a) memAvail = parseInt(a[1], 10) * 1024;
+  } catch { /* non-Linux */ }
+  let diskPct = null;
+  try {
+    const df = execFileSync('df', ['-P', '/']).toString().trim().split('\n')[1].split(/\s+/);
+    diskPct = parseInt(df[4], 10);
+  } catch { /* df unavailable */ }
+  let turbo = false;
+  try {
+    turbo = execFileSync('systemctl', ['is-active', 'senproxy-ws'], { stdio: ['ignore', 'pipe', 'ignore'] })
+      .toString().trim() === 'active';
+  } catch { /* inactive or no systemd */ }
+  return {
+    cpus,
+    load1: load[0],
+    cpuPct: Math.min(100, Math.round((load[0] / cpus) * 100)),
+    memTotal,
+    memUsedPct: Math.round(((memTotal - memAvail) / memTotal) * 100),
+    diskPct,
+    turbo
+  };
+}
+
+module.exports = { getOsName, getServerIp, getUptime, getHealth };

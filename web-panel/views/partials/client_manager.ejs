@@ -1,188 +1,150 @@
-<div class="panel">
-  <div class="panel-head"><h2><%= t('clients.create_title') %></h2></div>
-
-  <% if (allowedProtocols.length === 0) { %>
-    <div class="empty-state"><%= t('clients.no_protocols') %></div>
-  <% } else { %>
-  <form method="POST" action="<%= createAction %>">
-    <label><%= t('clients.account_type') %></label>
-    <select name="type" id="client-type-select" onchange="toggleClientFields()">
-      <% if (allowedProtocols.some(p => p.key.startsWith('ssh') || p.key === 'slowdns')) { %>
-        <option value="ssh">SSH (WS / UDP / TLS / SlowDNS)</option>
-      <% } %>
-      <% if (allowedProtocols.some(p => p.key === 'zivpn')) { %>
-        <option value="zivpn">ZiVPN</option>
-      <% } %>
-    </select>
-
-    <div id="ssh-fields">
-      <div class="grid-2">
-        <div>
-          <label><%= t('form.username') %></label>
-          <input type="text" name="username" placeholder="<%= t('form.username_placeholder') %>">
-        </div>
-        <div>
-          <label><%= t('form.password_auto') %></label>
-          <input type="text" name="password">
-        </div>
-      </div>
-      <label><%= t('clients.protocols_for_account') %></label>
-      <div class="checkbox-row">
-        <% allowedProtocols.filter(p => p.key !== 'zivpn').forEach(p => { %>
-          <label class="checkbox-pill"><input type="checkbox" name="protocols" value="<%= p.key %>" checked> <%= p.label %></label>
-        <% }) %>
-      </div>
-      <div class="grid-2">
-        <div>
-          <label><%= t('clients.edit.max_conn') %></label>
-          <input type="number" name="maxConnections" value="1" min="1">
-        </div>
-      </div>
-    </div>
-
-    <div id="zivpn-fields" style="display:none;">
-      <label><%= t('clients.zivpn_password') %></label>
-      <input type="text" name="password">
-      <input type="hidden" name="protocols" value="zivpn" disabled id="zivpn-protocol-hidden">
-    </div>
-
-    <div class="grid-2">
-      <div>
-        <label><%= t('form.quota_client') %></label>
-        <input type="number" step="0.1" name="quotaGb" placeholder="<%= t('form.quota_placeholder') %>">
-      </div>
-      <div>
-        <label><%= t('common.expiry_date_empty_never') %></label>
-        <input type="datetime-local" name="expiryDate">
-      </div>
-    </div>
-
-    <button class="btn" type="submit"><%= t('clients.create_submit') %></button>
-  </form>
-  <% } %>
-</div>
-
-<div class="panel">
-  <div class="panel-head"><h2><%= t('clients.title') %></h2></div>
+<%#
+  Client list + create dialog, shared by the reseller dashboard and the admin reseller page.
+  Params: createAction, clientBase, clients, allowedProtocols.
+  Form field names (type, username, password, protocols, maxConnections, quotaGb, expiryDate,
+  new_password) are unchanged: the routes and lib/clients.js expect them as-is.
+%>
+<%
+  const statusText = (s) => ({ active: t('clients.status.active'), locked_manual: t('clients.status.locked_manual'), locked_expired: t('clients.status.locked_expired'), locked_reseller: t('clients.status.locked_reseller') }[s] || s);
+  const qLvl = (pct) => pct >= 100 ? 'crit' : (pct >= 80 ? 'warn' : '');
+  const baseUrl = typeof panelBaseUrl !== 'undefined' ? panelBaseUrl : '';
+  const onlineNow = clients.filter((c) => (c.onlineCount || 0) > 0).length;
+%>
+<section>
+  <div class="toolbar">
+    <label class="search" style="margin:0;">
+      <i data-lucide="search"></i>
+      <input type="text" placeholder="Rechercher un client…" data-search-for="client-list" aria-label="Rechercher">
+    </label>
+    <% if (allowedProtocols.length > 0) { %>
+      <button class="btn desktop-only" type="button" data-open="dlg-new-client"><i data-lucide="user-plus"></i> <%= t('clients.create_title') %></button>
+    <% } %>
+  </div>
+  <div class="chips" data-filter-for="client-list" style="margin-bottom:12px;">
+    <button type="button" class="chip active" data-filter="all">Tous · <%= clients.length %></button>
+    <button type="button" class="chip" data-filter="online">En ligne · <%= onlineNow %></button>
+    <button type="button" class="chip" data-filter="active">Actifs</button>
+    <button type="button" class="chip" data-filter="locked">Bloqués</button>
+    <button type="button" class="chip" data-filter="expired">Expirés</button>
+    <button type="button" class="chip" data-filter="ssh">SSH</button>
+    <button type="button" class="chip" data-filter="zivpn">ZiVPN</button>
+  </div>
 
   <% if (clients.length === 0) { %>
-    <div class="empty-state"><%= t('clients.empty') %></div>
+    <div class="list-empty">
+      <i data-lucide="contact"></i>
+      <div><%= t('clients.empty') %></div>
+      <% if (allowedProtocols.length > 0) { %>
+        <button class="btn" type="button" style="margin-top:12px;" data-open="dlg-new-client"><i data-lucide="user-plus"></i> <%= t('clients.create_title') %></button>
+      <% } %>
+    </div>
   <% } else { %>
-  <div class="table-scroll">
-  <table>
-    <thead>
-      <tr><th><%= t('clients.th.identifier') %></th><th><%= t('clients.th.type') %></th><th><%= t('clients.th.status') %></th><th><%= t('clients.th.connections') %></th><th><%= t('clients.th.quota') %></th><th><%= t('clients.th.expiry') %></th><th></th></tr>
-    </thead>
-    <tbody>
-      <% clients.forEach(c => { %>
-      <tr>
-        <td class="mono">
-          <div style="font-weight:600;"><%= c.identifier %></div>
-          <% if (c.status_token && panelBaseUrl) {
-               const clientUrl = panelBaseUrl + '/client/' + c.status_token;
-          %>
-            <div style="margin-top:4px;">
-              <a href="<%= clientUrl %>" target="_blank" rel="noopener"
-                 style="font-size:11px; display:inline-flex; align-items:center; gap:3px; text-decoration:none; color:var(--accent); font-weight:600;"
-                 title="Page de suivi client">
-                <i data-lucide="link" style="width:11px; height:11px;"></i> Lien client
-              </a>
-              <button type="button" class="icon-btn" style="padding:0 4px; height:18px; font-size:10px; margin-left:3px; vertical-align:middle;"
-                      onclick="navigator.clipboard.writeText('<%= clientUrl %>').then(()=>alert('Lien client copié !'))"
-                      title="Copier le lien client">
-                <i data-lucide="copy" style="width:10px; height:10px;"></i>
-              </button>
-            </div>
-          <% } %>
-        </td>
-        <td><%= c.type === 'ssh' ? 'SSH' : 'ZiVPN' %></td>
-        <td><span class="pill <%= c.status %>">
-          <%= { active: t('clients.status.active'), locked_manual: t('clients.status.locked_manual'), locked_expired: t('clients.status.locked_expired'), locked_reseller: t('clients.status.locked_reseller') }[c.status] || c.status %>
-        </span></td>
-        <td class="mono"><%= c.type === 'ssh' ? ((c.onlineCount || 0) + ' / ' + c.max_connections) : '—' %></td>
-        <td class="mono">
-          <%= c.quota_gb == null ? t('common.unlimited') : fmtData(c.quota_gb) %>
-          <% if (c.usageGb != null) { %>
-            <div class="quota-text"><span class="quota-text-label"><%= t('common.used') %>:</span> <span class="quota-text-value"><%= fmtData(c.usageGb) %></span></div>
-            <% if (c.quota_gb != null && c.quota_gb > 0) {
-                 const quotaPct = Math.min(100, Math.round((c.usageGb / c.quota_gb) * 100));
-                 const quotaLevel = quotaPct >= 100 ? 'quota-bar-danger' : (quotaPct >= 80 ? 'quota-bar-warning' : '');
-            %>
-              <div class="quota-bar-row" style="margin-top:4px;">
-                <div class="quota-bar-track">
-                  <div class="quota-bar-fill <%= quotaLevel %>" style="width: <%= quotaPct %>%;"></div>
-                </div>
-                <span class="quota-bar-pct <%= quotaLevel %>"><%= quotaPct %>%</span>
-              </div>
-            <% } %>
-          <% } %>
-        </td>
-        <td class="mono"><%= c.expiry_date || t('common.never') %></td>
-        <td class="actions-cell">
-          <div class="action-strip">
-            <% if (c.type === 'ssh') { %>
-            <form method="POST" action="<%= clientBase %>/<%= c.id %>/reset-usage" class="inline" onsubmit="return confirm('Remettre à zéro le trafic de <%= c.identifier %> ?');">
-              <button class="icon-btn action-reset" type="submit" title="Remettre le trafic à zéro (1-clic)">
-                <i data-lucide="rotate-ccw"></i>
-              </button>
-            </form>
-            <% } %>
-
-            <button type="button" class="icon-btn" data-copy-target="copy-<%= c.id %>" data-copied-label="<%= t('common.copied') %>" title="<%= t('clients.btn.copy_info') %>">
-              <i data-lucide="copy"></i>
-            </button>
-
-            <button type="button" class="icon-btn" onclick="toggleRow('conn-<%= c.id %>')" title="<%= t('clients.btn.connection') %>">
-              <i data-lucide="key"></i>
-            </button>
-
-            <form method="POST" action="<%= clientBase %>/<%= c.id %>/toggle-lock" class="inline">
-              <button class="icon-btn <%= c.status === 'locked_manual' ? 'action-warn' : '' %>" type="submit" title="<%= c.status === 'locked_manual' ? t('clients.btn.unlock') : t('clients.btn.lock') %>">
-                <i data-lucide="<%= c.status === 'locked_manual' ? 'lock' : 'unlock' %>"></i>
-              </button>
-            </form>
-
-            <button type="button" class="icon-btn" onclick="toggleRow('edit-<%= c.id %>')" title="<%= t('clients.btn.edit') %>">
-              <i data-lucide="edit-3"></i>
-            </button>
-
-            <form method="POST" action="<%= clientBase %>/<%= c.id %>/delete" class="inline" onsubmit="return confirm('<%= t('clients.delete_confirm') %>');">
-              <button class="icon-btn action-danger" type="submit" title="<%= t('clients.btn.delete') %>">
-                <i data-lucide="trash-2"></i>
-              </button>
-            </form>
+  <div class="data-list" id="client-list" data-list>
+    <% clients.forEach(c => {
+         const isSsh = c.type === 'ssh';
+         const online = c.onlineCount || 0;
+         const tags = [c.type, c.status === 'active' ? 'active' : 'locked'];
+         if (c.status === 'locked_expired') tags.push('expired');
+         if (online > 0) tags.push('online');
+         const pct = (c.quota_gb != null && c.quota_gb > 0 && c.usageGb != null) ? Math.min(100, Math.round((c.usageGb / c.quota_gb) * 100)) : null;
+         const clientUrl = c.status_token && baseUrl ? baseUrl + '/client/' + c.status_token : '';
+    %>
+    <article class="item" data-search="<%= c.identifier %>" data-tags="<%= tags.join(' ') %>">
+      <div class="item-row">
+        <div>
+          <div class="item-title">
+            <% if (isSsh) { %><span class="online-dot <%= online ? 'on' : '' %>" title="<%= online ? 'En ligne' : 'Hors ligne' %>"></span><% } %>
+            <span class="name mono"><%= c.identifier %></span>
+            <span class="type-badge"><%= isSsh ? 'SSH' : 'ZiVPN' %></span>
+            <span class="pill <%= c.status %>"><%= statusText(c.status) %></span>
           </div>
-        </td>
-      </tr>
-      <tr id="conn-<%= c.id %>" class="hidden-edit">
-        <td colspan="7" class="detail-row-cell" style="background: var(--surface-alt);">
-          <div style="display:flex; justify-content:flex-end;">
-            <button type="button" class="btn-ghost small" onclick="toggleRow('conn-<%= c.id %>')">✕ <%= t('common.close') %></button>
+          <div class="item-sub">
+            <span><i data-lucide="calendar"></i><%= c.expiry_date || t('common.never') %></span>
+            <% if (clientUrl) { %><button type="button" class="link-btn" data-copy-target="url-<%= c.id %>" data-copied-label="Lien client copié !"><i data-lucide="link"></i> Lien de suivi</button><span id="url-<%= c.id %>" hidden><%= clientUrl %></span><% } %>
           </div>
-          <div style="padding: 0 4px 10px; display: flex; flex-wrap: wrap; gap: 20px;">
-            <div>
-              <div style="font-size:12.5px; font-weight:600; color: var(--cyan); margin-bottom:4px;"><%= t('common.credentials') %></div>
-              <div class="mono" style="font-size:12.5px; color: var(--text);"><%= c.type === 'ssh' ? t('form.username') : t('common.password') %>: <%= c.identifier %></div>
-              <% if (c.type === 'ssh' && c.password) { %>
-                <div class="mono" style="font-size:12.5px; color: var(--text);"><%= t('common.password') %>: <%= c.password %></div>
-              <% } %>
+        </div>
+        <div class="item-actions">
+          <button type="button" class="icon-btn" data-copy-target="copy-<%= c.id %>" data-copied-label="<%= t('common.copied') %>" title="<%= t('clients.btn.copy_info') %>"><i data-lucide="copy"></i></button>
+          <button type="button" class="icon-btn" data-expand="manage" title="Gérer"><i data-lucide="settings-2"></i></button>
+        </div>
+        <div class="item-metrics">
+          <div class="metric">
+            <div class="metric-label"><%= t('clients.th.connections') %></div>
+            <div class="metric-value"><%= isSsh ? online + ' / ' + c.max_connections : '—' %></div>
+          </div>
+          <div class="metric">
+            <div class="metric-label"><%= t('common.used') %></div>
+            <div class="metric-value"><%= c.usageGb != null ? fmtData(c.usageGb) : '—' %> <span class="dim">/ <%= c.quota_gb == null ? '∞' : fmtData(c.quota_gb) %></span></div>
+            <% if (pct != null) { %><div class="progress <%= qLvl(pct) %>"><span style="width:<%= pct %>%"></span></div><% } %>
+          </div>
+          <div class="metric">
+            <div class="metric-label">Protocoles</div>
+            <div class="metric-value dim" style="font-size:12px;"><%= (() => { try { return JSON.parse(c.protocols || '[]').map(k => k.replace('ssh_', '').toUpperCase()).join(' · ') || '—'; } catch (e) { return '—'; } })() %></div>
+          </div>
+        </div>
+      </div>
+
+      <div class="item-details">
+        <div data-panel="manage">
+          <div class="kv">
+            <div class="kv-block">
+              <h4><%= t('common.credentials') %></h4>
+              <span class="mono"><%= isSsh ? t('form.username') : t('common.password') %> : <%= c.identifier %></span>
+              <% if (isSsh && c.password) { %><span class="mono"><%= t('common.password') %> : <%= c.password %></span><% } %>
             </div>
             <% (c.connectionInfo || []).forEach(section => { %>
-              <div>
-                <div style="font-size:12.5px; font-weight:600; color: var(--cyan); margin-bottom:4px;"><%= section.title %></div>
-                <% section.lines.forEach(line => { %>
-                  <div class="mono" style="font-size:12.5px; color: var(--text);"><%= line %></div>
-                <% }) %>
+              <div class="kv-block">
+                <h4><%= section.title %></h4>
+                <% section.lines.forEach(line => { %><span class="mono"><%= line %></span><% }) %>
               </div>
             <% }) %>
           </div>
-          <pre id="copy-<%= c.id %>" style="display:none;">
+
+          <form method="POST" action="<%= clientBase %>/<%= c.id %>/edit" style="margin-top:14px;">
+            <div class="form-grid three">
+              <% if (isSsh) { %>
+              <div class="field"><label><%= t('clients.edit.max_conn') %></label><input type="number" name="maxConnections" value="<%= c.max_connections %>" min="1"></div>
+              <% } %>
+              <div class="field"><label><%= t('form.quota_client') %></label><input type="number" step="0.1" name="quotaGb" value="<%= c.quota_gb == null ? '' : c.quota_gb %>" placeholder="<%= t('form.quota_placeholder') %>"></div>
+              <div class="field"><label><%= t('common.expiry_date') %></label><input type="datetime-local" name="expiryDate" value="<%= c.expiry_date || '' %>"></div>
+            </div>
+            <div class="details-actions"><button class="btn small" type="submit"><i data-lucide="save"></i> <%= t('common.save') %></button></div>
+          </form>
+
+          <% if (isSsh) { %>
+          <form method="POST" action="<%= clientBase %>/<%= c.id %>/password" style="margin-top:12px;">
+            <div class="form-grid two">
+              <div class="field"><label><%= t('common.new_password') %></label><input type="text" name="new_password" placeholder="<%= t('form.password_auto') %>" autocomplete="off"></div>
+              <div class="field" style="align-self:end;"><button class="btn small subtle" type="submit"><i data-lucide="key-round"></i> <%= t('common.change_password') %></button></div>
+            </div>
+          </form>
+          <% } %>
+
+          <div class="details-actions">
+            <% if (isSsh) { %>
+            <form method="POST" action="<%= clientBase %>/<%= c.id %>/reset-usage" class="inline" data-confirm="Remettre à zéro le trafic de <%= c.identifier %> ?">
+              <button class="btn small subtle" type="submit"><i data-lucide="rotate-ccw"></i> Remettre le trafic à zéro</button>
+            </form>
+            <% } %>
+            <form method="POST" action="<%= clientBase %>/<%= c.id %>/toggle-lock" class="inline">
+              <button class="btn small <%= c.status === 'locked_manual' ? 'warning' : 'subtle' %>" type="submit">
+                <i data-lucide="<%= c.status === 'locked_manual' ? 'unlock' : 'lock' %>"></i> <%= c.status === 'locked_manual' ? t('clients.btn.unlock') : t('clients.btn.lock') %>
+              </button>
+            </form>
+            <form method="POST" action="<%= clientBase %>/<%= c.id %>/delete" class="inline" data-confirm="<%= t('clients.delete_confirm') %>">
+              <button class="btn small danger" type="submit"><i data-lucide="trash-2"></i> <%= t('clients.btn.delete') %></button>
+            </form>
+          </div>
+        </div>
+      </div>
+
+      <pre id="copy-<%= c.id %>" hidden>
 ╔════════════════════════════╗
-    🌐  𝗡𝗢𝗩𝗔 𝗫𝗧𝗨𝗡𝗡𝗘𝗟  🌐
+    🌐  𝗦𝗘𝗡 𝗣𝗔𝗡𝗘𝗟 𝗧𝗨𝗡𝗡𝗘𝗟  🌐
 ╚════════════════════════════╝
 
-👤 <%= c.type === 'ssh' ? t('form.username') : t('common.password') %> : `<%= c.identifier %>`
-<% if (c.type === 'ssh' && c.password) { -%>
+👤 <%= isSsh ? t('form.username') : t('common.password') %> : `<%= c.identifier %>`
+<% if (isSsh && c.password) { -%>
 🔑 <%= t('common.password') %> : `<%= c.password %>`
 <% } -%>
 <% (c.connectionInfo || []).forEach(section => { -%>
@@ -196,92 +158,92 @@
 <% } -%>
 <% }) -%>
 
-<% if (c.status_token && panelBaseUrl) { -%>
-📊 Suivi conso : <%= panelBaseUrl %>/client/<%= c.status_token %>
+<% if (clientUrl) { -%>
+📊 Suivi conso : <%= clientUrl %>
 <% } -%>
-⚡️𝘚𝘵𝘢𝘵𝘶𝘴: 𝘈𝘤𝘵𝘪𝘧 | @Labokingfreesurf
+📅 Expiration : <%= c.expiry_date || t('common.never') %>
 ─────────────────────────────
 </pre>
-
-        </td>
-      </tr>
-      <tr id="edit-<%= c.id %>" class="hidden-edit">
-        <td colspan="7" class="detail-row-cell" style="background: var(--surface-alt);">
-          <div style="display:flex; justify-content:flex-end;">
-            <button type="button" class="btn-ghost small" onclick="toggleRow('edit-<%= c.id %>')">✕ <%= t('common.close') %></button>
-          </div>
-          <form method="POST" action="<%= clientBase %>/<%= c.id %>/edit" class="grid-3" style="padding: 0 4px 10px;">
-            <% if (c.type === 'ssh') { %>
-            <div>
-              <label><%= t('clients.edit.max_conn') %></label>
-              <input type="number" name="maxConnections" value="<%= c.max_connections %>" min="1">
-            </div>
-            <% } %>
-            <div>
-              <label><%= t('form.quota_client') %></label>
-              <input type="number" step="0.1" name="quotaGb" value="<%= c.quota_gb == null ? '' : c.quota_gb %>">
-            </div>
-            <div>
-              <label><%= t('common.expiry_date') %></label>
-              <input type="datetime-local" name="expiryDate" value="<%= c.expiry_date || '' %>">
-            </div>
-            <div style="align-self:end;">
-              <button class="btn small" type="submit"><%= t('common.save') %></button>
-            </div>
-          </form>
-        </td>
-      </tr>
-      <tr id="pwd-<%= c.id %>" class="hidden-edit">
-        <td colspan="7" class="detail-row-cell" style="background: var(--surface-alt);">
-          <div style="display:flex; justify-content:flex-end;">
-            <button type="button" class="btn-ghost small" onclick="toggleRow('pwd-<%= c.id %>')">✕ <%= t('common.close') %></button>
-          </div>
-          <form method="POST" action="<%= clientBase %>/<%= c.id %>/password" class="grid-3" style="padding: 0 4px 10px;">
-            <div>
-              <label><%= t('common.new_password') %></label>
-              <input type="text" name="new_password" placeholder="<%= t('form.password_auto') %>">
-            </div>
-            <div style="align-self:end;">
-              <button class="btn small" type="submit"><%= t('common.change_password') %></button>
-            </div>
-          </form>
-        </td>
-      </tr>
-      <% }) %>
-    </tbody>
-  </table>
+    </article>
+    <% }) %>
+    <div class="list-empty no-match" data-empty-for="client-list">Aucun client ne correspond.</div>
   </div>
   <% } %>
-</div>
+</section>
 
-<style>.hidden-edit { display: none; }</style>
+<% if (allowedProtocols.length > 0) { %>
+<button class="fab" type="button" data-open="dlg-new-client" aria-label="<%= t('clients.create_title') %>"><i data-lucide="user-plus"></i></button>
+
+<dialog class="sheet" id="dlg-new-client">
+  <div class="sheet-body">
+    <div class="sheet-grip"></div>
+    <div class="sheet-head">
+      <h3><i data-lucide="user-plus"></i> <%= t('clients.create_title') %></h3>
+      <button type="button" class="icon-btn" data-close aria-label="Fermer"><i data-lucide="x"></i></button>
+    </div>
+    <form method="POST" action="<%= createAction %>" id="new-client-form">
+      <div class="field">
+        <label><%= t('clients.account_type') %></label>
+        <select name="type" id="client-type-select">
+          <% if (allowedProtocols.some(p => p.key.startsWith('ssh') || p.key === 'slowdns')) { %>
+            <option value="ssh">SSH (WS / UDP / TLS / SlowDNS)</option>
+          <% } %>
+          <% if (allowedProtocols.some(p => p.key === 'zivpn')) { %>
+            <option value="zivpn">ZiVPN</option>
+          <% } %>
+        </select>
+      </div>
+
+      <div id="ssh-fields" style="margin-top:12px;">
+        <div class="form-grid two">
+          <div class="field"><label><%= t('form.username') %></label><input type="text" name="username" placeholder="<%= t('form.username_placeholder') %>" autocomplete="off"></div>
+          <div class="field"><label><%= t('form.password_auto') %></label><input type="text" name="password" autocomplete="off"></div>
+        </div>
+        <div class="field" style="margin-top:12px;">
+          <label><%= t('clients.protocols_for_account') %></label>
+          <div class="checkbox-row">
+            <% allowedProtocols.filter(p => p.key !== 'zivpn').forEach(p => { %>
+              <label class="checkbox-pill"><input type="checkbox" name="protocols" value="<%= p.key %>" checked> <%= p.label %></label>
+            <% }) %>
+          </div>
+        </div>
+        <div class="field" style="margin-top:12px; max-width:220px;"><label><%= t('clients.edit.max_conn') %></label><input type="number" name="maxConnections" value="1" min="1"></div>
+      </div>
+
+      <div id="zivpn-fields" style="display:none; margin-top:12px;">
+        <div class="field"><label><%= t('clients.zivpn_password') %></label><input type="text" name="password" autocomplete="off"></div>
+        <input type="hidden" name="protocols" value="zivpn" disabled id="zivpn-protocol-hidden">
+      </div>
+
+      <div class="form-grid two" style="margin-top:12px;">
+        <div class="field"><label><%= t('form.quota_client') %></label><input type="number" step="0.1" name="quotaGb" placeholder="<%= t('form.quota_placeholder') %>"></div>
+        <div class="field"><label><%= t('common.expiry_date_empty_never') %></label><input type="datetime-local" name="expiryDate"></div>
+      </div>
+
+      <div class="sheet-foot">
+        <button type="button" class="btn subtle" data-close>Annuler</button>
+        <button class="btn" type="submit"><i data-lucide="check"></i> <%= t('clients.create_submit') %></button>
+      </div>
+    </form>
+  </div>
+</dialog>
+
 <script>
-  function toggleRow(id) {
-    document.getElementById(id).classList.toggle('hidden-edit');
-    document.querySelectorAll('.action-menu.open').forEach((m) => m.classList.remove('open'));
-  }
-  function toggleClientFields() {
-    const type = document.getElementById('client-type-select').value;
-    document.getElementById('ssh-fields').style.display = type === 'ssh' ? 'block' : 'none';
-    document.getElementById('zivpn-fields').style.display = type === 'zivpn' ? 'block' : 'none';
-  }
-  document.addEventListener('DOMContentLoaded', () => {
-    const sel = document.getElementById('client-type-select');
-    if (sel) toggleClientFields();
-    
-    const form = sel ? sel.closest('form') : null;
-    if (form) {
-      form.addEventListener('submit', () => {
-        const sshSection = document.getElementById('ssh-fields');
-        const zivpnSection = document.getElementById('zivpn-fields');
-        const isSsh = sel.value === 'ssh';
-        if (sshSection) {
-          sshSection.querySelectorAll('input, select, textarea').forEach((el) => { el.disabled = !isSsh; });
-        }
-        if (zivpnSection) {
-          zivpnSection.querySelectorAll('input, select, textarea').forEach((el) => { el.disabled = isSsh; });
-        }
-      });
+  (function () {
+    var sel = document.getElementById('client-type-select');
+    if (!sel) return;
+    var ssh = document.getElementById('ssh-fields');
+    var ziv = document.getElementById('zivpn-fields');
+    function sync() {
+      var isSsh = sel.value === 'ssh';
+      ssh.style.display = isSsh ? 'block' : 'none';
+      ziv.style.display = isSsh ? 'none' : 'block';
+      // Only the visible section's inputs are submitted (both share the "password" name).
+      ssh.querySelectorAll('input, select, textarea').forEach(function (el) { el.disabled = !isSsh; });
+      ziv.querySelectorAll('input, select, textarea').forEach(function (el) { el.disabled = isSsh; });
     }
-  });
+    sel.addEventListener('change', sync);
+    sync();
+  })();
 </script>
+<% } %>

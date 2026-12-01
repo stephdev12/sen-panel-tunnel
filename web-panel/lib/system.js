@@ -324,7 +324,17 @@ function mapSshdPidsToUsers(managedUsers) {
 // processes (see mapSshdPidsToUsers above for why this - not peer IPs, not raw TCP
 // connection count - is the right unit: one login = one sshd process here, regardless
 // of how many destinations that session's traffic is being forwarded to).
+let onlineCache = { at: 0, counts: null };
+const ONLINE_CACHE_MS = 4000;
+
 function getOnlineSshCounts() {
+  if (onlineCache.counts && Date.now() - onlineCache.at < ONLINE_CACHE_MS) return onlineCache.counts;
+  const counts = computeOnlineSshCounts();
+  onlineCache = { at: Date.now(), counts };
+  return counts;
+}
+
+function computeOnlineSshCounts() {
   const counts = new Map();
 
   let managedUsers;

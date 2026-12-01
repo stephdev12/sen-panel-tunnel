@@ -1,0 +1,6 @@
+<% if (typeof error !== 'undefined' && error) { %>
+  <div class="alert error flash" role="alert"><i data-lucide="alert-circle"></i><span><%= error %></span><button type="button" class="close" aria-label="Fermer">✕</button></div>
+<% } %>
+<% if (typeof success !== 'undefined' && success) { %>
+  <div class="alert success flash" role="status"><i data-lucide="check-circle"></i><span><%= success %></span><button type="button" class="close" aria-label="Fermer">✕</button></div>
+<% } %>
