@@ -1286,3 +1286,11 @@ input[type=date], input[type=datetime-local] { color-scheme: dark; }
 .type-badge { font-size: 10.5px; font-weight: 700; padding: 1px 7px; border-radius: 6px; background: var(--surface-alt); border: 1px solid var(--border); color: var(--muted); letter-spacing: .03em; }
 .link-btn { background: none; border: none; color: var(--accent); font-weight: 600; font-size: 12px; cursor: pointer; padding: 0; display: inline-flex; align-items: center; gap: 4px; }
 .link-btn svg { width: 12px; height: 12px; }
+
+/* Logout always reachable on mobile: top bar button + drawer above the bottom bar */
+.topbar-actions { display: flex; gap: 8px; align-items: center; }
+.nav-toggle.logout:hover, .nav-toggle.logout:active { color: #f87171; border-color: var(--danger-border); background: var(--danger-soft); }
+@media (max-width: 899px) {
+  .sidebar { z-index: 70; padding-bottom: calc(20px + env(safe-area-inset-bottom)); }
+  .sidebar-backdrop.open { z-index: 65; }
+}

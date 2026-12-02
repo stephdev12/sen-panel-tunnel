@@ -23,9 +23,16 @@
     <i data-lucide="menu" style="width:20px; height:20px;"></i>
   </button>
   <div class="page-context"><%= typeof pageTitle !== 'undefined' && pageTitle ? pageTitle : (current ? current.label : 'SEN PANEL') %></div>
-  <button type="button" class="nav-toggle" data-theme-toggle aria-label="Thème">
-    <i data-lucide="sun-moon" style="width:18px; height:18px;"></i>
-  </button>
+  <div class="topbar-actions">
+    <button type="button" class="nav-toggle" data-theme-toggle aria-label="Thème">
+      <i data-lucide="sun-moon" style="width:18px; height:18px;"></i>
+    </button>
+    <form method="POST" action="/logout" style="margin:0;" data-confirm="Se déconnecter du panel ?">
+      <button type="submit" class="nav-toggle logout" aria-label="<%= t('nav.logout') %>" title="<%= t('nav.logout') %>">
+        <i data-lucide="log-out" style="width:18px; height:18px;"></i>
+      </button>
+    </form>
+  </div>
 </header>
 
 <div class="sidebar-backdrop" id="sidebarBackdrop"></div>
