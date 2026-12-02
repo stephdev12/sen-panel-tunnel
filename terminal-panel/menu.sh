@@ -973,6 +973,8 @@ EOF
 [Unit]
 Description=NOVA XTUNNEL Active User Limiter
 After=network.target
+# Never give up restarting: if systemd stops it, usage/quota accounting freezes for everyone.
+StartLimitIntervalSec=0
 
 [Service]
 Type=simple
@@ -988,16 +990,24 @@ WantedBy=multi-user.target
 EOF
     sed -i 's/\r$//' "$LIMITER_SERVICE" 2>/dev/null
 
-    pkill -f "novaxtunnel-limiter" 2>/dev/null
+    # A single clean restart (the old pkill + restart pair could trip systemd's start limit
+    # and leave the limiter dead, freezing every usage counter).
+    systemctl daemon-reload
+    systemctl reset-failed novaxtunnel-limiter &>/dev/null
+    systemctl enable novaxtunnel-limiter &>/dev/null
+    systemctl restart novaxtunnel-limiter --no-block &>/dev/null
+}
 
-    if ! systemctl is-active --quiet novaxtunnel-limiter; then
+# Brings the limiter back if it is stopped/failed (cheap, called on every update/sync).
+ensure_limiter_running() {
+    [[ -f "$LIMITER_SERVICE" ]] || return 0
+    if ! grep -q '^StartLimitIntervalSec=0' "$LIMITER_SERVICE" 2>/dev/null; then
+        sed -i '/^After=network.target$/a StartLimitIntervalSec=0' "$LIMITER_SERVICE"
         systemctl daemon-reload
-        systemctl enable novaxtunnel-limiter &>/dev/null
+    fi
+    if ! systemctl is-active --quiet novaxtunnel-limiter; then
+        systemctl reset-failed novaxtunnel-limiter &>/dev/null
         systemctl start novaxtunnel-limiter --no-block &>/dev/null
-        
-    else
-        systemctl restart novaxtunnel-limiter --no-block &>/dev/null
-        
     fi
 }
 
@@ -1009,6 +1019,7 @@ sync_runtime_components_if_needed() {
     if [[ ! -f "$LIMITER_SCRIPT" ]] || ! grep -Fqx "$limiter_marker" "$LIMITER_SCRIPT" 2>/dev/null; then
         setup_limiter_service >/dev/null 2>&1
     fi
+    ensure_limiter_running
     if [[ -f "$PYPROXY_SCRIPT" ]] && ! grep -q "NOVA XTUNNEL asyncio epoll proxy v3" "$PYPROXY_SCRIPT" 2>/dev/null; then
         _write_pyproxy_script >/dev/null 2>&1
         for s in pyproxy-ws pyproxy-socks; do
@@ -5174,6 +5185,7 @@ if [[ "$1" == "--exec" ]]; then
         install_ssl_tunnel|uninstall_ssl_tunnel|\
         install_zivpn|uninstall_zivpn|\
         torrent_block_enable|torrent_block_disable|\
+        ensure_limiter_running|\
         sync_runtime_components_if_needed)
             "$action" </dev/null
             exit $?

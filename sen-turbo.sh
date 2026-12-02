@@ -156,6 +156,21 @@ EOF
     info "4/4 Noyau : conntrack + répartition des paquets sur tous les cœurs"
     kernel_tuning
     schedule_finish
+    ensure_limiter
+}
+
+# Usage/quota counters stop if the limiter dies: always make sure it runs.
+ensure_limiter() {
+    local unit=/etc/systemd/system/novaxtunnel-limiter.service
+    [[ -f "$unit" ]] || return 0
+    if ! grep -q '^StartLimitIntervalSec=0' "$unit"; then
+        sed -i '/^After=network.target$/a StartLimitIntervalSec=0' "$unit"
+        systemctl daemon-reload
+    fi
+    if ! systemctl is-active --quiet novaxtunnel-limiter; then
+        systemctl reset-failed novaxtunnel-limiter &>/dev/null
+        systemctl start novaxtunnel-limiter && ok "Compteur de consommation (limiter) relancé"
+    fi
 }
 
 # -----------------------------------------------------------------------------
@@ -322,7 +337,7 @@ phase2() {
 
 status() {
     echo "senproxy      : $([[ -x $BIN ]] && $BIN --version || echo absent)"
-    for s in senproxy-ws pyproxy-ws pyproxy-socks haproxy badvpn sen-netboost; do
+    for s in senproxy-ws pyproxy-ws pyproxy-socks haproxy badvpn sen-netboost novaxtunnel-limiter; do
         printf '  %-14s %s\n' "$s" "$(systemctl is-active $s 2>/dev/null)"
     done
     echo "Backends HAProxy :"; grep -A2 -E '^backend direct_ssh[pt]' "$HAP_CFG" 2>/dev/null | grep server

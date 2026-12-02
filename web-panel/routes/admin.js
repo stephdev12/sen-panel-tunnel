@@ -36,6 +36,10 @@ router.get('/', (req, res) => {
 
   // Alerts: what needs the admin's attention right now
   const alerts = [];
+  const health = systemInfo.getHealth();
+  if (!health.limiter) {
+    alerts.push({ level: 'danger', icon: 'gauge', resellerId: null, text: 'Compteur de consommation arrêté : les quotas ne bougent plus' });
+  }
   for (const r of enriched) {
     if (r.status !== 'active') alerts.push({ level: 'danger', icon: 'lock', resellerId: r.id, text: `${r.username} : compte verrouillé` });
     else if (r.daysLeft != null && r.daysLeft <= 7) alerts.push({ level: 'warning', icon: 'calendar-clock', resellerId: r.id, text: `${r.username} : expire dans ${Math.max(0, r.daysLeft)} j` });
@@ -66,7 +70,7 @@ router.get('/', (req, res) => {
     alerts,
     totals,
     topConsumers,
-    health: systemInfo.getHealth(),
+    health,
     uptime: systemInfo.getUptime(),
     error: req.query.error,
     success: req.query.success

@@ -8,7 +8,24 @@ const expiry = require('../lib/expiry');
 const SYSTEM_ACTOR = { type: 'system', name: 'système (expiration)' };
 const QUOTA_ACTOR = { type: 'system', name: 'système (quota)' };
 
+// Watchdog: the limiter writes every <user>.usage file. If it is stopped, all usage and
+// quota figures freeze, so bring it back (the panel runs as root).
+function ensureLimiterRunning() {
+  const { execFileSync } = require('child_process');
+  try {
+    execFileSync('systemctl', ['is-active', '--quiet', 'novaxtunnel-limiter'], { stdio: 'ignore' });
+  } catch {
+    try {
+      execFileSync('systemctl', ['reset-failed', 'novaxtunnel-limiter'], { stdio: 'ignore' });
+      execFileSync('systemctl', ['start', '--no-block', 'novaxtunnel-limiter'], { stdio: 'ignore' });
+      audit.log('system', 'système (surveillance)', 'limiter_restart', 'Compteur de consommation (limiter) arrêté : relancé automatiquement', null);
+    } catch (e) { console.error('Limiter restart failed:', e.message); }
+  }
+}
+
 function runEnforcement() {
+  ensureLimiterRunning();
+
   // Repair any legacy users.db rows broken by ':' in datetime-local expiry strings
   system.healUsersDb();
 

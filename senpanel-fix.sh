@@ -204,6 +204,7 @@ if [[ -f "$LIMITER" ]]; then
         done
         ok "Consommations remises à 0"
     fi
+    systemctl reset-failed novaxtunnel-limiter &>/dev/null
     systemctl restart novaxtunnel-limiter &>/dev/null
     systemctl is-active --quiet novaxtunnel-limiter \
         && ok "Limiteur actif" || warn "Limiteur inactif (systemctl status novaxtunnel-limiter)"

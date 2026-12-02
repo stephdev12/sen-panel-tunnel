@@ -69,6 +69,11 @@ function getHealth() {
     const df = execFileSync('df', ['-P', '/']).toString().trim().split('\n')[1].split(/\s+/);
     diskPct = parseInt(df[4], 10);
   } catch { /* df unavailable */ }
+  let limiter = true;
+  try {
+    limiter = execFileSync('systemctl', ['is-active', 'novaxtunnel-limiter'], { stdio: ['ignore', 'pipe', 'ignore'] })
+      .toString().trim() === 'active';
+  } catch { limiter = false; }
   let turbo = false;
   try {
     turbo = execFileSync('systemctl', ['is-active', 'senproxy-ws'], { stdio: ['ignore', 'pipe', 'ignore'] })
@@ -81,7 +86,8 @@ function getHealth() {
     memTotal,
     memUsedPct: Math.round(((memTotal - memAvail) / memTotal) * 100),
     diskPct,
-    turbo
+    turbo,
+    limiter
   };
 }
 

@@ -151,6 +151,7 @@
               <div class="progress <%= lvl(health.diskPct) %>"><span style="width:<%= health.diskPct %>%"></span></div>
             </div>
             <% } %>
+            <div class="meter-row" style="margin:0;"><span>Compteur de consommation</span><b style="color:<%= health.limiter ? 'var(--success)' : 'var(--danger)' %>"><%= health.limiter ? 'actif' : 'ARRÊTÉ' %></b></div>
             <div class="meter-row" style="margin:0;"><span>Uptime</span><b><%= uptime %></b></div>
           </div>
           <a href="/admin/system" class="btn subtle block" style="margin-top:12px;"><i data-lucide="activity"></i> Trafic en direct</a>
@@ -163,7 +164,7 @@
           <% } else { %>
             <div class="alert-list">
               <% alerts.slice(0, 8).forEach(a => { %>
-                <a class="alert-item <%= a.level %>" href="/admin/resellers/<%= a.resellerId %>">
+                <a class="alert-item <%= a.level %>" href="<%= a.resellerId ? '/admin/resellers/' + a.resellerId : '/admin/system' %>">
                   <i data-lucide="<%= a.icon %>"></i><span><%= a.text %></span><i data-lucide="chevron-right" class="go"></i>
                 </a>
               <% }) %>
