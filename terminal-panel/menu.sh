@@ -653,7 +653,7 @@ setup_limiter_service() {
     # Combined limiter + bandwidth monitoring
     cat > "$LIMITER_SCRIPT" << 'EOF'
 #!/bin/bash
-# NOVA XTUNNEL limiter version 2026-12-02.1
+# NOVA XTUNNEL limiter version 2026-12-02.2
 DB_FILE="/etc/novaxtunnel/users.db"
 BW_DIR="/etc/novaxtunnel/bandwidth"
 PID_DIR="$BW_DIR/pidtrack"
@@ -663,6 +663,15 @@ SCAN_INTERVAL=30
 mkdir -p "$BW_DIR" "$PID_DIR"
 shopt -s nullglob
 declare -A expiry_cache=()
+HEARTBEAT="$BW_DIR/.heartbeat"
+
+# Every action that cuts or blocks a client is logged (journalctl -u novaxtunnel-limiter).
+log_action() { echo "$(date '+%F %T') $*"; }
+
+# Atomic write: the web panel never reads a half-written (empty) usage file.
+write_atomic() {
+    printf "%s\n" "$2" > "$1.tmp" && mv -f "$1.tmp" "$1"
+}
 
 write_banner_if_changed() {
     local user="$1"
@@ -685,6 +694,9 @@ while true; do
     fi
 
     current_ts=$(date +%s)
+    loop_sessions=0
+    loop_bytes=0
+    loop_users=0
     dynamic_banners_enabled=false
     declare -A session_pids=()
     declare -A locked_users=()
@@ -703,14 +715,17 @@ while true; do
     # gets counted as two sessions (this is what made a 1-person account show "2/2" and then
     # get hit by the connection-limit lock as soon as that one person opened one more real
     # connection).
-    while read -r ssh_pid ssh_ppid ssh_owner; do
-        [[ "$ssh_pid" =~ ^[0-9]+$ ]] || continue
+    # UID, not user name: ps prints a number instead of names longer than 8 characters,
+    # which made those accounts' sessions invisible to the usage counter.
+    while read -r ssh_pid ssh_ppid ssh_uid; do
+        [[ "$ssh_pid" =~ ^[0-9]+$ && "$ssh_uid" =~ ^[0-9]+$ ]] || continue
+        ssh_owner="${uid_to_user[$ssh_uid]}"
 
         if [[ -n "$ssh_owner" && "$ssh_owner" != "root" && "$ssh_owner" != "sshd" ]]; then
             session_pids["$ssh_owner"]+="$ssh_pid "
             monitor_ppids["$ssh_ppid"]=1
         fi
-    done < <(ps -C sshd,sshd-session -o pid=,ppid=,user= 2>/dev/null)
+    done < <(ps -C sshd,sshd-session -o pid=,ppid=,uid= 2>/dev/null)
 
     for p in /proc/[0-9]*/loginuid; do
         [[ -f "$p" ]] || continue
@@ -809,6 +824,7 @@ while true; do
             fi
             if [[ "$expiry_ts" =~ ^[0-9]+$ ]] && (( expiry_ts > 0 && expiry_ts < current_ts )); then
                 if ! $user_locked; then
+                    log_action "LOCK $user raison=expiré ($expiry)"
                     usermod -L "$user" &>/dev/null
                     killall -u "$user" -9 &>/dev/null
                     locked_users["$user"]=1
@@ -829,6 +845,7 @@ while true; do
                 killed=0
                 for old_pid in "${oldest_pids[@]}"; do
                     [[ "$old_pid" =~ ^[0-9]+$ ]] || continue
+                    log_action "KILL $user pid=$old_pid raison=limite-connexions ($online_count/$limit)"
                     kill -9 "$old_pid" &>/dev/null || true
                     killed=$((killed + 1))
                     (( killed >= excess )) && break
@@ -933,7 +950,10 @@ while true; do
         done
 
         new_total=$((accumulated + delta_total))
-        printf "%s\n" "$new_total" > "$usagefile"
+        write_atomic "$usagefile" "$new_total"
+        loop_users=$((loop_users + 1))
+        loop_sessions=$((loop_sessions + ${#unique_pids[@]}))
+        loop_bytes=$((loop_bytes + delta_total))
 
         if (( delta_total > 0 )); then
             today_str=$(date +%F)
@@ -943,7 +963,7 @@ while true; do
                 read -r daily_prev < "$daily_file"
                 [[ "$daily_prev" =~ ^[0-9]+$ ]] || daily_prev=0
             fi
-            printf "%s\n" "$((daily_prev + delta_total))" > "$daily_file"
+            write_atomic "$daily_file" "$((daily_prev + delta_total))"
         fi
 
         [[ -z "$bandwidth_gb" || "$bandwidth_gb" == "0" ]] && continue
@@ -955,12 +975,16 @@ while true; do
         fi
         if [[ "$quota_bytes" =~ ^[0-9]+$ ]] && (( new_total >= quota_bytes )); then
             if ! $user_locked; then
+                log_action "LOCK $user raison=quota ($new_total / $quota_bytes octets)"
                 usermod -L "$user" &>/dev/null
                 killall -u "$user" -9 &>/dev/null
                 locked_users["$user"]=1
             fi
         fi
     done < "$DB_FILE"
+
+    # Heartbeat read by the web panel / sen-diag: "<epoch> <users online> <sessions> <bytes this round> <seconds>"
+    write_atomic "$HEARTBEAT" "$current_ts $loop_users $loop_sessions $loop_bytes $(( $(date +%s) - current_ts ))"
 
     sleep "$SCAN_INTERVAL"
 done
@@ -1012,7 +1036,7 @@ ensure_limiter_running() {
 }
 
 sync_runtime_components_if_needed() {
-    local limiter_marker="# NOVA XTUNNEL limiter version 2026-12-02.1"
+    local limiter_marker="# NOVA XTUNNEL limiter version 2026-12-02.2"
     cleanup_legacy_bandwidth_runtime
     ensure_ssh_client_alive_config
     ensure_high_concurrency_tuning

@@ -9,7 +9,7 @@
   const allowed = JSON.parse(reseller.protocols || '[]');
   const statusLabel = reseller.status === 'active' ? t('common.status.active') : (reseller.status === 'locked_manual' ? t('common.status.locked_manual') : t('common.status.locked_expired'));
 %>
-  <main class="main">
+  <main class="main" data-autorefresh="60">
     <div class="crumbs"><a href="/admin">Tableau de bord</a><i data-lucide="chevron-right" style="width:12px;height:12px;"></i><span>Revendeur</span></div>
     <div class="page-header">
       <div>

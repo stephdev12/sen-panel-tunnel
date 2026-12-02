@@ -43,11 +43,27 @@ function isExpired(expiryDateStr, now = new Date()) {
   return exp < now;
 }
 
-/** Date portion YYYY-MM-DD for Linux `chage -E` (empty string if none) */
+/**
+ * Date for Linux `chage -E` (empty string if none): the day AFTER the expiry date.
+ * Linux refuses logins from 00:00 UTC on the `chage -E` day, so using the expiry day itself
+ * cut clients off up to a full day early (a client expiring at 18:00 could not reconnect
+ * after any drop from midnight on). The exact expiry minute is enforced by the limiter
+ * and the panel; the system date is only a safety net.
+ */
 function toChageDate(expiryDateStr) {
   const s = normalizeExpiryStr(expiryDateStr);
   if (!s) return '';
-  return s.slice(0, 10);
+  const m = s.match(/^(\d{4})-(\d{2})-(\d{2})/);
+  if (!m) return '';
+  const next = new Date(Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3]) + 1));
+  return next.toISOString().slice(0, 10);
+}
+
+/** Same as toChageDate, in days since 1970-01-01 (the format stored in /etc/shadow). */
+function toShadowDays(expiryDateStr) {
+  const d = toChageDate(expiryDateStr);
+  if (!d) return null;
+  return Math.floor(Date.parse(d + 'T00:00:00Z') / 86400000);
 }
 
 /** Colon-safe encoding for /etc/novaxtunnel/users.db (uses ':' as field separator) */
@@ -68,6 +84,7 @@ module.exports = {
   parseExpiryDate,
   isExpired,
   toChageDate,
+  toShadowDays,
   toUsersDbValue,
   toApiIso
 };

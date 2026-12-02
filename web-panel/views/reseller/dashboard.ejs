@@ -16,7 +16,7 @@
     return (idx === 0 ? Math.round(val) : val.toFixed(val < 10 ? 2 : 1)) + ' ' + units[idx];
   }
 %>
-  <main class="main">
+  <main class="main" data-autorefresh="60">
     <div class="page-header">
       <div>
         <h1>Bonjour, <%= reseller.username %></h1>

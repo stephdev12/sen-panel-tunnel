@@ -369,7 +369,35 @@ function resetSshUsage(username) {
   fs.writeFileSync(usageFile, '0');
 }
 
+/**
+ * Keeps every managed account's system expiry (/etc/shadow) one day after its real expiry,
+ * including accounts created from the terminal panel. Only runs `chage` when the value
+ * differs, so it is cheap to call every couple of minutes.
+ */
+function healShadowExpiry() {
+  let shadow;
+  try { shadow = fs.readFileSync('/etc/shadow', 'utf8'); } catch { return 0; }
+  const current = new Map();
+  shadow.split('\n').forEach((line) => {
+    const f = line.split(':');
+    if (f.length >= 8 && f[0]) current.set(f[0], f[7]);
+  });
+  let fixed = 0;
+  for (const e of readUsersDb()) {
+    if (!e.username || !current.has(e.username)) continue;
+    const want = expiry.toShadowDays(e.expireDate);
+    if (want == null) continue; // no expiry in users.db: leave the system value alone
+    if (current.get(e.username) === String(want)) continue;
+    try {
+      execFileSync('chage', ['-E', expiry.toChageDate(e.expireDate), e.username]);
+      fixed += 1;
+    } catch { /* user vanished meanwhile */ }
+  }
+  return fixed;
+}
+
 module.exports = {
+  healShadowExpiry,
   validateUsername,
   randomPassword,
   sshUserExistsOnSystem,

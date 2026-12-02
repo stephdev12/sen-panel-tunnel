@@ -14,6 +14,12 @@ function ensureLimiterRunning() {
   const { execFileSync } = require('child_process');
   try {
     execFileSync('systemctl', ['is-active', '--quiet', 'novaxtunnel-limiter'], { stdio: 'ignore' });
+    // Active but no heartbeat for 5 minutes: the loop is stuck, restart it.
+    const hb = require('../lib/systemInfo').getLimiterHeartbeat();
+    if (hb && hb.ageSec > 300) {
+      execFileSync('systemctl', ['restart', '--no-block', 'novaxtunnel-limiter'], { stdio: 'ignore' });
+      audit.log('system', 'système (surveillance)', 'limiter_restart', `Compteur de consommation bloqué (aucun comptage depuis ${hb.ageSec} s) : relancé`, null);
+    }
   } catch {
     try {
       execFileSync('systemctl', ['reset-failed', 'novaxtunnel-limiter'], { stdio: 'ignore' });
@@ -28,6 +34,12 @@ function runEnforcement() {
 
   // Repair any legacy users.db rows broken by ':' in datetime-local expiry strings
   system.healUsersDb();
+
+  // System account expiry one day after the real expiry (see lib/expiry.js toChageDate)
+  try {
+    const fixed = system.healShadowExpiry();
+    if (fixed > 0) console.log(`Expiration système corrigée pour ${fixed} compte(s)`);
+  } catch (e) { console.error('healShadowExpiry:', e.message); }
 
   // --- 1. Reseller-level expiry and simple-client quota cascade (Surfeo excluded) ---
   const resellers = db.prepare('SELECT * FROM resellers').all();

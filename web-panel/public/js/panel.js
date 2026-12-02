@@ -225,6 +225,27 @@
     });
   }
 
+  // Dashboards refresh themselves so usage and online counts keep moving, but never while
+  // the user is typing, has a dialog open or has expanded an item.
+  function attachAutoRefresh() {
+    const host = document.querySelector('[data-autorefresh]');
+    if (!host) return;
+    const every = Math.max(30, parseInt(host.dataset.autorefresh, 10) || 60) * 1000;
+    setInterval(() => {
+      if (document.hidden) return;
+      if (document.querySelector('dialog[open], .item.open, .action-menu.open')) return;
+      const a = document.activeElement;
+      if (a && /^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName) && a.value) return;
+      const y = window.scrollY;
+      try { sessionStorage.setItem('scroll:' + location.pathname, String(y)); } catch (e) { /* ignore */ }
+      location.reload();
+    }, every);
+    try {
+      const saved = sessionStorage.getItem('scroll:' + location.pathname);
+      if (saved) { window.scrollTo(0, parseInt(saved, 10) || 0); sessionStorage.removeItem('scroll:' + location.pathname); }
+    } catch (e) { /* ignore */ }
+  }
+
   function initAll() {
     initLucide();
     attachPasswordToggles();
@@ -237,6 +258,7 @@
     attachFlash();
     attachTheme();
     attachConfirms();
+    attachAutoRefresh();
     initLucide();
   }
 

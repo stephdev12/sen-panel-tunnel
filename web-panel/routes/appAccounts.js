@@ -275,6 +275,34 @@ router.post('/:id/change-device-id', (req, res) => {
 });
 
 // Revoke account
+// Edit / renew: expiry, quota, devices. Re-activates the account when it becomes valid again.
+router.post('/:id/edit', (req, res) => {
+  const id = req.params.id;
+  try {
+    const acc = db.prepare('SELECT * FROM app_accounts WHERE id = ?').get(id);
+    if (!acc) throw new Error('Compte Surfeo introuvable.');
+    const quotaGb = req.body.quota_gb === '' || req.body.quota_gb == null ? 0 : (parseFloat(req.body.quota_gb) || 0);
+    const expiryDate = req.body.expiry_date || '';
+    const maxDev = Math.max(1, parseInt(req.body.max_devices, 10) || acc.max_devices || 2);
+
+    system.renewSshUser(acc.username, expiryDate, maxDev, quotaGb > 0 ? quotaGb : 0);
+    db.prepare('UPDATE app_accounts SET quota_gb = ?, expiry_date = ?, max_devices = ? WHERE id = ?')
+      .run(quotaGb, expiryDate, maxDev, id);
+
+    const usedGb = system.readSshUsageBytes(acc.username) / Math.pow(1024, 3);
+    const stillOver = quotaGb > 0 && usedGb >= quotaGb;
+    if (['expired', 'quota_exhausted', 'quota_exceeded'].includes(acc.state) && !expiry.isExpired(expiryDate) && !stillOver) {
+      db.prepare("UPDATE app_accounts SET state = 'active' WHERE id = ?").run(id);
+      try { system.unlockSshUser(acc.username); } catch {}
+    }
+    audit.log('admin', req.session.username, 'app_account_edit',
+      `Compte Surfeo "${acc.username}" modifié (expiration ${expiryDate || 'jamais'}, quota ${quotaGb || 'illimité'} Go, ${maxDev} appareils)`, acc.reseller_id || null);
+    res.redirect('/admin/app-accounts?success=' + encodeURIComponent(`Compte ${acc.username} mis à jour.`));
+  } catch (e) {
+    res.redirect('/admin/app-accounts?error=' + encodeURIComponent(e.message));
+  }
+});
+
 router.post('/:id/revoke', (req, res) => {
   const id = req.params.id;
   try {

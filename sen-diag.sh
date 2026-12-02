@@ -63,6 +63,16 @@ echo "badvpn ExecStart     : $(systemctl cat badvpn 2>/dev/null | grep ^ExecStar
 echo "Règles iptables : $(iptables -S 2>/dev/null | wc -l) (dont string-match hors chaîne dédiée : $(iptables -S OUTPUT 2>/dev/null | grep -c -- '--string'))"
 echo "Phase 2 turbo   : $([[ -f /etc/novaxtunnel/.sen_turbo_finished ]] && echo faite || echo 'pas encore')"
 
+hr "COMPTEUR DE CONSOMMATION (limiter)"
+if [[ -f /etc/novaxtunnel/bandwidth/.heartbeat ]]; then
+  read -r hb_ts hb_users hb_sess hb_bytes hb_dur < /etc/novaxtunnel/bandwidth/.heartbeat
+  echo "Dernier comptage : il y a $(( $(date +%s) - hb_ts )) s | $hb_users comptes en ligne, $hb_sess sessions, $(( hb_bytes / 1048576 )) Mo comptés, tour de ${hb_dur} s"
+else
+  echo "Pas de heartbeat (limiter ancien ou arrêté)"
+fi
+echo "Coupures / blocages des 2 dernières heures :"
+journalctl -u novaxtunnel-limiter --since "-2h" --no-pager 2>/dev/null | grep -E " (LOCK|KILL) " | tail -15 | sed 's/^/  /'
+
 hr "PROCESSUS LES PLUS GOURMANDS"
 ps -eo pid,comm,%cpu,rss --sort=-%cpu | head -9
 echo "sshd-session : $(ps -C sshd,sshd-session -o %cpu= 2>/dev/null | awk '{s+=$1} END {printf "%.0f%% CPU cumulé", s}')"

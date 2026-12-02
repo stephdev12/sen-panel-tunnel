@@ -51,6 +51,25 @@ function getUptime() {
   return parts.join(', ');
 }
 
+/**
+ * Limiter heartbeat (/etc/novaxtunnel/bandwidth/.heartbeat, written each round):
+ * "<epoch> <users online> <sessions> <bytes this round> <round seconds>".
+ * Returns null when the file does not exist (older limiter).
+ */
+function getLimiterHeartbeat() {
+  try {
+    const raw = fs.readFileSync('/etc/novaxtunnel/bandwidth/.heartbeat', 'utf8').trim().split(/\s+/).map(Number);
+    if (!Number.isFinite(raw[0])) return null;
+    return {
+      ageSec: Math.max(0, Math.round(Date.now() / 1000 - raw[0])),
+      users: raw[1] || 0,
+      sessions: raw[2] || 0,
+      bytes: raw[3] || 0,
+      roundSec: raw[4] || 0
+    };
+  } catch { return null; }
+}
+
 // Live server health for the admin overview: CPU load, RAM, disk and the turbo engine.
 function getHealth() {
   const cpus = os.cpus().length || 1;
@@ -74,6 +93,9 @@ function getHealth() {
     limiter = execFileSync('systemctl', ['is-active', 'novaxtunnel-limiter'], { stdio: ['ignore', 'pipe', 'ignore'] })
       .toString().trim() === 'active';
   } catch { limiter = false; }
+  const heartbeat = getLimiterHeartbeat();
+  // Running but no round for 5 minutes = stuck: counts as down.
+  if (limiter && heartbeat && heartbeat.ageSec > 300) limiter = false;
   let turbo = false;
   try {
     turbo = execFileSync('systemctl', ['is-active', 'senproxy-ws'], { stdio: ['ignore', 'pipe', 'ignore'] })
@@ -87,8 +109,9 @@ function getHealth() {
     memUsedPct: Math.round(((memTotal - memAvail) / memTotal) * 100),
     diskPct,
     turbo,
-    limiter
+    limiter,
+    heartbeat
   };
 }
 
-module.exports = { getOsName, getServerIp, getUptime, getHealth };
+module.exports = { getOsName, getServerIp, getUptime, getHealth, getLimiterHeartbeat };
