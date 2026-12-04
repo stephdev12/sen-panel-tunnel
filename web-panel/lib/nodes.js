@@ -95,9 +95,15 @@ function migrateAccounts(fromId, toId, actor) {
   if (!from || !to) throw new Error('Serveur introuvable.');
   if (from.id === to.id) throw new Error('Choisissez un serveur de destination différent.');
   if (to.status === 'disabled') throw new Error('Le serveur de destination est désactivé.');
-  const moved = db.prepare("UPDATE clients SET node_id = ?, online = 0 WHERE node_id = ? AND deleted = 0 AND type IN ('ssh','xray')")
-    .run(to.id, from.id).changes;
-  audit.log(actor.type, actor.name, 'node_migrate', `Migration de ${moved} compte(s) de "${from.name}" vers "${to.name}"`, null);
+  // Accounts whose name already exists on the destination stay where they are.
+  const moved = db.prepare(`
+    UPDATE clients SET node_id = ?, online = 0
+    WHERE node_id = ? AND deleted = 0 AND type IN ('ssh','xray')
+      AND identifier NOT IN (SELECT identifier FROM clients WHERE node_id = ? AND deleted = 0)
+  `).run(to.id, from.id, to.id).changes;
+  const left = accountCount(from.id);
+  audit.log(actor.type, actor.name, 'node_migrate',
+    `Migration de ${moved} compte(s) de "${from.name}" vers "${to.name}"` + (left ? ` (${left} non déplacé(s) : nom déjà pris sur la destination)` : ''), null);
   return moved;
 }
 

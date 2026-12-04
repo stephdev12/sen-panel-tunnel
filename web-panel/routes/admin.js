@@ -185,8 +185,12 @@ router.get('/resellers/:id', (req, res) => {
   const deletedClients = clientsLib.getDeletedClients(reseller.id);
   const activity = audit.recent(reseller.id, 10);
 
+  const typesLib = require('../lib/types');
+  const autoSheetId = req.session.sheetClientId || null;
+  req.session.sheetClientId = null;
   res.render('admin/reseller_detail', {
     reseller, stats, clients: clientsWithUsage, deletedClients, activity, protocols: config.PROTOCOLS,
+    resellerTypes: typesLib.namesForReseller(reseller), allTypeNames: typesLib.allNames(), autoSheetId,
     error: req.query.error, success: req.query.success
   });
 });
@@ -196,6 +200,8 @@ router.post('/resellers/:id/edit', (req, res) => {
   try {
     const { max_users, data_quota_gb, max_surfeo_users, surfeo_quota_gb, expiry_date, notes, new_password } = req.body;
     const protocols = [].concat(req.body.protocols || []);
+    const allowedTypes = [].concat(req.body.allowed_types || []).filter(Boolean);
+    db.prepare('UPDATE resellers SET allowed_types = ? WHERE id = ?').run(JSON.stringify(allowedTypes), id);
 
     db.prepare(`
       UPDATE resellers SET max_users = ?, data_quota_gb = ?, max_surfeo_users = ?, surfeo_quota_gb = ?, protocols = ?, expiry_date = ?, notes = ?
@@ -301,9 +307,20 @@ router.post('/change-password', (req, res) => {
   }
 });
 
+router.get('/clients/:clientId/sheet', (req, res) => {
+  const client = db.prepare('SELECT * FROM clients WHERE id = ? AND deleted = 0').get(req.params.clientId);
+  if (!client) return res.status(404).json({ error: 'Client introuvable' });
+  res.json(require('../lib/types').buildSheet(client));
+});
+
 router.post('/resellers/:id/clients', (req, res) => {
   const resellerId = req.params.id;
   try {
+    if (req.body.type_name) {
+      const created = clientsLib.createFromType(resellerId, req.body, actorFrom(req));
+      req.session.sheetClientId = created.id;
+      return res.redirect(`/admin/resellers/${resellerId}?success=` + encodeURIComponent(`Compte « ${created.identifier} » créé.`));
+    }
     clientsLib.createClient(resellerId, req.body, actorFrom(req));
     res.redirect(`/admin/resellers/${resellerId}?success=` + encodeURIComponent('Compte client créé.'));
   } catch (e) {

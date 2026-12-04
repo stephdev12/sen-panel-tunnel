@@ -11,6 +11,9 @@
   const onlineNow = clients.filter((c) => (c.onlineCount || 0) > 0).length;
   const typeLabel = (t) => t === 'ssh' ? 'SSH' : (t === 'xray' ? 'V2Ray' : 'ZiVPN');
   const hasUsage = (t) => t === 'ssh' || t === 'xray';
+  const tTypes = (typeof resellerTypes !== 'undefined' && resellerTypes) ? resellerTypes : [];
+  const canCreate = tTypes.length > 0 || allowedProtocols.length > 0;
+  const sheetAuto = (typeof autoSheetId !== 'undefined' && autoSheetId) ? autoSheetId : '';
 %>
 <section>
   <div class="toolbar">
@@ -18,7 +21,7 @@
       <i data-lucide="search"></i>
       <input type="text" placeholder="Rechercher un client…" data-search-for="client-list" aria-label="Rechercher">
     </label>
-    <% if (allowedProtocols.length > 0) { %>
+    <% if (canCreate) { %>
       <button class="btn desktop-only" type="button" data-open="dlg-new-client"><i data-lucide="user-plus"></i> <%= t('clients.create_title') %></button>
     <% } %>
   </div>
@@ -37,7 +40,7 @@
     <div class="list-empty">
       <i data-lucide="contact"></i>
       <div><%= t('clients.empty') %></div>
-      <% if (allowedProtocols.length > 0) { %>
+      <% if (canCreate) { %>
         <button class="btn" type="button" style="margin-top:12px;" data-open="dlg-new-client"><i data-lucide="user-plus"></i> <%= t('clients.create_title') %></button>
       <% } %>
     </div>
@@ -68,6 +71,7 @@
         </div>
         <div class="item-actions">
           <button type="button" class="icon-btn" data-copy-target="copy-<%= c.id %>" data-copied-label="<%= t('common.copied') %>" title="<%= t('clients.btn.copy_info') %>"><i data-lucide="copy"></i></button>
+          <% if (c.type !== 'zivpn') { %><button type="button" class="icon-btn" data-sheet="<%= c.id %>" title="Fiche à copier"><i data-lucide="file-text"></i></button><% } %>
           <button type="button" class="icon-btn" data-expand="manage" title="Gérer"><i data-lucide="settings-2"></i></button>
         </div>
         <div class="item-metrics">
@@ -179,7 +183,68 @@
   <% } %>
 </section>
 
-<% if (allowedProtocols.length > 0) { %>
+<% if (tTypes.length) { %>
+<button class="fab" type="button" data-open="dlg-new-client" aria-label="Nouveau compte"><i data-lucide="user-plus"></i></button>
+
+<dialog class="sheet" id="dlg-new-client">
+  <div class="sheet-body">
+    <div class="sheet-grip"></div>
+    <div class="sheet-head">
+      <h3><i data-lucide="user-plus"></i> Nouveau compte</h3>
+      <button type="button" class="icon-btn" data-close aria-label="Fermer"><i data-lucide="x"></i></button>
+    </div>
+    <form method="POST" action="<%= createAction %>" id="type-client-form">
+      <label>Type</label>
+      <div class="type-grid">
+        <% tTypes.forEach((ty, i) => { %>
+          <label class="type-card">
+            <input type="radio" name="type_name" value="<%= ty.name %>" data-kind="<%= ty.kind %>" <%= i === 0 ? 'checked' : '' %> required>
+            <span class="type-card-body"><b><%= ty.name %></b><small><%= ty.kindLabel %></small></span>
+          </label>
+        <% }) %>
+      </div>
+      <div class="form-grid two" style="margin-top:14px;">
+        <div class="field"><label>Nom</label><input type="text" name="username" required autocomplete="off" autocapitalize="none" placeholder="ex: client01"></div>
+        <div class="field tc-ssh"><label>Mot de passe (vide = automatique)</label><input type="text" name="password" autocomplete="off"></div>
+        <div class="field"><label>Durée</label>
+          <select name="duration_days" id="tc-duration">
+            <option value="1">1 jour</option><option value="3">3 jours</option><option value="7">7 jours</option>
+            <option value="15">15 jours</option><option value="30" selected>30 jours</option><option value="60">60 jours</option>
+            <option value="90">90 jours</option><option value="0">Date précise…</option>
+          </select>
+        </div>
+        <div class="field tc-ssh"><label>Connexions</label><input type="number" name="maxConnections" value="1" min="1"></div>
+      </div>
+      <div class="field" id="tc-date" style="margin-top:12px; display:none;"><label>Expire le</label><input type="datetime-local" name="expiryDate"></div>
+      <details style="margin-top:12px;"><summary class="dim">Limite de data (optionnel)</summary>
+        <div class="field" style="margin-top:8px;"><input type="number" step="0.1" min="0" name="quotaGb" placeholder="Go — vide = illimité"></div>
+      </details>
+      <div class="sheet-foot">
+        <button type="button" class="btn subtle" data-close>Annuler</button>
+        <button class="btn" type="submit"><i data-lucide="check"></i> Créer et afficher la fiche</button>
+      </div>
+    </form>
+  </div>
+</dialog>
+<script>
+  (function () {
+    var form = document.getElementById('type-client-form');
+    if (!form) return;
+    function sync() {
+      var r = form.querySelector('input[name="type_name"]:checked');
+      var isSsh = !r || r.dataset.kind.indexOf('v2ray') !== 0;
+      form.querySelectorAll('.tc-ssh').forEach(function (el) {
+        el.style.display = isSsh ? '' : 'none';
+        el.querySelectorAll('input').forEach(function (i) { i.disabled = !isSsh; });
+      });
+      var custom = document.getElementById('tc-duration').value === '0';
+      document.getElementById('tc-date').style.display = custom ? '' : 'none';
+    }
+    form.addEventListener('change', sync);
+    sync();
+  })();
+</script>
+<% } else if (allowedProtocols.length > 0) { %>
 <button class="fab" type="button" data-open="dlg-new-client" aria-label="<%= t('clients.create_title') %>"><i data-lucide="user-plus"></i></button>
 
 <dialog class="sheet" id="dlg-new-client">
@@ -267,3 +332,53 @@
   })();
 </script>
 <% } %>
+
+<dialog class="sheet" id="dlg-sheet">
+  <div class="sheet-body">
+    <div class="sheet-grip"></div>
+    <div class="sheet-head">
+      <h3><i data-lucide="file-text"></i> <span id="sheet-title">Fiche</span></h3>
+      <button type="button" class="icon-btn" data-close aria-label="Fermer"><i data-lucide="x"></i></button>
+    </div>
+    <div id="sheet-rows" class="sheet-rows"><p class="dim">Chargement…</p></div>
+    <span id="sheet-all" hidden></span>
+    <div class="sheet-foot">
+      <button type="button" class="btn subtle" data-close>Fermer</button>
+      <button type="button" class="btn" data-copy-target="sheet-all" data-copied-label="Fiche copiée !"><i data-lucide="copy"></i> Tout copier</button>
+    </div>
+  </div>
+</dialog>
+<script>
+  (function () {
+    var base = <%- JSON.stringify(clientBase) %>;
+    var dlg = document.getElementById('dlg-sheet');
+    function esc(s) { var d = document.createElement('div'); d.textContent = s; return d.innerHTML; }
+    function copy(text, btn) {
+      var done = function () { btn.classList.add('copied'); btn.innerHTML = '<i data-lucide="check"></i>'; if (window.lucide) lucide.createIcons(); setTimeout(function () { btn.classList.remove('copied'); btn.innerHTML = '<i data-lucide="copy"></i>'; if (window.lucide) lucide.createIcons(); }, 1200); };
+      if (navigator.clipboard && window.isSecureContext) navigator.clipboard.writeText(text).then(done, done);
+      else { var ta = document.createElement('textarea'); ta.value = text; ta.style.position = 'fixed'; ta.style.opacity = '0'; document.body.appendChild(ta); ta.select(); try { document.execCommand('copy'); } catch (e) {} document.body.removeChild(ta); done(); }
+    }
+    function open(id) {
+      if (dlg.parentElement !== document.body) document.body.appendChild(dlg);
+      document.getElementById('sheet-rows').innerHTML = '<p class="dim">Chargement…</p>';
+      if (!dlg.open) dlg.showModal();
+      fetch(base + '/' + id + '/sheet', { credentials: 'same-origin' }).then(function (r) { return r.json(); }).then(function (s) {
+        if (s.error) { document.getElementById('sheet-rows').innerHTML = '<p class="dim">' + esc(s.error) + '</p>'; return; }
+        document.getElementById('sheet-title').textContent = s.title;
+        document.getElementById('sheet-all').textContent = s.copyAll;
+        var html = s.lines.map(function (l, i) {
+          return '<div class="sheet-row"><div class="sheet-cell"><div class="sheet-label">' + esc(l.label) + '</div><div class="sheet-value mono">' + esc(l.value) + '</div></div>' +
+            '<button type="button" class="icon-btn sheet-copy" data-i="' + i + '" aria-label="Copier ' + esc(l.label) + '"><i data-lucide="copy"></i></button></div>';
+        }).join('');
+        if (s.server) html += '<p class="dim" style="margin-top:8px;">Serveur : ' + esc(s.server) + '</p>';
+        var rows = document.getElementById('sheet-rows');
+        rows.innerHTML = html;
+        rows.querySelectorAll('.sheet-copy').forEach(function (b) { b.addEventListener('click', function () { copy(s.lines[+b.dataset.i].value, b); }); });
+        if (window.lucide) lucide.createIcons();
+      }).catch(function () { document.getElementById('sheet-rows').innerHTML = '<p class="dim">Fiche indisponible.</p>'; });
+    }
+    document.querySelectorAll('[data-sheet]').forEach(function (b) { b.addEventListener('click', function () { open(b.dataset.sheet); }); });
+    var auto = <%- JSON.stringify(String(sheetAuto)) %>;
+    if (auto) document.addEventListener('DOMContentLoaded', function () { setTimeout(function () { open(auto); }, 150); });
+  })();
+</script>

@@ -106,6 +106,20 @@
               <% }) %>
             </div>
           </div>
+          <div class="field" style="margin-top:12px;">
+            <label>Types autorisés (création de comptes)</label>
+            <% const allowedTypes = (() => { try { return JSON.parse(reseller.allowed_types || '[]'); } catch (e) { return []; } })(); %>
+            <% if (!allTypeNames.length) { %>
+              <div class="hint">Aucun type : créez-en dans <a href="/admin/types">Types</a>.</div>
+            <% } else { %>
+              <div class="checkbox-row">
+                <% allTypeNames.forEach(tn => { %>
+                  <label class="checkbox-pill"><input type="checkbox" name="allowed_types" value="<%= tn.name %>" <%= allowedTypes.includes(tn.name) ? 'checked' : '' %>> <%= tn.name %></label>
+                <% }) %>
+              </div>
+              <div class="hint">Si au moins un type est coché, le revendeur crée ses comptes en choisissant un type (nom, mot de passe, durée, connexions).</div>
+            <% } %>
+          </div>
           <div class="field" style="margin-top:12px;"><label><%= t('common.notes') %></label><textarea name="notes" rows="2"><%= reseller.notes || '' %></textarea></div>
           <div class="details-actions"><button class="btn" type="submit"><i data-lucide="save"></i> <%= t('common.save') %></button></div>
         </form>

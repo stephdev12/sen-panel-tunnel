@@ -41,7 +41,7 @@ app.use(helmet({
 app.set('view engine', 'ejs');
 app.set('views', path.join(__dirname, 'views'));
 
-app.use(express.json());
+app.use(express.json({ limit: '5mb' })); // old-panel imports can be large
 app.use(express.urlencoded({ extended: true }));
 app.use(express.static(path.join(__dirname, 'public')));
 
@@ -102,6 +102,7 @@ app.use(authRoutes);
 app.use('/admin/profiles', profilesRoutes);
 app.use('/admin/servers', serversRoutes);
 app.use('/admin/nodes', require('./routes/nodes'));
+app.use('/admin/types', require('./routes/types'));
 app.use('/admin/app-accounts', appAccountsRoutes);
 app.use('/admin', adminRoutes);
 app.use('/reseller', resellerRoutes);

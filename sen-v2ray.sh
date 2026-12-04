@@ -62,7 +62,7 @@ info "1/6 Paramètres de connexion"
 ask() { # $1 var, $2 question, $3 défaut
     local cur="${!1:-}" def="${3:-}" ans
     [[ -n "$cur" ]] && def="$cur"
-    if [[ -r /dev/tty ]]; then
+    if [[ -r /dev/tty && "${SEN_AUTO:-}" != "1" ]]; then
         read -r -p "👉 $2 [$def]: " ans < /dev/tty || true
         printf -v "$1" '%s' "${ans:-$def}"
     else

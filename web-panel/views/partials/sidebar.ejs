@@ -5,7 +5,8 @@
   const adminNav = [
     { href: '/admin', icon: 'layout-dashboard', label: 'Tableau de bord', short: 'Accueil', active: p === '/admin' || p.startsWith('/admin/resellers') },
     { href: '/admin/app-accounts', icon: 'smartphone', label: 'Comptes Surfeo', short: 'Surfeo', active: is('/admin/app-accounts') },
-    { href: '/admin/profiles', icon: 'layers', label: 'Profils tunnel', short: 'Profils', active: is('/admin/profiles') },
+    { href: '/admin/types', icon: 'shapes', label: 'Types', short: 'Types', active: is('/admin/types') },
+    { href: '/admin/profiles', icon: 'layers', label: 'Profils Surfeo', short: 'Profils', active: is('/admin/profiles') },
     { href: '/admin/nodes', icon: 'server', label: 'Serveurs', short: 'Serveurs', active: is('/admin/nodes') },
     { href: '/admin/servers', icon: 'book-open', label: 'Annuaire Surfeo', short: 'Annuaire', active: is('/admin/servers') },
     { href: '/admin/system', icon: 'activity', label: 'Système & trafic', short: 'Système', active: is('/admin/system') },
@@ -17,7 +18,7 @@
   ];
   const nav = isAdmin ? adminNav : resellerNav;
   const current = nav.find((n) => n.active);
-  const bottom = isAdmin ? [adminNav[0], adminNav[3], adminNav[1], adminNav[6]] : resellerNav;
+  const bottom = isAdmin ? [adminNav[0], adminNav[4], adminNav[2], adminNav[1]] : resellerNav;
 %>
 <header class="mobile-topbar">
   <button class="nav-toggle" id="navToggle" aria-label="<%= t('nav.open_menu') %>">

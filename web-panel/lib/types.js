@@ -1,0 +1,170 @@
+// Client types: admin-defined presets, one set per server.
+//
+// A type belongs to ONE server and has a name. The same name can exist on several
+// servers (e.g. "MTN WS" on Paris and on Frankfurt), each with its own settings.
+// The reseller picks a name; the account goes to the least filled open server offering
+// it, and the client's sheet (fiche) is built from THAT server's settings.
+//
+// Sheet lines are "Label: value" templates. Variables:
+//   {user} {pass} {uuid} {expiry} {conn} {server} {ip} {domain} {cdn} {path} {link}
+const db = require('../db/database');
+const nodes = require('./nodes');
+
+const KINDS = {
+  ssh: { label: 'SSH (payload / WebSocket / SSL)', clientType: 'ssh' },
+  udp_custom: { label: 'UDP Custom', clientType: 'ssh' },
+  v2ray_vless: { label: 'V2Ray VLESS', clientType: 'xray' },
+  v2ray_trojan: { label: 'V2Ray Trojan', clientType: 'xray' }
+};
+
+const DEFAULT_LINES = {
+  ssh: [
+    'Utilisateur: {user}',
+    'Mot de passe: {pass}',
+    'Host: {cdn}',
+    'Port: 80',
+    'Payload: GET {path} HTTP/1.1[crlf]Host: {cdn}[crlf]Upgrade: websocket[crlf][crlf]',
+    'Proxy: ',
+    'SNI: ',
+    'Expiration: {expiry}',
+    'Connexions: {conn}'
+  ].join('\n'),
+  udp_custom: [
+    'Utilisateur: {user}',
+    'Mot de passe: {pass}',
+    'UDP Custom: {ip}:1-65535@{user}:{pass}',
+    'Expiration: {expiry}',
+    'Connexions: {conn}'
+  ].join('\n'),
+  v2ray_vless: ['Lien: {link}', 'Expiration: {expiry}'].join('\n'),
+  v2ray_trojan: ['Lien: {link}', 'Expiration: {expiry}'].join('\n')
+};
+
+const DEFAULT_V2 = { address: '{cdn}', port: '443', host: '{cdn}', sni: '{cdn}', tls: '1' };
+
+function parseFields(row) {
+  let f = {};
+  try { f = JSON.parse(row.fields || '{}'); } catch { /* ignore */ }
+  return { lines: f.lines || DEFAULT_LINES[row.kind] || '', v2: { ...DEFAULT_V2, ...(f.v2 || {}) } };
+}
+
+function list() {
+  return db.prepare(`
+    SELECT t.*, n.name AS node_name, n.status AS node_status
+    FROM client_types t LEFT JOIN nodes n ON n.id = t.node_id
+    ORDER BY t.name COLLATE NOCASE, n.is_local DESC, n.id
+  `).all().map((t) => ({ ...t, ...parseFields(t) }));
+}
+
+function get(id) {
+  const t = db.prepare('SELECT * FROM client_types WHERE id = ?').get(id);
+  return t ? { ...t, ...parseFields(t) } : null;
+}
+
+function save({ id, nodeId, name, kind, lines, v2, note, isActive }) {
+  if (!KINDS[kind]) throw new Error('Genre de type inconnu.');
+  if (!name || !String(name).trim()) throw new Error('Donnez un nom au type.');
+  if (!db.prepare('SELECT 1 FROM nodes WHERE id = ?').get(nodeId)) throw new Error('Serveur introuvable.');
+  const fields = JSON.stringify({
+    lines: String(lines || '').replace(/\r/g, '').trim(),
+    v2: kind.startsWith('v2ray') ? {
+      address: (v2 && v2.address) || DEFAULT_V2.address,
+      port: (v2 && v2.port) || DEFAULT_V2.port,
+      host: (v2 && v2.host) || DEFAULT_V2.host,
+      sni: (v2 && v2.sni) || DEFAULT_V2.sni,
+      tls: v2 && v2.tls === '0' ? '0' : '1'
+    } : undefined
+  });
+  if (id) {
+    db.prepare('UPDATE client_types SET node_id = ?, name = ?, kind = ?, fields = ?, note = ?, is_active = ? WHERE id = ?')
+      .run(nodeId, String(name).trim(), kind, fields, note || '', isActive ? 1 : 0, id);
+    return id;
+  }
+  return db.prepare('INSERT INTO client_types (node_id, name, kind, fields, note, is_active) VALUES (?, ?, ?, ?, ?, ?)')
+    .run(nodeId, String(name).trim(), kind, fields, note || '', isActive ? 1 : 0).lastInsertRowid;
+}
+
+/** Type names a reseller may use (allowed_types = list of names). */
+function namesForReseller(reseller) {
+  let allowed = [];
+  try { allowed = JSON.parse(reseller.allowed_types || '[]'); } catch { /* ignore */ }
+  const active = db.prepare(`
+    SELECT t.name, t.kind FROM client_types t JOIN nodes n ON n.id = t.node_id
+    WHERE t.is_active = 1 AND n.status != 'disabled'
+    GROUP BY t.name ORDER BY t.name COLLATE NOCASE
+  `).all();
+  return active.filter((t) => allowed.includes(t.name)).map((t) => ({ name: t.name, kind: t.kind, kindLabel: KINDS[t.kind] ? KINDS[t.kind].label : t.kind }));
+}
+
+function allNames() {
+  return db.prepare('SELECT name, MIN(kind) AS kind FROM client_types GROUP BY name ORDER BY name COLLATE NOCASE').all();
+}
+
+/** Server + type row for a new account of type `name` (least filled open server offering it). */
+function pickForCreation(name) {
+  const rows = db.prepare("SELECT * FROM client_types WHERE name = ? AND is_active = 1").all(name);
+  if (!rows.length) throw new Error(`Le type « ${name} » n'est plus disponible.`);
+  const stats = new Map(nodes.listWithStats().map((n) => [n.id, n]));
+  const candidates = rows
+    .map((t) => ({ type: t, node: stats.get(t.node_id) }))
+    .filter((c) => c.node && c.node.status === 'active' && c.node.accounts < c.node.max_accounts)
+    .sort((a, b) => (Number(b.node.isOnline) - Number(a.node.isOnline)) || (a.node.fillPct - b.node.fillPct));
+  if (!candidates.length) throw new Error(`Tous les serveurs proposant « ${name} » sont pleins ou fermés.`);
+  return { type: { ...candidates[0].type, ...parseFields(candidates[0].type) }, node: candidates[0].node };
+}
+
+/** The type settings to show for a client: same type name, on the client's CURRENT server. */
+function resolveForClient(client) {
+  if (!client.type_id) return null;
+  const original = db.prepare('SELECT * FROM client_types WHERE id = ?').get(client.type_id);
+  if (!original) return null;
+  const onServer = db.prepare('SELECT * FROM client_types WHERE name = ? AND node_id = ?').get(original.name, client.node_id);
+  const t = onServer || original;
+  return { ...t, ...parseFields(t) };
+}
+
+function fmtExpiry(v) {
+  if (!v) return 'Jamais';
+  const m = String(v).replace('.', ':').match(/^(\d{4})-(\d{2})-(\d{2})(?:[T ](\d{2}):(\d{2}))?/);
+  if (!m) return v;
+  return `${m[3]}/${m[2]}/${m[1]}${m[4] ? ` ${m[4]}:${m[5]}` : ''}`;
+}
+
+/** Everything the reseller copies into NPV / HTTP Custom / v2rayNG. */
+function buildSheet(client) {
+  const node = client.node_id ? db.prepare('SELECT * FROM nodes WHERE id = ?').get(client.node_id) : null;
+  const type = resolveForClient(client);
+  const vars = {
+    ...nodes.templateVars(node),
+    user: client.identifier,
+    pass: client.type === 'ssh' ? (client.secret || '') : '',
+    uuid: client.type === 'xray' ? (client.secret || '') : '',
+    expiry: fmtExpiry(client.expiry_date),
+    conn: String(client.max_connections || 1)
+  };
+  const fill = (s) => String(s || '').replace(/\{(\w+)\}/g, (all, k) => (k in vars ? vars[k] : all));
+
+  if (type && type.kind && type.kind.startsWith('v2ray')) {
+    const v = type.v2;
+    const tls = v.tls !== '0';
+    const q = new URLSearchParams({ security: tls ? 'tls' : 'none', type: 'ws', host: fill(v.host), path: type.kind === 'v2ray_vless' ? '/vless' : '/trojan' });
+    if (tls) q.set('sni', fill(v.sni));
+    if (type.kind === 'v2ray_vless') q.set('encryption', 'none');
+    const scheme = type.kind === 'v2ray_vless' ? 'vless' : 'trojan';
+    vars.link = `${scheme}://${client.secret}@${fill(v.address)}:${fill(v.port)}?${q.toString()}#${encodeURIComponent(type.name + '-' + client.identifier)}`;
+  }
+
+  const template = type ? type.lines : (client.type === 'xray' ? DEFAULT_LINES.v2ray_vless : DEFAULT_LINES.ssh);
+  const lines = String(template).split('\n').map((l) => {
+    const i = l.indexOf(':');
+    if (i <= 0) return null;
+    return { label: l.slice(0, i).trim(), value: fill(l.slice(i + 1).trim()) };
+  }).filter((l) => l && l.value !== '');
+
+  const title = `${type ? type.name : (client.type === 'xray' ? 'V2Ray' : 'SSH')} · ${client.identifier}`;
+  const copyAll = [`━━━ ${title} ━━━`, ...lines.map((l) => `${l.label} : ${l.value}`), node ? `Serveur : ${node.name}` : null]
+    .filter(Boolean).join('\n');
+  return { title, typeName: type ? type.name : null, server: node ? node.name : null, lines, copyAll };
+}
+
+module.exports = { KINDS, DEFAULT_LINES, DEFAULT_V2, list, get, save, namesForReseller, allNames, pickForCreation, resolveForClient, buildSheet };

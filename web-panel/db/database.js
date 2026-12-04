@@ -304,6 +304,7 @@ CREATE TABLE IF NOT EXISTS client_types (
 );
 `);
 try { db.exec('ALTER TABLE clients ADD COLUMN node_id INTEGER'); } catch {}
+try { db.exec('ALTER TABLE client_types ADD COLUMN node_id INTEGER'); } catch {}
 try { db.exec('ALTER TABLE clients ADD COLUMN type_id INTEGER'); } catch {}
 try { db.exec('ALTER TABLE clients ADD COLUMN usage_bytes INTEGER NOT NULL DEFAULT 0'); } catch {}
 try { db.exec('ALTER TABLE clients ADD COLUMN online INTEGER NOT NULL DEFAULT 0'); } catch {}

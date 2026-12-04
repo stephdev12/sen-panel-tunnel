@@ -5246,6 +5246,23 @@ if [[ "$1" == "--install-setup" ]]; then
 fi
 
 
+# Unattended installs (sen-node.sh): SEN_AUTO=1 answers the menu's prompts itself -
+# "yes" to (y/n) confirmations, the default value everywhere else. Plain reads from
+# files/pipes (no -p prompt) keep the real builtin.
+if [[ "${SEN_AUTO:-}" == "1" ]]; then
+    read() {
+        local __args=("$@") __prompt="" __i
+        for ((__i = 0; __i < ${#__args[@]}; __i++)); do
+            [[ "${__args[__i]}" == "-p" ]] && __prompt="${__args[__i + 1]}"
+        done
+        if [[ -z "$__prompt" ]]; then builtin read "$@"; return $?; fi
+        local __var="${__args[${#__args[@]} - 1]}"
+        if [[ "$__prompt" == *"(y/n)"* ]]; then printf -v "$__var" '%s' 'y'; else printf -v "$__var" '%s' ''; fi
+        echo "$__prompt [auto]"
+        return 0
+    }
+fi
+
 if [[ "$1" == "--exec" ]]; then
     shift
     action="$1"
@@ -5254,6 +5271,7 @@ if [[ "$1" == "--exec" ]]; then
         install_udp_custom|uninstall_udp_custom|\
         install_ssl_tunnel|uninstall_ssl_tunnel|\
         install_zivpn|uninstall_zivpn|\
+        install_pyproxy|\
         torrent_block_enable|torrent_block_disable|\
         ensure_limiter_running|\
         sync_runtime_components_if_needed)

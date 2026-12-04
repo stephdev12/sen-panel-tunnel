@@ -51,7 +51,13 @@ function createClient(resellerId, input, actor) {
     identifier = String(firstNonEmpty(input.username) || '').trim();
     system.validateUsername(identifier);
     assertIdentifierFree(identifier);
-    const node = nodes.pickNodeForNewAccount();
+    let node;
+    if (input.nodeId) {
+      node = nodes.listWithStats().find((n) => n.id === Number(input.nodeId));
+      if (!node || node.status !== 'active') throw new Error('Serveur indisponible pour de nouveaux comptes.');
+    } else {
+      node = nodes.pickNodeForNewAccount();
+    }
     nodeId = node.id;
     if (node.is_local && system.sshUserExistsOnSystem(identifier)) {
       throw new Error(`L'utilisateur système "${identifier}" existe déjà sur ce serveur.`);
@@ -91,6 +97,38 @@ function createClient(resellerId, input, actor) {
     `Création du compte ${labelOf(type)} "${identifier}" (reseller #${resellerId})`, resellerId);
 
   return { id: info.lastInsertRowid, identifier, password: secret, nodeId };
+}
+
+/**
+ * Reseller flow: pick a type by name, fill name / password / duration / connections.
+ * The account goes to the least filled open server offering this type.
+ */
+function createFromType(resellerId, body, actor) {
+  const types = require('./types');
+  const reseller = getReseller(resellerId);
+  const name = String(body.type_name || '');
+  if (!types.namesForReseller(reseller).some((t) => t.name === name)) {
+    throw new Error('Ce type n\'est pas autorisé pour ce revendeur.');
+  }
+  const { type, node } = types.pickForCreation(name);
+  let expiryDate = body.expiryDate || null;
+  const days = parseInt(body.duration_days, 10);
+  if (days > 0) {
+    const d = new Date(Date.now() + days * 86400000);
+    const p = (n) => String(n).padStart(2, '0');
+    expiryDate = `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}T${p(d.getHours())}:${p(d.getMinutes())}`;
+  }
+  return createClient(resellerId, {
+    type: types.KINDS[type.kind].clientType,
+    username: body.username,
+    password: body.password,
+    maxConnections: body.maxConnections,
+    quotaGb: body.quotaGb,
+    expiryDate,
+    protocols: [],
+    typeId: type.id,
+    nodeId: node.id
+  }, actor);
 }
 
 function labelOf(type) {
@@ -246,6 +284,7 @@ function getDeletedClients(resellerId) {
 
 module.exports = {
   createClient,
+  createFromType,
   deleteClient,
   resetClientUsage,
   editClient,

@@ -1294,3 +1294,19 @@ input[type=date], input[type=datetime-local] { color-scheme: dark; }
   .sidebar { z-index: 70; padding-bottom: calc(20px + env(safe-area-inset-bottom)); }
   .sidebar-backdrop.open { z-index: 65; }
 }
+
+/* Client types (creation) + copyable sheet */
+.type-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 8px; margin-top: 6px; }
+.type-card { position: relative; cursor: pointer; margin: 0; text-transform: none; letter-spacing: 0; }
+.type-card input { position: absolute; opacity: 0; pointer-events: none; }
+.type-card-body { display: flex; flex-direction: column; gap: 2px; padding: 12px; border-radius: var(--radius); border: 1px solid var(--border); background: var(--surface-alt); transition: all .15s ease; }
+.type-card-body b { font-size: 14px; color: var(--text); }
+.type-card-body small { font-size: 11px; color: var(--dim); font-weight: 500; }
+.type-card input:checked + .type-card-body { border-color: var(--accent); background: var(--accent-soft); box-shadow: inset 0 0 0 1px var(--accent); }
+.sheet-rows { display: flex; flex-direction: column; }
+.sheet-row { display: flex; align-items: center; gap: 10px; padding: 10px 0; border-bottom: 1px dashed var(--border); }
+.sheet-row:last-child { border-bottom: none; }
+.sheet-cell { flex: 1; min-width: 0; }
+.sheet-label { font-size: 11px; text-transform: uppercase; letter-spacing: .06em; color: var(--dim); font-weight: 650; }
+.sheet-value { font-size: 14px; color: var(--text); overflow-wrap: anywhere; margin-top: 2px; }
+.sheet-copy.copied { color: var(--success); border-color: var(--success-border); background: var(--success-soft); }

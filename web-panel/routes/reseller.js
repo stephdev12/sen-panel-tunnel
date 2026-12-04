@@ -102,8 +102,11 @@ router.get('/', (req, res) => {
   const rIsStdPort = !rPublicPort || rPublicPort === '80' || rPublicPort === '443';
   const panelBaseUrl = req.protocol + '://' + req.hostname + (rIsStdPort ? '' : ':' + rPublicPort);
 
+  const resellerTypes = require('../lib/types').namesForReseller(reseller);
+  const autoSheetId = req.session.sheetClientId || null;
+  req.session.sheetClientId = null;
   res.render('reseller/dashboard', {
-    reseller, stats, clients, deletedClients, activity, allowedProtocols,
+    reseller, stats, clients, deletedClients, activity, allowedProtocols, resellerTypes, autoSheetId,
     surfeoAccounts: surfeoAccountsWithUsage, profiles, createdKey, panelBaseUrl,
     error: req.query.error, success: req.query.success
   });
@@ -119,6 +122,11 @@ router.get('/activity', (req, res) => {
 router.post('/clients', (req, res) => {
   const reseller = loadSelf(req);
   try {
+    if (req.body.type_name) {
+      const created = clientsLib.createFromType(reseller.id, req.body, actorFrom(req));
+      req.session.sheetClientId = created.id;
+      return res.redirect('/reseller?success=' + encodeURIComponent(`Compte « ${created.identifier} » créé.`));
+    }
     const result = clientsLib.createClient(reseller.id, req.body, actorFrom(req));
     let msg = 'Compte client créé.';
     if (req.body.type === 'xray') msg = `Compte V2Ray "${result.identifier}" créé : ses liens VLESS / Trojan sont dans « Gérer » (bouton copier).`;
@@ -127,6 +135,14 @@ router.post('/clients', (req, res) => {
   } catch (e) {
     res.redirect('/reseller?error=' + encodeURIComponent(e.message));
   }
+});
+
+// Client sheet (all fields to copy into the app)
+router.get('/clients/:clientId/sheet', (req, res) => {
+  const reseller = loadSelf(req);
+  const client = db.prepare('SELECT * FROM clients WHERE id = ? AND reseller_id = ? AND deleted = 0').get(req.params.clientId, reseller.id);
+  if (!client) return res.status(404).json({ error: 'Client introuvable' });
+  res.json(require('../lib/types').buildSheet(client));
 });
 
 router.post('/clients/:clientId/edit', (req, res) => {

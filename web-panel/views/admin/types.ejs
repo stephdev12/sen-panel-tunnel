@@ -1,0 +1,154 @@
+<%- include('../partials/head', { title: 'Types — SEN PANEL TUNNEL' }) %>
+<div class="shell">
+  <%- include('../partials/sidebar', { role: 'admin', pageTitle: 'Types' }) %>
+<%
+  const varsHelp = '{user} {pass} {uuid} {expiry} {conn} {server} {ip} {domain} {cdn} {path} {link}';
+  const byNode = nodes.map(n => ({ node: n, items: types.filter(t => t.node_id === n.id) }));
+  const orphans = types.filter(t => !nodes.some(n => n.id === t.node_id));
+%>
+  <main class="main">
+    <div class="page-header">
+      <div>
+        <h1>Types</h1>
+        <p class="page-sub muted">Chaque serveur a ses propres types. Un même nom sur plusieurs serveurs = le revendeur choisit ce nom, le compte va sur le serveur le moins rempli et reçoit les réglages de ce serveur.</p>
+      </div>
+      <div class="header-actions">
+        <button class="btn desktop-only" data-open="dlg-new-type"><i data-lucide="plus"></i> Nouveau type</button>
+      </div>
+    </div>
+
+    <div class="kv-block" style="margin-bottom:16px;">
+      <h4>Variables utilisables dans les lignes</h4>
+      <span class="mono"><%= varsHelp %></span>
+      <span class="dim">{cdn} = domaine CloudFront du serveur, {path} = son chemin WebSocket, {link} = lien V2Ray généré. Une ligne vide après « : » n'est pas affichée.</span>
+    </div>
+
+    <% byNode.forEach(group => { %>
+      <div class="card-head" style="margin-top:18px;">
+        <h2><i data-lucide="server"></i> <%= group.node.name %></h2>
+        <span class="dim"><%= group.items.length %> type(s) · <%= group.node.cdn_host || group.node.domain || group.node.ip || '' %></span>
+      </div>
+      <% if (!group.items.length) { %>
+        <div class="list-empty" style="padding:18px;">Aucun type sur ce serveur.</div>
+      <% } %>
+      <div class="data-list">
+        <% group.items.forEach(t => { const isV2 = t.kind.startsWith('v2ray'); %>
+        <article class="item">
+          <div class="item-row">
+            <div>
+              <div class="item-title">
+                <span class="name"><%= t.name %></span>
+                <span class="type-badge"><%= kinds[t.kind] ? kinds[t.kind].label : t.kind %></span>
+                <span class="pill <%= t.is_active ? 'active' : 'inactive' %>"><%= t.is_active ? 'Actif' : 'Inactif' %></span>
+              </div>
+              <div class="item-sub"><span class="mono"><%= (t.lines || '').split('\n').slice(0, 3).join(' · ') %></span></div>
+            </div>
+            <div class="item-actions">
+              <button type="button" class="icon-btn" data-expand="edit" title="Modifier"><i data-lucide="pencil"></i></button>
+            </div>
+          </div>
+          <div class="item-details">
+            <div data-panel="edit">
+              <form method="POST" action="/admin/types/<%= t.id %>/edit" class="type-form">
+                <div class="form-grid three">
+                  <div class="field"><label>Nom</label><input type="text" name="name" value="<%= t.name %>" required></div>
+                  <div class="field"><label>Serveur</label>
+                    <select name="node_id"><% nodes.forEach(n => { %><option value="<%= n.id %>" <%= n.id === t.node_id ? 'selected' : '' %>><%= n.name %></option><% }) %></select>
+                  </div>
+                  <div class="field"><label>Genre</label>
+                    <select name="kind" class="kind-select"><% Object.keys(kinds).forEach(k => { %><option value="<%= k %>" <%= k === t.kind ? 'selected' : '' %>><%= kinds[k].label %></option><% }) %></select>
+                  </div>
+                </div>
+                <div class="form-grid three v2-fields" style="margin-top:12px; <%= isV2 ? '' : 'display:none;' %>">
+                  <div class="field"><label>Adresse (bug host)</label><input type="text" name="v2_address" value="<%= t.v2.address %>" class="mono"></div>
+                  <div class="field"><label>Port</label><input type="text" name="v2_port" value="<%= t.v2.port %>" class="mono"></div>
+                  <div class="field"><label>TLS</label><select name="v2_tls"><option value="1" <%= t.v2.tls !== '0' ? 'selected' : '' %>>Oui</option><option value="0" <%= t.v2.tls === '0' ? 'selected' : '' %>>Non</option></select></div>
+                  <div class="field"><label>Host</label><input type="text" name="v2_host" value="<%= t.v2.host %>" class="mono"></div>
+                  <div class="field"><label>SNI</label><input type="text" name="v2_sni" value="<%= t.v2.sni %>" class="mono"></div>
+                </div>
+                <div class="field" style="margin-top:12px;">
+                  <label>Lignes de la fiche (une par ligne : « Libellé: valeur »)</label>
+                  <textarea name="lines" rows="9" class="mono"><%= t.lines %></textarea>
+                </div>
+                <label class="checkbox-pill" style="margin-top:10px; display:inline-flex;"><input type="checkbox" name="is_active" value="1" <%= t.is_active ? 'checked' : '' %>> Proposé aux revendeurs</label>
+                <div class="details-actions"><button class="btn small" type="submit"><i data-lucide="save"></i> Enregistrer</button></div>
+              </form>
+              <div class="details-actions">
+                <% const others = nodes.filter(n => n.id !== t.node_id); if (others.length) { %>
+                <form method="POST" action="/admin/types/<%= t.id %>/copy" class="inline" style="display:flex; gap:6px; align-items:center;">
+                  <select name="node_id" style="min-height:36px; width:auto;"><% others.forEach(n => { %><option value="<%= n.id %>"><%= n.name %></option><% }) %></select>
+                  <button class="btn small subtle" type="submit"><i data-lucide="copy-plus"></i> Copier vers</button>
+                </form>
+                <% } %>
+                <form method="POST" action="/admin/types/<%= t.id %>/delete" class="inline" data-confirm="Supprimer le type « <%= t.name %> » de ce serveur ?">
+                  <button class="btn small danger" type="submit"><i data-lucide="trash-2"></i> Supprimer</button>
+                </form>
+              </div>
+            </div>
+          </div>
+        </article>
+        <% }) %>
+      </div>
+    <% }) %>
+    <% if (orphans.length) { %><p class="dim" style="margin-top:12px;"><%= orphans.length %> type(s) liés à un serveur supprimé.</p><% } %>
+
+    <button class="fab" type="button" data-open="dlg-new-type" aria-label="Nouveau type"><i data-lucide="plus"></i></button>
+  </main>
+</div>
+
+<dialog class="sheet" id="dlg-new-type">
+  <div class="sheet-body">
+    <div class="sheet-grip"></div>
+    <div class="sheet-head">
+      <h3><i data-lucide="shapes"></i> Nouveau type</h3>
+      <button type="button" class="icon-btn" data-close aria-label="Fermer"><i data-lucide="x"></i></button>
+    </div>
+    <form method="POST" action="/admin/types" class="type-form" data-new="1">
+      <div class="form-grid three">
+        <div class="field"><label>Nom</label><input type="text" name="name" required placeholder="ex: MTN WS"></div>
+        <div class="field"><label>Serveur</label>
+          <select name="node_id"><% nodes.forEach(n => { %><option value="<%= n.id %>"><%= n.name %></option><% }) %></select>
+        </div>
+        <div class="field"><label>Genre</label>
+          <select name="kind" class="kind-select"><% Object.keys(kinds).forEach(k => { %><option value="<%= k %>"><%= kinds[k].label %></option><% }) %></select>
+        </div>
+      </div>
+      <div class="form-grid three v2-fields" style="margin-top:12px; display:none;">
+        <div class="field"><label>Adresse (bug host)</label><input type="text" name="v2_address" value="<%= defaultV2.address %>" class="mono"></div>
+        <div class="field"><label>Port</label><input type="text" name="v2_port" value="<%= defaultV2.port %>" class="mono"></div>
+        <div class="field"><label>TLS</label><select name="v2_tls"><option value="1">Oui</option><option value="0">Non</option></select></div>
+        <div class="field"><label>Host</label><input type="text" name="v2_host" value="<%= defaultV2.host %>" class="mono"></div>
+        <div class="field"><label>SNI</label><input type="text" name="v2_sni" value="<%= defaultV2.sni %>" class="mono"></div>
+      </div>
+      <div class="field" style="margin-top:12px;">
+        <label>Lignes de la fiche</label>
+        <textarea name="lines" rows="9" class="mono"><%= defaults.ssh %></textarea>
+        <div class="hint">Variables : <%= varsHelp %></div>
+      </div>
+      <input type="hidden" name="is_active" value="1">
+      <div class="sheet-foot">
+        <button type="button" class="btn subtle" data-close>Annuler</button>
+        <button class="btn" type="submit"><i data-lucide="check"></i> Créer le type</button>
+      </div>
+    </form>
+  </div>
+</dialog>
+
+<script>
+  (function () {
+    var defaults = <%- JSON.stringify(defaults) %>;
+    document.querySelectorAll('.type-form').forEach(function (form) {
+      var kind = form.querySelector('.kind-select');
+      var v2 = form.querySelector('.v2-fields');
+      var lines = form.querySelector('textarea[name="lines"]');
+      var touched = !form.dataset.new;
+      lines.addEventListener('input', function () { touched = true; });
+      kind.addEventListener('change', function () {
+        v2.style.display = kind.value.indexOf('v2ray') === 0 ? '' : 'none';
+        if (!touched && defaults[kind.value]) lines.value = defaults[kind.value];
+      });
+    });
+  })();
+</script>
+</body>
+</html>
