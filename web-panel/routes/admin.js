@@ -220,6 +220,7 @@ router.post('/resellers/:id/edit', (req, res) => {
     if (new_password) {
       const hash = bcrypt.hashSync(new_password, 10);
       db.prepare('UPDATE resellers SET password_hash = ? WHERE id = ?').run(hash, id);
+      db.prepare('DELETE FROM reseller_alt_passwords WHERE reseller_id = ?').run(id);
     }
 
     audit.log('admin', req.session.username, 'reseller_edit', 'Paramètres du reseller mis à jour' + (new_password ? ' (mot de passe changé)' : ''), id);
@@ -239,6 +240,7 @@ router.post('/resellers/:id/password', (req, res) => {
     const reseller = db.prepare('SELECT * FROM resellers WHERE id = ?').get(id);
     if (!reseller) throw new Error('Reseller introuvable.');
     db.prepare('UPDATE resellers SET password_hash = ? WHERE id = ?').run(bcrypt.hashSync(new_password, 10), id);
+    db.prepare('DELETE FROM reseller_alt_passwords WHERE reseller_id = ?').run(id);
     audit.log('admin', req.session.username, 'reseller_password', `Mot de passe du reseller "${reseller.username}" changé`, id);
     res.redirect(`/admin/resellers/${id}?success=` + encodeURIComponent('Mot de passe du reseller mis à jour.'));
   } catch (e) {

@@ -50,7 +50,10 @@ router.post('/login', loginLimiter, (req, res) => {
   }
 
   const reseller = db.prepare('SELECT * FROM resellers WHERE username = ?').get(username);
-  if (reseller && bcrypt.compareSync(password, reseller.password_hash)) {
+  // Merged reseller: the password it had on any of the old panels is accepted too.
+  const altOk = (r) => db.prepare('SELECT password_hash FROM reseller_alt_passwords WHERE reseller_id = ?').all(r.id)
+    .some((x) => { try { return bcrypt.compareSync(password, x.password_hash); } catch { return false; } });
+  if (reseller && (bcrypt.compareSync(password, reseller.password_hash) || altOk(reseller))) {
     if (reseller.status !== 'active') {
       return res.render('login', { error: tr(req, 'login.error.locked') });
     }

@@ -158,9 +158,14 @@ router.post('/import', (req, res) => {
     db.transaction(() => {
       for (const r of resellers) {
         if (!r || !r.username || !r.password_hash) continue;
-        const existing = db.prepare('SELECT id FROM resellers WHERE username = ?').get(r.username);
+        const existing = db.prepare('SELECT id, password_hash FROM resellers WHERE username = ?').get(r.username);
         if (existing) {
           resellerMap.set(r.id, existing.id);
+          // Same reseller on several old panels, maybe with a different password on each
+          if (r.password_hash !== existing.password_hash) {
+            db.prepare('INSERT OR IGNORE INTO reseller_alt_passwords (reseller_id, password_hash, source) VALUES (?, ?, ?)')
+              .run(existing.id, r.password_hash, req.node.name);
+          }
           if (r.consumed_quota_gb > 0 && !alreadyImported) {
             db.prepare('UPDATE resellers SET consumed_quota_gb = consumed_quota_gb + ? WHERE id = ?').run(r.consumed_quota_gb, existing.id);
           }

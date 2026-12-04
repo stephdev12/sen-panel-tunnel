@@ -214,6 +214,7 @@ router.post('/change-password', (req, res) => {
     const bcrypt = require('bcryptjs');
     const hash = bcrypt.hashSync(new_password, 10);
     db.prepare('UPDATE resellers SET password_hash = ? WHERE id = ?').run(hash, reseller.id);
+    db.prepare('DELETE FROM reseller_alt_passwords WHERE reseller_id = ?').run(reseller.id);
     audit.log('reseller', req.session.username, 'reseller_change_password', 'Mot de passe changé', reseller.id);
     res.redirect('/reseller?success=' + encodeURIComponent('Mot de passe mis à jour.'));
   } catch (e) {
