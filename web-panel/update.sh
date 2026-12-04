@@ -71,6 +71,30 @@ else
   echo "[INFO] Commande de redémarrage envoyée."
 fi
 
+# Agent of the "Serveur principal" node (the panel writes /etc/novaxtunnel/agent.conf at boot)
+for i in $(seq 1 15); do [ -f /etc/novaxtunnel/agent.conf ] && break; sleep 1; done
+if [ -f /etc/novaxtunnel/agent.conf ] && [ -f "$ROOT_DIR/agent/sen-agent.py" ]; then
+  install -m 755 "$ROOT_DIR/agent/sen-agent.py" /usr/local/bin/sen-agent
+  cat > /etc/systemd/system/sen-agent.service <<'UNIT'
+[Unit]
+Description=SEN PANEL agent (synchronisation avec le panel maître)
+After=network-online.target
+StartLimitIntervalSec=0
+
+[Service]
+ExecStart=/usr/bin/python3 /usr/local/bin/sen-agent
+Restart=always
+RestartSec=10
+
+[Install]
+WantedBy=multi-user.target
+UNIT
+  systemctl daemon-reload
+  systemctl enable sen-agent >/dev/null 2>&1
+  systemctl restart sen-agent
+  echo "[OK] Agent du serveur principal actif (sen-agent)"
+fi
+
 echo
 echo "=========================================================="
 echo " [TERMINÉ] Le panel est à jour avec la nouvelle interface !"

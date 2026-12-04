@@ -1,0 +1,155 @@
+<%- include('../partials/head', { title: 'Serveurs — SEN PANEL TUNNEL' }) %>
+<div class="shell">
+  <%- include('../partials/sidebar', { role: 'admin', pageTitle: 'Serveurs' }) %>
+<%
+  const lvl = (pct) => pct >= 90 ? 'crit' : (pct >= 75 ? 'warn' : '');
+  const statusLabel = { active: ['Ouvert', 'active'], closed: ['Fermé aux nouveaux comptes', 'warning'], disabled: ['Désactivé', 'danger'] };
+%>
+  <main class="main" data-autorefresh="60">
+    <div class="page-header">
+      <div>
+        <h1>Serveurs</h1>
+        <p class="page-sub muted">Les nouveaux comptes vont automatiquement sur le serveur ouvert le moins rempli.</p>
+      </div>
+      <div class="header-actions">
+        <button class="btn desktop-only" data-open="dlg-new-node"><i data-lucide="plus"></i> Ajouter un serveur</button>
+      </div>
+    </div>
+
+    <% if (installCmd) { %>
+    <div class="key-card">
+      <div class="card-head"><h2 style="color:var(--accent);"><i data-lucide="terminal"></i> Installation de « <%= installCmd.node ? installCmd.node.name : 'serveur' %> »</h2></div>
+      <p class="muted" style="margin-bottom:10px;">Sur le nouveau VPS (Ubuntu, en root), collez cette commande. Elle installe tout et relie le serveur au panel. Cette commande contient un jeton secret : elle ne sera plus affichée.</p>
+      <div class="kv-block"><span class="mono" id="install-cmd"><%= installCmd.cmd %></span></div>
+      <div class="details-actions"><button class="btn" data-copy-target="install-cmd" data-copied-label="Commande copiée !"><i data-lucide="copy"></i> Copier la commande</button></div>
+      <p class="dim" style="margin-top:8px;">Ensuite : distribution CloudFront avec pour origine ce serveur (HTTP, port 80), puis renseignez son domaine CloudFront ici.</p>
+    </div>
+    <% } %>
+
+    <% if (nodes.length === 0) { %>
+      <div class="list-empty"><i data-lucide="server"></i><div>Aucun serveur.</div></div>
+    <% } else { %>
+    <div class="data-list">
+      <% nodes.forEach(n => { const st = statusLabel[n.status] || [n.status, 'inactive']; const m = n.metrics || {}; %>
+      <article class="item">
+        <div class="item-row">
+          <div>
+            <div class="item-title">
+              <span class="online-dot <%= n.isOnline ? 'on' : '' %>" title="<%= n.isOnline ? 'Agent en ligne' : 'Agent hors ligne' %>"></span>
+              <span class="name"><%= n.name %></span>
+              <% if (n.is_local) { %><span class="type-badge">Principal</span><% } %>
+              <span class="pill <%= st[1] %>"><%= st[0] %></span>
+            </div>
+            <div class="item-sub">
+              <span><i data-lucide="globe"></i><%= n.cdn_host || n.domain || n.ip || 'adresse inconnue' %></span>
+              <span><i data-lucide="route"></i><%= n.ws_path %></span>
+              <span><i data-lucide="clock"></i><%= n.last_seen ? 'vu ' + n.last_seen + ' UTC' : 'jamais vu' %></span>
+            </div>
+          </div>
+          <div class="item-actions">
+            <button type="button" class="icon-btn" data-expand="manage" title="Gérer"><i data-lucide="settings-2"></i></button>
+          </div>
+          <div class="item-metrics four">
+            <div class="metric">
+              <div class="metric-label">Comptes</div>
+              <div class="metric-value"><%= n.accounts %> <span class="dim">/ <%= n.max_accounts %></span></div>
+              <div class="progress <%= lvl(n.fillPct) %>"><span style="width:<%= n.fillPct %>%"></span></div>
+            </div>
+            <div class="metric">
+              <div class="metric-label">En ligne</div>
+              <div class="metric-value"><%= n.onlineSessions %> <span class="dim">sessions</span></div>
+            </div>
+            <div class="metric">
+              <div class="metric-label">Débit</div>
+              <div class="metric-value"><%= m.txMbps != null ? m.txMbps + ' ↑ / ' + m.rxMbps + ' ↓' : '—' %> <span class="dim">Mbit/s</span></div>
+            </div>
+            <div class="metric">
+              <div class="metric-label">CPU / RAM</div>
+              <div class="metric-value"><%= m.cpuPct != null ? m.cpuPct + ' %' : '—' %> <span class="dim">/ <%= m.memPct != null ? m.memPct + ' %' : '—' %></span></div>
+              <% if (m.cpuPct != null) { %><div class="progress <%= lvl(m.cpuPct) %>"><span style="width:<%= Math.min(100, m.cpuPct) %>%"></span></div><% } %>
+            </div>
+          </div>
+        </div>
+        <div class="item-details">
+          <div data-panel="manage">
+            <div class="kv" style="margin-bottom:12px;">
+              <div class="kv-block"><h4>Agent</h4><span class="mono">version <%= m.agent || '—' %> · BBR : <%= m.cc || '—' %> · V2Ray : <%= m.xray ? 'actif' : 'inactif' %></span></div>
+            </div>
+            <form method="POST" action="/admin/nodes/<%= n.id %>/edit">
+              <div class="form-grid three">
+                <div class="field"><label>Nom</label><input type="text" name="name" value="<%= n.name %>" required></div>
+                <div class="field"><label>IP</label><input type="text" name="ip" value="<%= n.ip || '' %>" class="mono"></div>
+                <div class="field"><label>Domaine (optionnel)</label><input type="text" name="domain" value="<%= n.domain || '' %>" class="mono"></div>
+                <div class="field"><label>Domaine CloudFront</label><input type="text" name="cdn_host" value="<%= n.cdn_host || '' %>" placeholder="d123abc.cloudfront.net" class="mono"></div>
+                <div class="field"><label>Chemin WebSocket</label><input type="text" name="ws_path" value="<%= n.ws_path %>" class="mono"></div>
+                <div class="field"><label>Comptes maximum</label><input type="number" name="max_accounts" min="1" value="<%= n.max_accounts %>"></div>
+              </div>
+              <div class="field" style="margin-top:12px; max-width:320px;">
+                <label>Statut</label>
+                <select name="status">
+                  <option value="active" <%= n.status === 'active' ? 'selected' : '' %>>Ouvert (reçoit les nouveaux comptes)</option>
+                  <option value="closed" <%= n.status === 'closed' ? 'selected' : '' %>>Fermé aux nouveaux comptes</option>
+                  <option value="disabled" <%= n.status === 'disabled' ? 'selected' : '' %>>Désactivé (agent refusé)</option>
+                </select>
+              </div>
+              <div class="details-actions"><button class="btn small" type="submit"><i data-lucide="save"></i> Enregistrer</button></div>
+            </form>
+
+            <% const others = nodes.filter(o => o.id !== n.id && o.status !== 'disabled'); %>
+            <% if (n.accounts > 0 && others.length) { %>
+            <form method="POST" action="/admin/nodes/<%= n.id %>/migrate" style="margin-top:14px;" data-confirm="Déplacer les <%= n.accounts %> compte(s) de « <%= n.name %> » ? Ils seront supprimés de ce serveur et créés sur la destination.">
+              <div class="form-grid two">
+                <div class="field">
+                  <label>Migrer tous ses comptes vers</label>
+                  <select name="to_id"><% others.forEach(o => { %><option value="<%= o.id %>"><%= o.name %> (<%= o.accounts %>/<%= o.max_accounts %>)</option><% }) %></select>
+                </div>
+                <div class="field" style="align-self:end;"><button class="btn small warning" type="submit"><i data-lucide="arrow-right-left"></i> Migrer les comptes</button></div>
+              </div>
+            </form>
+            <% } %>
+
+            <div class="details-actions">
+              <% if (!n.is_local) { %>
+              <form method="POST" action="/admin/nodes/<%= n.id %>/token" class="inline" data-confirm="Générer un nouveau jeton ? Il faudra relancer la commande d'installation sur ce serveur.">
+                <button class="btn small subtle" type="submit"><i data-lucide="key-round"></i> Nouvelle commande d'installation</button>
+              </form>
+              <form method="POST" action="/admin/nodes/<%= n.id %>/delete" class="inline" data-confirm="Supprimer le serveur « <%= n.name %> » du panel ?">
+                <button class="btn small danger" type="submit"><i data-lucide="trash-2"></i> Supprimer</button>
+              </form>
+              <% } %>
+            </div>
+          </div>
+        </div>
+      </article>
+      <% }) %>
+    </div>
+    <% } %>
+
+    <button class="fab" type="button" data-open="dlg-new-node" aria-label="Ajouter un serveur"><i data-lucide="plus"></i></button>
+  </main>
+</div>
+
+<dialog class="sheet" id="dlg-new-node">
+  <div class="sheet-body">
+    <div class="sheet-grip"></div>
+    <div class="sheet-head">
+      <h3><i data-lucide="server"></i> Ajouter un serveur</h3>
+      <button type="button" class="icon-btn" data-close aria-label="Fermer"><i data-lucide="x"></i></button>
+    </div>
+    <form method="POST" action="/admin/nodes">
+      <div class="form-grid two">
+        <div class="field"><label>Nom</label><input type="text" name="name" required placeholder="ex: Paris 2"></div>
+        <div class="field"><label>IP du VPS</label><input type="text" name="ip" class="mono" placeholder="ex: 51.178.28.209"></div>
+        <div class="field"><label>Chemin WebSocket</label><input type="text" name="ws_path" value="/sen" class="mono"></div>
+        <div class="field"><label>Comptes maximum</label><input type="number" name="max_accounts" value="300" min="1"></div>
+      </div>
+      <div class="field" style="margin-top:12px;"><label>Domaine CloudFront (peut être ajouté plus tard)</label><input type="text" name="cdn_host" class="mono" placeholder="d123abc.cloudfront.net"></div>
+      <div class="sheet-foot">
+        <button type="button" class="btn subtle" data-close>Annuler</button>
+        <button class="btn" type="submit"><i data-lucide="check"></i> Ajouter et obtenir la commande</button>
+      </div>
+    </form>
+  </div>
+</dialog>
+</body>
+</html>

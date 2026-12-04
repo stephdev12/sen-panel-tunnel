@@ -96,24 +96,21 @@ app.get('/', (req, res) => {
 app.get('/about', (req, res) => res.render('about'));
 
 app.use('/api/app/v1', appApiRoutes);
+app.use('/api/node/v1', require('./routes/nodeApi'));
 app.use('/client', clientStatusRoutes);
 app.use(authRoutes);
 app.use('/admin/profiles', profilesRoutes);
 app.use('/admin/servers', serversRoutes);
+app.use('/admin/nodes', require('./routes/nodes'));
 app.use('/admin/app-accounts', appAccountsRoutes);
 app.use('/admin', adminRoutes);
 app.use('/reseller', resellerRoutes);
 
 app.use((req, res) => res.status(404).send('Page introuvable.'));
 
-// V2Ray: align Xray with the database at boot, then count traffic every 30 s.
-try {
-  const xray = require('./lib/xray');
-  if (xray.isInstalled()) {
-    xray.syncQuietly();
-    xray.startCollector();
-  }
-} catch (e) { console.error('Xray init:', e.message); }
+// Multi-server model: this machine is the "Serveur principal" node; existing clients are
+// attached to it once. Accounts (SSH and V2Ray) are applied by sen-agent on every node.
+try { require('./lib/nodes').ensureLocalNode(); } catch (e) { console.error('Nœud local :', e.message); }
 
 // Run enforcement once at boot, then every 2 minutes.
 try { runEnforcement(); } catch (e) { console.error('Enforcement error (boot):', e.message); }

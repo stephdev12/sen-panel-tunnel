@@ -39,7 +39,8 @@ function getResellerStats(reseller) {
   const clientsWithLive = active.map((c) => {
     const usageGb = clientsLib.clientUsageGb(c);
     if (usageGb != null) consumedActiveGb += usageGb;
-    const online = c.type === 'ssh' ? (onlineCounts.get(c.identifier) || 0) : null;
+    // Node accounts: online sessions reported by their server's agent
+    const online = c.node_id ? (c.online || 0) : (c.type === 'ssh' ? (onlineCounts.get(c.identifier) || 0) : null);
     if (online) onlineTotal += Math.min(online, c.max_connections || online);
     if (c.status !== 'active') lockedCount += 1;
     if (c.status === 'locked_expired') expiredCount += 1;

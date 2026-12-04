@@ -1,0 +1,189 @@
+// Tunnel servers ("nodes") managed from this master panel.
+//
+// Every node (the master itself included) runs sen-agent, which every 30 s:
+//   1. GET  /api/node/v1/state  -> the accounts that must exist on it (create/lock/delete)
+//   2. POST /api/node/v1/report -> traffic deltas, online sessions, load metrics
+// The master never connects to the nodes: adding a server = running sen-node.sh on it.
+const fs = require('fs');
+const crypto = require('crypto');
+const config = require('../config');
+const db = require('../db/database');
+const audit = require('./audit');
+
+const AGENT_CONF = '/etc/novaxtunnel/agent.conf';
+const ONLINE_WINDOW_SEC = 120;
+
+const hashToken = (t) => crypto.createHash('sha256').update(String(t)).digest('hex');
+const newToken = () => crypto.randomBytes(24).toString('hex');
+
+function createNode({ name, ip, domain, cdnHost, wsPath, maxAccounts, isLocal }) {
+  const token = newToken();
+  const path = (wsPath || '/sen').trim();
+  const info = db.prepare(`
+    INSERT INTO nodes (name, ip, domain, cdn_host, ws_path, max_accounts, token_hash, is_local)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+  `).run(
+    String(name || 'Serveur').trim(),
+    (ip || '').trim() || null,
+    (domain || '').trim() || null,
+    (cdnHost || '').trim() || null,
+    path.startsWith('/') ? path : '/' + path,
+    Math.max(1, parseInt(maxAccounts, 10) || 300),
+    hashToken(token),
+    isLocal ? 1 : 0
+  );
+  return { id: info.lastInsertRowid, token };
+}
+
+function regenerateToken(id) {
+  const token = newToken();
+  db.prepare('UPDATE nodes SET token_hash = ? WHERE id = ?').run(hashToken(token), id);
+  return token;
+}
+
+function authenticate(token) {
+  if (!token) return null;
+  return db.prepare("SELECT * FROM nodes WHERE token_hash = ? AND status != 'disabled'").get(hashToken(token)) || null;
+}
+
+function accountCount(nodeId) {
+  return db.prepare("SELECT COUNT(*) AS n FROM clients WHERE node_id = ? AND deleted = 0 AND type IN ('ssh','xray')").get(nodeId).n;
+}
+
+function isOnline(node) {
+  if (!node.last_seen) return false;
+  const seen = Date.parse(node.last_seen.replace(' ', 'T') + 'Z');
+  return Number.isFinite(seen) && (Date.now() - seen) / 1000 < ONLINE_WINDOW_SEC;
+}
+
+/** Every node with its live figures, for the admin screens. */
+function listWithStats() {
+  return db.prepare('SELECT * FROM nodes ORDER BY is_local DESC, id ASC').all().map((n) => {
+    let metrics = {};
+    try { metrics = JSON.parse(n.metrics || '{}'); } catch { /* ignore */ }
+    const accounts = accountCount(n.id);
+    const online = db.prepare('SELECT COALESCE(SUM(online), 0) AS n FROM clients WHERE node_id = ? AND deleted = 0').get(n.id).n;
+    return {
+      ...n,
+      metrics,
+      accounts,
+      onlineSessions: online,
+      fillPct: Math.min(100, Math.round((accounts / Math.max(1, n.max_accounts)) * 100)),
+      isOnline: isOnline(n)
+    };
+  });
+}
+
+/**
+ * Server for a new account: the least filled active server that still has room,
+ * preferring servers whose agent reported recently.
+ */
+function pickNodeForNewAccount() {
+  const candidates = listWithStats()
+    .filter((n) => n.status === 'active' && n.accounts < n.max_accounts)
+    .sort((a, b) => (Number(b.isOnline) - Number(a.isOnline)) || (a.fillPct - b.fillPct));
+  if (!candidates.length) {
+    throw new Error('Tous les serveurs sont pleins ou fermés : ajoutez un serveur ou augmentez sa capacité.');
+  }
+  return candidates[0];
+}
+
+/** Moves every account of one server to another (the agents create/remove them). */
+function migrateAccounts(fromId, toId, actor) {
+  const from = db.prepare('SELECT * FROM nodes WHERE id = ?').get(fromId);
+  const to = db.prepare('SELECT * FROM nodes WHERE id = ?').get(toId);
+  if (!from || !to) throw new Error('Serveur introuvable.');
+  if (from.id === to.id) throw new Error('Choisissez un serveur de destination différent.');
+  if (to.status === 'disabled') throw new Error('Le serveur de destination est désactivé.');
+  const moved = db.prepare("UPDATE clients SET node_id = ?, online = 0 WHERE node_id = ? AND deleted = 0 AND type IN ('ssh','xray')")
+    .run(to.id, from.id).changes;
+  audit.log(actor.type, actor.name, 'node_migrate', `Migration de ${moved} compte(s) de "${from.name}" vers "${to.name}"`, null);
+  return moved;
+}
+
+/** Values usable in client-type presets: {ip} {domain} {cdn} {path}. */
+function templateVars(node) {
+  if (!node) return {};
+  const host = node.domain || node.ip || '';
+  return {
+    ip: node.ip || host,
+    domain: host,
+    cdn: node.cdn_host || host,
+    path: node.ws_path || '/sen',
+    server: node.name
+  };
+}
+
+function readUsageFile(username) {
+  try {
+    const n = parseInt(fs.readFileSync(`${config.BANDWIDTH_DIR}/${username}.usage`, 'utf8').trim(), 10);
+    return Number.isFinite(n) ? n : 0;
+  } catch { return 0; }
+}
+
+/**
+ * One-time move to the multi-server model: this machine becomes the "Serveur principal"
+ * node, its local agent gets a token, and existing SSH/V2Ray clients are attached to it
+ * with their password and current usage, so nothing changes for them.
+ */
+function ensureLocalNode() {
+  let local = db.prepare('SELECT * FROM nodes WHERE is_local = 1').get();
+  if (!local) {
+    let wsPath = '/sen';
+    try { wsPath = fs.readFileSync('/etc/novaxtunnel/wspath', 'utf8').trim() || '/sen'; } catch { /* default */ }
+    let ip = null;
+    try { ip = require('./systemInfo').getServerIp(); } catch { /* offline */ }
+    const { id, token } = createNode({
+      name: 'Serveur principal', ip: ip && ip !== 'unavailable' ? ip : null, domain: config.DOMAIN || null,
+      wsPath, maxAccounts: 1000, isLocal: true
+    });
+    writeLocalAgentConf(token);
+    local = db.prepare('SELECT * FROM nodes WHERE id = ?').get(id);
+    console.log('Serveur principal enregistré comme nœud #' + id);
+  } else if (!fs.existsSync(AGENT_CONF)) {
+    writeLocalAgentConf(regenerateToken(local.id));
+  }
+
+  // Attach legacy clients (created before the multi-server model) to this server.
+  const legacy = db.prepare("SELECT * FROM clients WHERE node_id IS NULL AND deleted = 0 AND type IN ('ssh','xray')").all();
+  if (legacy.length) {
+    const system = require('./system');
+    const upd = db.prepare('UPDATE clients SET node_id = ?, secret = COALESCE(secret, ?), usage_bytes = ? WHERE id = ?');
+    db.transaction(() => {
+      for (const c of legacy) {
+        const secret = c.type === 'ssh' ? system.getSshPassword(c.identifier) : c.secret;
+        upd.run(local.id, secret, readUsageFile(c.identifier), c.id);
+      }
+    })();
+    console.log(`${legacy.length} compte(s) existant(s) rattaché(s) au serveur principal`);
+  }
+  return local;
+}
+
+function writeLocalAgentConf(token) {
+  const scheme = config.TLS_MODE === 'node' ? 'https' : 'http';
+  try {
+    fs.mkdirSync('/etc/novaxtunnel', { recursive: true });
+    fs.writeFileSync(AGENT_CONF, [
+      `MASTER_URL="${scheme}://127.0.0.1:${config.PORT}"`,
+      `NODE_TOKEN="${token}"`,
+      'INSECURE="1"',
+      ''
+    ].join('\n'), { mode: 0o600 });
+  } catch (e) {
+    console.error('agent.conf:', e.message);
+  }
+}
+
+module.exports = {
+  createNode,
+  regenerateToken,
+  authenticate,
+  accountCount,
+  listWithStats,
+  pickNodeForNewAccount,
+  migrateAccounts,
+  templateVars,
+  ensureLocalNode,
+  isOnline
+};

@@ -272,4 +272,42 @@ if (profileCount === 0) {
   `).run('UDP Custom Direct', 'udp', JSON.stringify(defaultUdpParams));
 }
 
+// ---------------------------------------------------------------------------
+// Multi-server model: tunnel nodes (each runs sen-agent), admin-defined client types
+// ---------------------------------------------------------------------------
+db.exec(`
+CREATE TABLE IF NOT EXISTS nodes (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  name TEXT NOT NULL,
+  ip TEXT,
+  domain TEXT,
+  cdn_host TEXT,
+  ws_path TEXT NOT NULL DEFAULT '/sen',
+  max_accounts INTEGER NOT NULL DEFAULT 300,
+  status TEXT NOT NULL DEFAULT 'active',        -- active | closed (no new accounts) | disabled
+  token_hash TEXT,
+  is_local INTEGER NOT NULL DEFAULT 0,
+  last_seen TEXT,
+  metrics TEXT NOT NULL DEFAULT '{}',
+  created_at TEXT DEFAULT (datetime('now'))
+);
+
+CREATE TABLE IF NOT EXISTS client_types (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  name TEXT NOT NULL,
+  kind TEXT NOT NULL,                            -- ssh | v2ray_vless | v2ray_trojan | udp_custom
+  fields TEXT NOT NULL DEFAULT '{}',             -- admin presets (payload, host, port, sni...)
+  note TEXT,
+  is_active INTEGER NOT NULL DEFAULT 1,
+  sort INTEGER NOT NULL DEFAULT 0,
+  created_at TEXT DEFAULT (datetime('now'))
+);
+`);
+try { db.exec('ALTER TABLE clients ADD COLUMN node_id INTEGER'); } catch {}
+try { db.exec('ALTER TABLE clients ADD COLUMN type_id INTEGER'); } catch {}
+try { db.exec('ALTER TABLE clients ADD COLUMN usage_bytes INTEGER NOT NULL DEFAULT 0'); } catch {}
+try { db.exec('ALTER TABLE clients ADD COLUMN online INTEGER NOT NULL DEFAULT 0'); } catch {}
+try { db.exec("ALTER TABLE resellers ADD COLUMN allowed_types TEXT NOT NULL DEFAULT '[]'"); } catch {}
+try { db.exec('CREATE INDEX IF NOT EXISTS idx_clients_node ON clients(node_id)'); } catch {}
+
 module.exports = db;

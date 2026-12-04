@@ -1,0 +1,472 @@
+#!/usr/bin/env python3
+"""
+sen-agent - keeps this tunnel server in line with the SEN PANEL master.
+
+Every 30 s:
+  1. GET  <master>/api/node/v1/state   accounts that must exist here
+  2. applies them: SSH system users (+ users.db for the limiter), V2Ray (Xray) users
+  3. POST <master>/api/node/v1/report  traffic deltas, online sessions, load
+
+Traffic that could not be reported (master unreachable) is kept and sent later.
+Only accounts the master asked for are ever touched or deleted ("managed" set).
+Standard library only.
+"""
+import json
+import os
+import pwd
+import re
+import ssl
+import subprocess
+import sys
+import tempfile
+import time
+import urllib.request
+
+CONF = '/etc/novaxtunnel/agent.conf'
+STATE = '/etc/novaxtunnel/agent-state.json'
+USERS_DB = '/etc/novaxtunnel/users.db'
+BW_DIR = '/etc/novaxtunnel/bandwidth'
+XRAY_BIN = '/usr/local/bin/xray'
+XRAY_CFG = '/usr/local/etc/xray/config.json'
+XRAY_SETTINGS = '/etc/novaxtunnel/xray.conf'
+GROUP = 'ffusers'
+INTERVAL = 30
+VERSION = '1.0.0'
+USER_RE = re.compile(r'^[a-zA-Z][a-zA-Z0-9_-]{2,31}$')
+TAG_VLESS, TAG_TROJAN = 'vless-ws', 'trojan-ws'
+
+
+def log(msg):
+    print(time.strftime('%Y-%m-%d %H:%M:%S'), msg, flush=True)
+
+
+def read_vars(path):
+    out = {}
+    try:
+        with open(path) as f:
+            for line in f:
+                m = re.match(r'^([A-Z_]+)="?([^"\n]*)"?\s*$', line)
+                if m:
+                    out[m.group(1)] = m.group(2).strip()
+    except OSError:
+        pass
+    return out
+
+
+def write_atomic(path, text, mode=0o644):
+    d = os.path.dirname(path) or '.'
+    os.makedirs(d, exist_ok=True)
+    fd, tmp = tempfile.mkstemp(dir=d, prefix='.tmp-')
+    with os.fdopen(fd, 'w') as f:
+        f.write(text)
+    os.chmod(tmp, mode)
+    os.replace(tmp, path)
+
+
+def run(cmd, input_text=None):
+    try:
+        return subprocess.run(cmd, input=input_text, capture_output=True, text=True, timeout=30)
+    except Exception as e:  # noqa: BLE001
+        log(f'commande impossible {cmd[0]}: {e}')
+        return None
+
+
+def load_state():
+    try:
+        with open(STATE) as f:
+            s = json.load(f)
+    except (OSError, ValueError):
+        s = {}
+    s.setdefault('managed', {})       # user -> kind (ssh | xray)
+    s.setdefault('pw', {})            # user -> secret applied
+    s.setdefault('locked', {})        # user -> bool
+    s.setdefault('last_usage', {})    # user -> last .usage value seen (ssh)
+    s.setdefault('pending', {})       # user -> bytes not yet reported
+    s.setdefault('net', None)
+    return s
+
+
+def save_state(s):
+    write_atomic(STATE, json.dumps(s), 0o600)
+
+
+# ---------------------------------------------------------------- master API
+class Master:
+    def __init__(self, conf):
+        self.url = conf.get('MASTER_URL', '').rstrip('/')
+        self.token = conf.get('NODE_TOKEN', '')
+        self.ctx = ssl._create_unverified_context() if conf.get('INSECURE') == '1' else None
+
+    def call(self, method, path, body=None):
+        data = json.dumps(body).encode() if body is not None else None
+        req = urllib.request.Request(self.url + '/api/node/v1' + path, data=data, method=method, headers={
+            'Authorization': 'Bearer ' + self.token,
+            'Content-Type': 'application/json',
+            'User-Agent': 'sen-agent/' + VERSION,
+        })
+        with urllib.request.urlopen(req, timeout=20, context=self.ctx) as r:
+            return json.loads(r.read().decode() or '{}')
+
+
+# ---------------------------------------------------------------- SSH accounts
+def user_exists(u):
+    try:
+        pwd.getpwnam(u)
+        return True
+    except KeyError:
+        return False
+
+
+def usage_file(u):
+    return os.path.join(BW_DIR, u + '.usage')
+
+
+def read_usage(u):
+    try:
+        with open(usage_file(u)) as f:
+            return int(f.read().strip() or 0)
+    except (OSError, ValueError):
+        return 0
+
+
+def ensure_group():
+    if run(['getent', 'group', GROUP]).returncode != 0:
+        run(['groupadd', GROUP])
+
+
+def set_lock(u, locked):
+    if locked:
+        run(['usermod', '-L', u])
+        run(['pkill', '-KILL', '-u', u])
+    else:
+        run(['usermod', '-U', u])
+
+
+def apply_ssh(state, wanted):
+    """wanted: {user: account} for kind ssh."""
+    ensure_group()
+    managed = state['managed']
+    for u, a in wanted.items():
+        secret = a['secret']
+        if not user_exists(u):
+            r = run(['useradd', '-m', '-s', '/usr/sbin/nologin', '--badname', u])
+            if r is None or r.returncode != 0:
+                r = run(['useradd', '-m', '-s', '/usr/sbin/nologin', u])
+            if r is None or r.returncode != 0:
+                log(f'création impossible de {u}: {(r.stderr if r else "").strip()}')
+                continue
+            log(f'compte SSH créé : {u}')
+            state['pw'].pop(u, None)
+            state['locked'][u] = False
+            state['last_usage'][u] = read_usage(u)
+        elif managed.get(u) != 'ssh':
+            log(f'compte SSH existant repris : {u}')
+            state['last_usage'].setdefault(u, read_usage(u))
+            state['pw'].pop(u, None)
+            state['locked'].pop(u, None)
+            run(['chage', '-E', '-1', u])  # expiry is enforced by the master
+        managed[u] = 'ssh'
+        run(['usermod', '-aG', GROUP, u]) if u not in state['pw'] else None
+        if state['pw'].get(u) != secret:
+            r = run(['chpasswd'], f'{u}:{secret}\n')
+            if r is not None and r.returncode == 0:
+                state['pw'][u] = secret
+        want_locked = not a['active']
+        if state['locked'].get(u) != want_locked:
+            set_lock(u, want_locked)
+            state['locked'][u] = want_locked
+            log(f'{u} {"bloqué" if want_locked else "actif"}')
+
+    # Accounts the master no longer wants here (deleted or migrated away)
+    for u in [x for x, k in managed.items() if k == 'ssh' and x not in wanted]:
+        final = read_usage(u)
+        last = state['last_usage'].get(u)
+        if last is not None and final > last:
+            state['pending'][u] = state['pending'].get(u, 0) + final - last
+        run(['pkill', '-KILL', '-u', u])
+        run(['userdel', '-r', u])
+        for f in [usage_file(u)]:
+            try:
+                os.remove(f)
+            except OSError:
+                pass
+        for d in (state['pw'], state['locked'], state['last_usage'], managed):
+            d.pop(u, None)
+        log(f'compte SSH supprimé : {u}')
+
+    write_users_db(wanted, set(managed))
+
+
+def write_users_db(wanted, managed_users):
+    """Managed lines: user:password::maxConn:0 (no expiry/quota: the master enforces them)."""
+    try:
+        with open(USERS_DB) as f:
+            lines = [l.rstrip('\n') for l in f if l.strip()]
+    except OSError:
+        lines = []
+    keep = [l for l in lines if l.split(':', 1)[0] not in managed_users and l.split(':', 1)[0] not in wanted]
+    ours = [f"{u}:{a['secret']}::{int(a.get('maxConn') or 1)}:0" for u, a in sorted(wanted.items())]
+    new = '\n'.join(keep + ours) + '\n'
+    old = '\n'.join(lines) + '\n'
+    if new != old:
+        write_atomic(USERS_DB, new, 0o600)
+
+
+def online_sessions(users):
+    counts = {}
+    r = run(['ps', '-C', 'sshd,sshd-session', '-o', 'uid='])
+    if r is None:
+        return counts
+    by_uid = {}
+    for u in users:
+        try:
+            by_uid[pwd.getpwnam(u).pw_uid] = u
+        except KeyError:
+            pass
+    for line in r.stdout.split():
+        try:
+            uid = int(line)
+        except ValueError:
+            continue
+        if uid in by_uid:
+            counts[by_uid[uid]] = counts.get(by_uid[uid], 0) + 1
+    return counts
+
+
+def collect_ssh_usage(state):
+    for u, kind in state['managed'].items():
+        if kind != 'ssh':
+            continue
+        cur = read_usage(u)
+        last = state['last_usage'].get(u)
+        if last is None:
+            state['last_usage'][u] = cur
+            continue
+        delta = cur - last if cur >= last else cur  # counter reset on the node
+        if delta > 0:
+            state['pending'][u] = state['pending'].get(u, 0) + delta
+        state['last_usage'][u] = cur
+
+
+# ---------------------------------------------------------------- V2Ray (Xray)
+def xray_settings():
+    v = read_vars(XRAY_SETTINGS)
+    return {
+        'vless_port': int(v.get('XRAY_VLESS_PORT') or 10001),
+        'trojan_port': int(v.get('XRAY_TROJAN_PORT') or 10002),
+        'api_port': int(v.get('XRAY_API_PORT') or 10085),
+        'vless_path': v.get('XRAY_VLESS_PATH') or '/vless',
+        'trojan_path': v.get('XRAY_TROJAN_PATH') or '/trojan',
+    }
+
+
+def xray_config(users, s):
+    def inbound(tag, port, proto, path, clients):
+        settings = {'clients': clients, 'decryption': 'none'} if proto == 'vless' else {'clients': clients}
+        return {
+            'tag': tag, 'listen': '127.0.0.1', 'port': port, 'protocol': proto, 'settings': settings,
+            'streamSettings': {'network': 'ws', 'security': 'none', 'wsSettings': {'path': path}},
+            'sniffing': {'enabled': True, 'destOverride': ['http', 'tls', 'quic']},
+        }
+    return {
+        'log': {'loglevel': 'warning', 'access': 'none'},
+        'api': {'tag': 'api', 'services': ['HandlerService', 'StatsService']},
+        'stats': {},
+        'policy': {
+            'levels': {'0': {'statsUserUplink': True, 'statsUserDownlink': True, 'handshake': 8, 'connIdle': 600, 'bufferSize': 512}},
+            'system': {'statsInboundUplink': False, 'statsInboundDownlink': False},
+        },
+        'inbounds': [
+            {'tag': 'api', 'listen': '127.0.0.1', 'port': s['api_port'], 'protocol': 'dokodemo-door', 'settings': {'address': '127.0.0.1'}},
+            inbound(TAG_VLESS, s['vless_port'], 'vless', s['vless_path'], [{'id': x, 'email': u, 'level': 0} for u, x in users]),
+            inbound(TAG_TROJAN, s['trojan_port'], 'trojan', s['trojan_path'], [{'password': x, 'email': u, 'level': 0} for u, x in users]),
+        ],
+        'outbounds': [
+            {'tag': 'direct', 'protocol': 'freedom', 'settings': {'domainStrategy': 'UseIPv4'}},
+            {'tag': 'blocked', 'protocol': 'blackhole'},
+        ],
+        'routing': {'domainStrategy': 'AsIs', 'rules': [
+            {'type': 'field', 'inboundTag': ['api'], 'outboundTag': 'api'},
+            {'type': 'field', 'ip': ['127.0.0.0/8', '10.0.0.0/8', '172.16.0.0/12', '192.168.0.0/16', '169.254.0.0/16',
+                                     '100.64.0.0/10', '::1/128', 'fc00::/7', 'fe80::/10'], 'outboundTag': 'blocked'},
+            {'type': 'field', 'protocol': ['bittorrent'], 'outboundTag': 'blocked'},
+        ]},
+    }
+
+
+def xray_api(s, sub, flags, positional):
+    return run([XRAY_BIN, 'api', sub, f"--server=127.0.0.1:{s['api_port']}"] + flags + positional)
+
+
+def applied_xray_users():
+    try:
+        with open(XRAY_CFG) as f:
+            cfg = json.load(f)
+        ib = next(i for i in cfg.get('inbounds', []) if i.get('tag') == TAG_VLESS)
+        return [(c['email'], c['id']) for c in ib['settings']['clients']]
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def apply_xray(state, accounts):
+    if not os.path.exists(XRAY_BIN):
+        return
+    s = xray_settings()
+    managed = state['managed']
+    wanted_all = {a['user']: a for a in accounts}
+    for u in wanted_all:
+        managed[u] = 'xray'
+    for u in [x for x, k in managed.items() if k == 'xray' and x not in wanted_all]:
+        managed.pop(u, None)
+    users = sorted((a['user'], a['secret']) for a in accounts if a['active'])
+    applied = applied_xray_users()
+    text = json.dumps(xray_config(users, s), indent=2)
+    running = run(['systemctl', 'is-active', '--quiet', 'xray'])
+    running = running is not None and running.returncode == 0
+    if applied is not None and sorted(applied) == users and running:
+        return
+    write_atomic(XRAY_CFG, text, 0o644)
+    if applied is None or not running:
+        run(['systemctl', 'restart', 'xray'])
+        log(f'Xray (re)démarré avec {len(users)} compte(s)')
+        return
+    remove = sorted({u for u, x in applied} - {u for u, x in users} | {u for u, x in set(applied) - set(users)})
+    add = sorted(set(users) - set(applied))
+    ok = True
+    if remove:
+        for tag in (TAG_VLESS, TAG_TROJAN):
+            xray_api(s, 'rmu', [f'-tag={tag}'], remove)
+    if add:
+        partial = xray_config(add, s)
+        fd, path = tempfile.mkstemp(suffix='.json')
+        with os.fdopen(fd, 'w') as f:
+            json.dump({'inbounds': [i for i in partial['inbounds'] if i['tag'] != 'api']}, f)
+        r = xray_api(s, 'adu', [], [path])
+        os.remove(path)
+        ok = r is not None and r.returncode == 0
+    if not ok:
+        run(['systemctl', 'restart', 'xray'])
+        log('API Xray indisponible : redémarrage')
+    else:
+        log(f'Xray : +{len(add)} / -{len(remove)} compte(s) (sans coupure)')
+
+
+def collect_xray_usage(state):
+    if not os.path.exists(XRAY_BIN):
+        return
+    s = xray_settings()
+    r = run([XRAY_BIN, 'api', 'statsquery', f"--server=127.0.0.1:{s['api_port']}", '-pattern', 'user>>>', '-reset'])
+    if r is None or r.returncode != 0 or not r.stdout.strip():
+        return
+    try:
+        data = json.loads(r.stdout)
+    except ValueError:
+        return
+    for st in data.get('stat', []) or []:
+        m = re.match(r'^user>>>(.+)>>>traffic>>>(uplink|downlink)$', st.get('name', ''))
+        if not m:
+            continue
+        try:
+            v = int(st.get('value') or 0)
+        except (TypeError, ValueError):
+            v = 0
+        if v > 0:
+            state['pending'][m.group(1)] = state['pending'].get(m.group(1), 0) + v
+
+
+# ---------------------------------------------------------------- metrics
+def default_iface():
+    r = run(['ip', '-4', 'route', 'show', 'default'])
+    m = re.search(r'dev (\S+)', r.stdout if r else '')
+    return m.group(1) if m else None
+
+
+def metrics(state, sessions):
+    out = {'agent': VERSION, 'cpus': os.cpu_count() or 1, 'sessions': sessions}
+    try:
+        out['load1'] = os.getloadavg()[0]
+        out['cpuPct'] = min(100, round(out['load1'] / out['cpus'] * 100))
+    except OSError:
+        pass
+    try:
+        mem = {}
+        with open('/proc/meminfo') as f:
+            for line in f:
+                k, v = line.split(':', 1)
+                mem[k] = int(v.split()[0])
+        out['memPct'] = round((mem['MemTotal'] - mem.get('MemAvailable', 0)) / mem['MemTotal'] * 100)
+    except (OSError, KeyError, ValueError, ZeroDivisionError):
+        pass
+    iface = default_iface()
+    if iface:
+        try:
+            rx = int(open(f'/sys/class/net/{iface}/statistics/rx_bytes').read())
+            tx = int(open(f'/sys/class/net/{iface}/statistics/tx_bytes').read())
+            now = time.time()
+            prev = state.get('net')
+            if prev and now > prev[0]:
+                out['rxMbps'] = round((rx - prev[1]) * 8 / (now - prev[0]) / 1e6, 1)
+                out['txMbps'] = round((tx - prev[2]) * 8 / (now - prev[0]) / 1e6, 1)
+            state['net'] = [now, rx, tx]
+        except (OSError, ValueError):
+            pass
+    r = run(['systemctl', 'is-active', 'xray'])
+    out['xray'] = bool(r and r.stdout.strip() == 'active')
+    r = run(['sysctl', '-n', 'net.ipv4.tcp_congestion_control'])
+    out['cc'] = r.stdout.strip() if r else ''
+    return out
+
+
+# ---------------------------------------------------------------- main loop
+def cycle(master, state):
+    try:
+        desired = master.call('GET', '/state')
+    except Exception as e:  # noqa: BLE001
+        desired = None
+        log(f'maître injoignable : {e}')
+
+    if desired is not None:
+        accounts = [a for a in desired.get('accounts', []) if USER_RE.match(str(a.get('user', '')))]
+        ssh = {a['user']: a for a in accounts if a.get('kind') == 'ssh'}
+        xray = [a for a in accounts if a.get('kind') == 'xray']
+        apply_ssh(state, ssh)
+        apply_xray(state, xray)
+
+    collect_ssh_usage(state)
+    collect_xray_usage(state)
+    online = online_sessions([u for u, k in state['managed'].items() if k == 'ssh'])
+
+    report = {
+        'usage': {u: b for u, b in state['pending'].items() if b > 0},
+        'online': online,
+        'metrics': metrics(state, sum(online.values())),
+    }
+    try:
+        master.call('POST', '/report', report)
+        state['pending'] = {}
+    except Exception as e:  # noqa: BLE001
+        log(f'rapport non envoyé (gardé pour plus tard) : {e}')
+    save_state(state)
+
+
+def main():
+    conf = read_vars(CONF)
+    if not conf.get('MASTER_URL') or not conf.get('NODE_TOKEN'):
+        log(f'{CONF} incomplet (MASTER_URL, NODE_TOKEN)')
+        sys.exit(1)
+    master = Master(conf)
+    state = load_state()
+    once = '--once' in sys.argv
+    while True:
+        started = time.time()
+        try:
+            cycle(master, state)
+        except Exception as e:  # noqa: BLE001
+            log(f'erreur de cycle : {e}')
+        if once:
+            break
+        time.sleep(max(5, INTERVAL - (time.time() - started)))
+
+
+if __name__ == '__main__':
+    main()

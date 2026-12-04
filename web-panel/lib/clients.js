@@ -1,18 +1,36 @@
+// Client accounts.
+//
+// SSH and V2Ray accounts follow the multi-server model: the panel only records the wanted
+// state (server, password/UUID, active or locked) and the agent of that server applies it
+// within ~30 s; traffic comes back from the agents into clients.usage_bytes.
+// ZiVPN accounts stay local to the master (legacy behaviour).
 const crypto = require('crypto');
 const db = require('../db/database');
 const system = require('./system');
 const zivpn = require('./zivpn');
-const xray = require('./xray');
 const quota = require('./quota');
 const audit = require('./audit');
 const expiry = require('./expiry');
+const nodes = require('./nodes');
 
 const SYSTEM_ACTOR = { type: 'system', name: 'system' };
+const NODE_TYPES = new Set(['ssh', 'xray']);
+const GB = Math.pow(1024, 3);
 
 function getReseller(resellerId) {
   const r = db.prepare('SELECT * FROM resellers WHERE id = ?').get(resellerId);
   if (!r) throw new Error('Reseller introuvable.');
   return r;
+}
+
+function firstNonEmpty(v) {
+  return Array.isArray(v) ? (v.find((x) => x != null && String(x).trim() !== '') ?? '') : v;
+}
+
+function assertIdentifierFree(identifier) {
+  const taken = db.prepare('SELECT 1 FROM clients WHERE identifier = ? AND deleted = 0').get(identifier)
+    || db.prepare('SELECT 1 FROM app_accounts WHERE username = ?').get(identifier);
+  if (taken) throw new Error(`L'identifiant "${identifier}" est déjà utilisé.`);
 }
 
 function createClient(resellerId, input, actor) {
@@ -21,267 +39,203 @@ function createClient(resellerId, input, actor) {
   const type = input.type;
   const quotaGb = input.quotaGb === '' || input.quotaGb == null ? null : parseFloat(input.quotaGb);
   const protocols = [].concat(input.protocols || []);
+  const maxConnections = type === 'ssh' ? (parseInt(input.maxConnections, 10) || 1) : null;
 
-  quota.assertCanCreateClient(reseller, {
-    quotaGb: quotaGb,
-    protocols: protocols,
-    type: type,
-    maxConnections: type === 'ssh' ? (parseInt(input.maxConnections, 10) || 1) : null
-  });
+  quota.assertCanCreateClient(reseller, { quotaGb, protocols, type, maxConnections });
 
   let identifier;
-  let generatedPassword = null;
   let secret = null;
+  let nodeId = null;
 
-  if (type === 'ssh') {
-    identifier = input.username;
-    const result = system.createSshUser({
-      username: input.username,
-      password: input.password,
-      expiryDate: input.expiryDate || null,
-      maxConnections: parseInt(input.maxConnections, 10) || 1,
-      quotaGb: quotaGb == null ? 0 : quotaGb
-    });
-    generatedPassword = result.password;
+  if (NODE_TYPES.has(type)) {
+    identifier = String(firstNonEmpty(input.username) || '').trim();
+    system.validateUsername(identifier);
+    assertIdentifierFree(identifier);
+    const node = nodes.pickNodeForNewAccount();
+    nodeId = node.id;
+    if (node.is_local && system.sshUserExistsOnSystem(identifier)) {
+      throw new Error(`L'utilisateur système "${identifier}" existe déjà sur ce serveur.`);
+    }
+    if (type === 'ssh') {
+      const pwd = String(firstNonEmpty(input.password) || '').trim();
+      if (pwd && pwd.length < 4) throw new Error('Mot de passe trop court (minimum 4 caractères).');
+      if (pwd && /[:\s]/.test(pwd)) throw new Error('Le mot de passe ne doit contenir ni espace ni « : ».');
+      secret = pwd || system.randomPassword();
+    } else {
+      secret = crypto.randomUUID();
+    }
   } else if (type === 'zivpn') {
-    // Same defense-in-depth as system.js's createSshUser: the SSH and ZiVPN password
-    // inputs share the "password" field name (hidden via CSS when not selected), so if
-    // client-side JS ever fails to disable the inactive one before submit, Express would
-    // hand us an ARRAY here instead of a string - take the first non-empty value rather
-    // than stringifying the whole array (which would join it with a stray comma).
-    const rawZivpnPwd = Array.isArray(input.password) ? (input.password.find((v) => v != null && String(v).trim() !== '') ?? '') : input.password;
-    // Same rule as SSH: an explicitly-entered password must be used (or rejected with a
-    // clear error) rather than silently replaced by a random one when it's just a bit short.
-    const trimmedZivpnPwd = rawZivpnPwd == null ? '' : String(rawZivpnPwd).trim();
-    if (trimmedZivpnPwd !== '') {
-      if (trimmedZivpnPwd.length < 3) throw new Error('Mot de passe ZiVPN trop court (min. 3 caractères).');
-      identifier = trimmedZivpnPwd;
+    const pwd = String(firstNonEmpty(input.password) || '').trim();
+    if (pwd !== '') {
+      if (pwd.length < 3) throw new Error('Mot de passe ZiVPN trop court (min. 3 caractères).');
+      identifier = pwd;
     } else {
       identifier = system.randomPassword(12);
     }
-    zivpn.addPassword(identifier, { expires: input.expiryDate || 'never', quotaGb: quotaGb });
-    generatedPassword = identifier;
-  } else if (type === 'xray') {
-    if (!xray.isInstalled()) throw new Error('V2Ray n\'est pas installé sur ce serveur (sen-v2ray.sh).');
-    identifier = String(input.username || '').trim();
-    system.validateUsername(identifier);
-    const taken = db.prepare('SELECT 1 FROM clients WHERE identifier = ? AND deleted = 0').get(identifier)
-      || db.prepare('SELECT 1 FROM app_accounts WHERE username = ?').get(identifier)
-      || system.sshUserExistsOnSystem(identifier);
-    if (taken) throw new Error(`L'identifiant "${identifier}" est déjà utilisé.`);
-    secret = xray.newSecret();
-    generatedPassword = secret;
+    zivpn.addPassword(identifier, { expires: input.expiryDate || 'never', quotaGb });
+    secret = identifier;
   } else {
     throw new Error('Type de client invalide.');
   }
 
+  const typeId = input.typeId ? parseInt(input.typeId, 10) || null : null;
   const statusToken = crypto.randomBytes(16).toString('hex');
-  const stmt = db.prepare(
-    "INSERT INTO clients (reseller_id, type, identifier, protocols, max_connections, quota_gb, expiry_date, status, status_token, secret) VALUES (?, ?, ?, ?, ?, ?, ?, 'active', ?, ?)"
-  );
-  const info = stmt.run(
-    resellerId,
-    type,
-    identifier,
-    JSON.stringify(protocols),
-    type === 'ssh' ? (parseInt(input.maxConnections, 10) || 1) : null,
-    quotaGb,
-    input.expiryDate || null,
-    statusToken,
-    secret
-  );
-  if (type === 'xray') xray.syncQuietly();
+  const info = db.prepare(`
+    INSERT INTO clients (reseller_id, type, identifier, protocols, max_connections, quota_gb, expiry_date,
+                         status, status_token, secret, node_id, type_id)
+    VALUES (?, ?, ?, ?, ?, ?, ?, 'active', ?, ?, ?, ?)
+  `).run(resellerId, type, identifier, JSON.stringify(protocols), maxConnections, quotaGb,
+    input.expiryDate || null, statusToken, secret, nodeId, typeId);
 
   audit.log(actor.type, actor.name, 'client_create',
-    'Creation du compte ' + type.toUpperCase() + ' "' + identifier + '" (reseller #' + resellerId + ')', resellerId);
+    `Création du compte ${labelOf(type)} "${identifier}" (reseller #${resellerId})`, resellerId);
 
-  return { id: info.lastInsertRowid, identifier: identifier, password: generatedPassword };
+  return { id: info.lastInsertRowid, identifier, password: secret, nodeId };
+}
+
+function labelOf(type) {
+  return type === 'xray' ? 'V2RAY' : type.toUpperCase();
+}
+
+function bankUsage(client) {
+  const usageGb = clientUsageGb(client) || 0;
+  if (usageGb > 0) {
+    db.prepare('UPDATE resellers SET consumed_quota_gb = consumed_quota_gb + ? WHERE id = ?').run(usageGb, client.reseller_id);
+  }
+  return usageGb;
+}
+
+function getClient(clientId) {
+  const client = db.prepare('SELECT * FROM clients WHERE id = ?').get(clientId);
+  if (!client) throw new Error('Client introuvable.');
+  return client;
 }
 
 function deleteClient(clientId, actor) {
   actor = actor || SYSTEM_ACTOR;
-  const client = db.prepare('SELECT * FROM clients WHERE id = ?').get(clientId);
-  if (!client) throw new Error('Client introuvable.');
+  const client = getClient(clientId);
+  // Banked into the reseller's permanent consumed total, like before.
+  const usageGb = bankUsage(client);
 
-  // Capture the ACTUAL data consumed before touching the system account below (deleting
-  // the ssh user also deletes its .usage file). This is what gets permanently banked into
-  // the reseller's consumed total - using the client's allocated quota instead (the old
-  // behaviour) overcounted every client that didn't use their full quota before deletion.
-  const usageGb = clientUsageGb(client) || 0;
+  if (client.type === 'zivpn') zivpn.removePassword(client.identifier);
+  else if (!client.node_id && client.type === 'ssh') system.deleteSshUser(client.identifier);
+  // node accounts: the agent removes the system user / V2Ray entry at its next sync
 
-  if (client.type === 'ssh') {
-    system.deleteSshUser(client.identifier);
-  } else if (client.type === 'zivpn') {
-    zivpn.removePassword(client.identifier);
-  }
-
-  if (usageGb > 0) {
-    db.prepare('UPDATE resellers SET consumed_quota_gb = consumed_quota_gb + ? WHERE id = ?')
-      .run(usageGb, client.reseller_id);
-  }
-
-  db.prepare(
-    "UPDATE clients SET deleted = 1, deleted_at = datetime('now'), status = 'deleted', usage_at_deletion_gb = ? WHERE id = ?"
-  ).run(usageGb, clientId);
-
-  if (client.type === 'xray') {
-    xray.syncQuietly();
-    try { system.resetSshUsage(client.identifier); } catch { /* no usage file */ }
-  }
+  db.prepare("UPDATE clients SET deleted = 1, deleted_at = datetime('now'), status = 'deleted', usage_at_deletion_gb = ?, online = 0 WHERE id = ?")
+    .run(usageGb, clientId);
 
   audit.log(actor.type, actor.name, 'client_delete',
-    'Suppression du compte ' + client.type.toUpperCase() + ' "' + client.identifier + '"' +
-    (usageGb > 0 ? ' (' + usageGb.toFixed(3) + ' Go consommes conserves dans le total du reseller)' : ''),
+    `Suppression du compte ${labelOf(client.type)} "${client.identifier}"` +
+    (usageGb > 0 ? ` (${usageGb.toFixed(3)} Go consommés conservés dans le total du reseller)` : ''),
     client.reseller_id);
 }
 
-// Resets an SSH client's live usage counter back to 0 (a reseller convenience action).
-// The amount consumed so far is banked into the reseller's permanent consumed_quota_gb
-// total first - exactly like a deletion - so a reseller can't dodge their overall data
-// quota simply by resetting a client's counter over and over.
 function resetClientUsage(clientId, actor) {
   actor = actor || SYSTEM_ACTOR;
-  const client = db.prepare('SELECT * FROM clients WHERE id = ?').get(clientId);
-  if (!client) throw new Error('Client introuvable.');
-  if (client.type !== 'ssh' && client.type !== 'xray') {
-    throw new Error('La réinitialisation de la consommation n\'est disponible que pour les comptes SSH et V2Ray.');
+  const client = getClient(clientId);
+  if (!NODE_TYPES.has(client.type)) {
+    throw new Error('La remise à zéro n\'est disponible que pour les comptes SSH et V2Ray.');
   }
-
-  const usageGb = clientUsageGb(client) || 0;
-
-  if (usageGb > 0) {
-    db.prepare('UPDATE resellers SET consumed_quota_gb = consumed_quota_gb + ? WHERE id = ?')
-      .run(usageGb, client.reseller_id);
-  }
-
-  system.resetSshUsage(client.identifier);
-  if (client.type === 'ssh') { try { system.unlockSshUser(client.identifier); } catch {} }
-
-  const isDateExpired = expiry.isExpired(client.expiry_date);
-  if (client.status === 'locked_expired' && !isDateExpired) {
+  const usageGb = bankUsage(client);
+  db.prepare('UPDATE clients SET usage_bytes = 0 WHERE id = ?').run(client.id);
+  if (client.status === 'locked_expired' && !expiry.isExpired(client.expiry_date)) {
     db.prepare("UPDATE clients SET status = 'active' WHERE id = ?").run(client.id);
-    if (client.type === 'xray') xray.syncQuietly();
   }
-
   audit.log(actor.type, actor.name, 'client_reset_usage',
-    'Reinitialisation de la consommation du compte SSH "' + client.identifier + '"' +
-    (usageGb > 0 ? ' (' + usageGb.toFixed(3) + ' Go consommes conserves dans le total du reseller)' : ''),
+    `Consommation remise à zéro pour "${client.identifier}"` +
+    (usageGb > 0 ? ` (${usageGb.toFixed(3)} Go conservés dans le total du reseller)` : ''),
     client.reseller_id);
 }
 
 function editClient(clientId, input, actor) {
   actor = actor || SYSTEM_ACTOR;
-  const client = db.prepare('SELECT * FROM clients WHERE id = ?').get(clientId);
-  if (!client) throw new Error('Client introuvable.');
+  const client = getClient(clientId);
 
   const newQuotaGb = input.quotaGb === '' || input.quotaGb == null ? null : parseFloat(input.quotaGb);
   const newExpiry = input.expiryDate || null;
-  const newMaxConn = input.maxConnections != null ? parseInt(input.maxConnections, 10) : client.max_connections;
+  const newMaxConn = input.maxConnections != null && input.maxConnections !== '' ? parseInt(input.maxConnections, 10) : client.max_connections;
 
-  if (client.type === 'ssh' && newMaxConn > client.max_connections) {
-    // Only re-check the reseller-wide connections cap when the limit is going UP - lowering
-    // it (or leaving it unchanged) can never push the reseller over their own ceiling.
-    const reseller = getReseller(client.reseller_id);
-    quota.assertConnectionsWithinLimit(reseller, newMaxConn, client.id);
+  if (client.type === 'ssh' && newMaxConn > (client.max_connections || 0)) {
+    quota.assertConnectionsWithinLimit(getReseller(client.reseller_id), newMaxConn, client.id);
   }
-
-  if (client.type === 'ssh') {
-    system.renewSshUser(client.identifier, newExpiry, newMaxConn, newQuotaGb == null ? 0 : newQuotaGb);
-  } else if (client.type === 'zivpn') {
+  if (client.type === 'zivpn') {
     zivpn.editMeta(client.identifier, { expires: newExpiry || 'never', quotaGb: newQuotaGb });
   }
 
-  const stillExpiredByDate = expiry.isExpired(newExpiry);
-  // The client's consumed usage doesn't change from this edit itself (only the quota
-  // ceiling / expiry date do), so re-check it against the NEW quota to decide whether a
-  // client that had been auto-locked for hitting its data quota is still over it after
-  // this renewal - otherwise raising the quota (or setting it back to unlimited) would
-  // silently leave the account locked with no obvious reason on the dashboard.
   const usageGb = clientUsageGb(client);
-  const stillOverQuota = newQuotaGb != null && usageGb != null && usageGb >= newQuotaGb;
-  const stillExpired = stillExpiredByDate || stillOverQuota;
+  const stillExpired = expiry.isExpired(newExpiry) || (newQuotaGb != null && usageGb != null && usageGb >= newQuotaGb);
   let newStatus = client.status;
   let reactivated = false;
-
   if (client.status === 'locked_expired' && !stillExpired) {
-    if (client.type === 'ssh') system.unlockSshUser(client.identifier);
-    else if (client.type === 'zivpn') zivpn.unlockPassword(client.identifier);
+    if (client.type === 'zivpn') zivpn.unlockPassword(client.identifier);
     newStatus = 'active';
     reactivated = true;
   }
 
   db.prepare('UPDATE clients SET quota_gb = ?, expiry_date = ?, max_connections = ?, status = ? WHERE id = ?')
     .run(newQuotaGb, newExpiry, newMaxConn, newStatus, clientId);
-  if (client.type === 'xray' && reactivated) xray.syncQuietly();
 
   audit.log(actor.type, actor.name, 'client_edit',
-    'Modification du compte ' + client.type.toUpperCase() + ' "' + client.identifier + '"' +
-    (reactivated ? ' (reactive apres renouvellement)' : ''),
+    `Modification du compte ${labelOf(client.type)} "${client.identifier}"` + (reactivated ? ' (réactivé après renouvellement)' : ''),
     client.reseller_id);
 }
 
 function lockClient(clientId, actor) {
   actor = actor || SYSTEM_ACTOR;
-  const client = db.prepare('SELECT * FROM clients WHERE id = ?').get(clientId);
-  if (!client) throw new Error('Client introuvable.');
-  if (client.type === 'ssh') system.lockSshUser(client.identifier);
-  else if (client.type === 'zivpn') zivpn.lockPassword(client.identifier);
+  const client = getClient(clientId);
+  if (client.type === 'zivpn') zivpn.lockPassword(client.identifier);
+  else if (!client.node_id && client.type === 'ssh') system.lockSshUser(client.identifier);
   db.prepare("UPDATE clients SET status = 'locked_manual' WHERE id = ?").run(clientId);
-  if (client.type === 'xray') xray.syncQuietly();
-
-  audit.log(actor.type, actor.name, 'client_lock', 'Verrouillage du compte ' + client.type.toUpperCase() + ' "' + client.identifier + '"', client.reseller_id);
+  audit.log(actor.type, actor.name, 'client_lock', `Verrouillage du compte ${labelOf(client.type)} "${client.identifier}"`, client.reseller_id);
 }
 
 function unlockClient(clientId, actor) {
   actor = actor || SYSTEM_ACTOR;
-  const client = db.prepare('SELECT * FROM clients WHERE id = ?').get(clientId);
-  if (!client) throw new Error('Client introuvable.');
-  if (client.type === 'ssh') system.unlockSshUser(client.identifier);
-  else if (client.type === 'zivpn') zivpn.unlockPassword(client.identifier);
+  const client = getClient(clientId);
+  if (client.type === 'zivpn') zivpn.unlockPassword(client.identifier);
+  else if (!client.node_id && client.type === 'ssh') system.unlockSshUser(client.identifier);
   db.prepare("UPDATE clients SET status = 'active' WHERE id = ?").run(clientId);
-  if (client.type === 'xray') xray.syncQuietly();
-
-  audit.log(actor.type, actor.name, 'client_unlock', 'Deverrouillage du compte ' + client.type.toUpperCase() + ' "' + client.identifier + '"', client.reseller_id);
+  audit.log(actor.type, actor.name, 'client_unlock', `Déverrouillage du compte ${labelOf(client.type)} "${client.identifier}"`, client.reseller_id);
 }
 
 function getClientPassword(client) {
+  if (client.secret) return client.secret;
   if (client.type === 'ssh') return system.getSshPassword(client.identifier);
-  if (client.type === 'zivpn') return client.identifier; // the password IS the identifier for ZiVPN
-  if (client.type === 'xray') return client.secret;
+  if (client.type === 'zivpn') return client.identifier;
   return null;
 }
 
 function changeClientPassword(clientId, newPassword, actor) {
   actor = actor || SYSTEM_ACTOR;
-  const client = db.prepare('SELECT * FROM clients WHERE id = ?').get(clientId);
-  if (!client) throw new Error('Client introuvable.');
-
+  const client = getClient(clientId);
   let finalPassword;
   if (client.type === 'ssh') {
-    finalPassword = system.changeSshPassword(client.identifier, newPassword);
+    const pwd = String(newPassword || '').trim();
+    if (pwd && pwd.length < 4) throw new Error('Mot de passe trop court (minimum 4 caractères).');
+    if (pwd && /[:\s]/.test(pwd)) throw new Error('Le mot de passe ne doit contenir ni espace ni « : ».');
+    finalPassword = pwd || system.randomPassword();
+    if (!client.node_id) system.changeSshPassword(client.identifier, finalPassword);
+    db.prepare('UPDATE clients SET secret = ? WHERE id = ?').run(finalPassword, clientId);
+  } else if (client.type === 'xray') {
+    finalPassword = crypto.randomUUID();
+    db.prepare('UPDATE clients SET secret = ? WHERE id = ?').run(finalPassword, clientId);
   } else if (client.type === 'zivpn') {
     if (!newPassword || newPassword.length < 3) throw new Error('Mot de passe ZiVPN trop court (min. 3 caractères).');
     zivpn.renamePassword(client.identifier, newPassword);
-    db.prepare('UPDATE clients SET identifier = ? WHERE id = ?').run(newPassword, clientId);
+    db.prepare('UPDATE clients SET identifier = ?, secret = ? WHERE id = ?').run(newPassword, newPassword, clientId);
     finalPassword = newPassword;
-  } else if (client.type === 'xray') {
-    // New UUID: the old link stops working immediately.
-    finalPassword = xray.newSecret();
-    db.prepare('UPDATE clients SET secret = ? WHERE id = ?').run(finalPassword, clientId);
-    xray.syncQuietly();
   } else {
     throw new Error('Type de client invalide.');
   }
-
   audit.log(actor.type, actor.name, 'client_password_change',
-    'Mot de passe changé pour le compte ' + client.type.toUpperCase() + ' "' + client.identifier + '"', client.reseller_id);
-
+    `Mot de passe changé pour le compte ${labelOf(client.type)} "${client.identifier}"`, client.reseller_id);
   return finalPassword;
 }
 
 function clientUsageGb(client) {
-  if (client.type === 'ssh' || client.type === 'xray') {
-    return system.readSshUsageBytes(client.identifier) / Math.pow(1024, 3);
+  if (NODE_TYPES.has(client.type)) {
+    if (client.node_id) return (client.usage_bytes || 0) / GB;
+    return system.readSshUsageBytes(client.identifier) / GB;
   }
   return null;
 }
@@ -291,15 +245,15 @@ function getDeletedClients(resellerId) {
 }
 
 module.exports = {
-  createClient: createClient,
-  deleteClient: deleteClient,
-  resetClientUsage: resetClientUsage,
-  editClient: editClient,
-  lockClient: lockClient,
-  unlockClient: unlockClient,
-  clientUsageGb: clientUsageGb,
-  getReseller: getReseller,
-  getDeletedClients: getDeletedClients,
-  getClientPassword: getClientPassword,
-  changeClientPassword: changeClientPassword
+  createClient,
+  deleteClient,
+  resetClientUsage,
+  editClient,
+  lockClient,
+  unlockClient,
+  clientUsageGb,
+  getReseller,
+  getDeletedClients,
+  getClientPassword,
+  changeClientPassword
 };
