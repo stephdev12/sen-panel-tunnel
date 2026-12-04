@@ -48,7 +48,8 @@ module.exports = {
     { key: 'ssh_udp', label: 'SSH UDP Custom' },
     { key: 'ssh_tls', label: 'SSH TLS (Stunnel/HAProxy)' },
     { key: 'slowdns', label: 'SSH SlowDNS' },
-    { key: 'zivpn', label: 'ZIVPN' }
+    { key: 'zivpn', label: 'ZIVPN' },
+    { key: 'v2ray', label: 'V2Ray (VLESS / Trojan)' }
   ],
 
   // Bridge into the terminal panel (menu.sh) for admin-only system-level actions (protocol

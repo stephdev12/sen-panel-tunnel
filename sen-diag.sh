@@ -53,7 +53,7 @@ echo "Conntrack : $(cat /proc/sys/net/netfilter/nf_conntrack_count 2>/dev/null)/
 dmesg 2>/dev/null | grep -iE 'conntrack.*(full|drop)|TCP: out of memory|too many orphaned' | tail -3
 
 hr "SERVICES"
-for s in senproxy-ws pyproxy-ws pyproxy-socks haproxy nginx badvpn udp-custom zivpn novaxtunnel-limiter novaxpanel; do
+for s in senproxy-ws pyproxy-ws pyproxy-socks haproxy nginx badvpn udp-custom zivpn xray novaxtunnel-limiter novaxpanel; do
   st=$(systemctl is-active "$s" 2>/dev/null); [[ "$st" == "inactive" && ! -f /etc/systemd/system/$s.service && ! -f /lib/systemd/system/$s.service ]] && continue
   printf '  %-20s %s\n' "$s" "$st"
 done

@@ -121,7 +121,8 @@ router.post('/clients', (req, res) => {
   try {
     const result = clientsLib.createClient(reseller.id, req.body, actorFrom(req));
     let msg = 'Compte client créé.';
-    if (result.password) msg += ` Identifiants — ${req.body.type === 'ssh' ? 'utilisateur' : 'mot de passe'}: ${result.identifier}${req.body.type === 'ssh' ? ' / mdp: ' + result.password : ''}`;
+    if (req.body.type === 'xray') msg = `Compte V2Ray "${result.identifier}" créé : ses liens VLESS / Trojan sont dans « Gérer » (bouton copier).`;
+    else if (result.password) msg += ` Identifiants — ${req.body.type === 'ssh' ? 'utilisateur' : 'mot de passe'}: ${result.identifier}${req.body.type === 'ssh' ? ' / mdp: ' + result.password : ''}`;
     res.redirect('/reseller?success=' + encodeURIComponent(msg));
   } catch (e) {
     res.redirect('/reseller?error=' + encodeURIComponent(e.message));

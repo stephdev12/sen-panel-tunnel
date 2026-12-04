@@ -8,7 +8,7 @@
     <article class="item">
       <div class="item-row">
         <div>
-          <div class="item-title"><span class="name mono"><%= c.identifier %></span><span class="type-badge"><%= c.type === 'ssh' ? 'SSH' : 'ZiVPN' %></span><span class="pill deleted">supprimé</span></div>
+          <div class="item-title"><span class="name mono"><%= c.identifier %></span><span class="type-badge"><%= c.type === 'ssh' ? 'SSH' : (c.type === 'xray' ? 'V2Ray' : 'ZiVPN') %></span><span class="pill deleted">supprimé</span></div>
           <div class="item-sub"><span><%= t('deleted.th.created') %> : <%= c.created_at %></span><span><%= t('deleted.th.deleted') %> : <%= c.deleted_at %></span></div>
         </div>
         <div class="metric" style="text-align:right;">

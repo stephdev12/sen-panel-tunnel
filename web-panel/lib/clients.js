@@ -2,6 +2,7 @@ const crypto = require('crypto');
 const db = require('../db/database');
 const system = require('./system');
 const zivpn = require('./zivpn');
+const xray = require('./xray');
 const quota = require('./quota');
 const audit = require('./audit');
 const expiry = require('./expiry');
@@ -30,6 +31,7 @@ function createClient(resellerId, input, actor) {
 
   let identifier;
   let generatedPassword = null;
+  let secret = null;
 
   if (type === 'ssh') {
     identifier = input.username;
@@ -59,13 +61,23 @@ function createClient(resellerId, input, actor) {
     }
     zivpn.addPassword(identifier, { expires: input.expiryDate || 'never', quotaGb: quotaGb });
     generatedPassword = identifier;
+  } else if (type === 'xray') {
+    if (!xray.isInstalled()) throw new Error('V2Ray n\'est pas installé sur ce serveur (sen-v2ray.sh).');
+    identifier = String(input.username || '').trim();
+    system.validateUsername(identifier);
+    const taken = db.prepare('SELECT 1 FROM clients WHERE identifier = ? AND deleted = 0').get(identifier)
+      || db.prepare('SELECT 1 FROM app_accounts WHERE username = ?').get(identifier)
+      || system.sshUserExistsOnSystem(identifier);
+    if (taken) throw new Error(`L'identifiant "${identifier}" est déjà utilisé.`);
+    secret = xray.newSecret();
+    generatedPassword = secret;
   } else {
     throw new Error('Type de client invalide.');
   }
 
   const statusToken = crypto.randomBytes(16).toString('hex');
   const stmt = db.prepare(
-    "INSERT INTO clients (reseller_id, type, identifier, protocols, max_connections, quota_gb, expiry_date, status, status_token) VALUES (?, ?, ?, ?, ?, ?, ?, 'active', ?)"
+    "INSERT INTO clients (reseller_id, type, identifier, protocols, max_connections, quota_gb, expiry_date, status, status_token, secret) VALUES (?, ?, ?, ?, ?, ?, ?, 'active', ?, ?)"
   );
   const info = stmt.run(
     resellerId,
@@ -75,8 +87,10 @@ function createClient(resellerId, input, actor) {
     type === 'ssh' ? (parseInt(input.maxConnections, 10) || 1) : null,
     quotaGb,
     input.expiryDate || null,
-    statusToken
+    statusToken,
+    secret
   );
+  if (type === 'xray') xray.syncQuietly();
 
   audit.log(actor.type, actor.name, 'client_create',
     'Creation du compte ' + type.toUpperCase() + ' "' + identifier + '" (reseller #' + resellerId + ')', resellerId);
@@ -110,6 +124,11 @@ function deleteClient(clientId, actor) {
     "UPDATE clients SET deleted = 1, deleted_at = datetime('now'), status = 'deleted', usage_at_deletion_gb = ? WHERE id = ?"
   ).run(usageGb, clientId);
 
+  if (client.type === 'xray') {
+    xray.syncQuietly();
+    try { system.resetSshUsage(client.identifier); } catch { /* no usage file */ }
+  }
+
   audit.log(actor.type, actor.name, 'client_delete',
     'Suppression du compte ' + client.type.toUpperCase() + ' "' + client.identifier + '"' +
     (usageGb > 0 ? ' (' + usageGb.toFixed(3) + ' Go consommes conserves dans le total du reseller)' : ''),
@@ -124,8 +143,8 @@ function resetClientUsage(clientId, actor) {
   actor = actor || SYSTEM_ACTOR;
   const client = db.prepare('SELECT * FROM clients WHERE id = ?').get(clientId);
   if (!client) throw new Error('Client introuvable.');
-  if (client.type !== 'ssh') {
-    throw new Error('La réinitialisation de la consommation n\'est disponible que pour les comptes SSH.');
+  if (client.type !== 'ssh' && client.type !== 'xray') {
+    throw new Error('La réinitialisation de la consommation n\'est disponible que pour les comptes SSH et V2Ray.');
   }
 
   const usageGb = clientUsageGb(client) || 0;
@@ -136,11 +155,12 @@ function resetClientUsage(clientId, actor) {
   }
 
   system.resetSshUsage(client.identifier);
-  try { system.unlockSshUser(client.identifier); } catch {}
+  if (client.type === 'ssh') { try { system.unlockSshUser(client.identifier); } catch {} }
 
   const isDateExpired = expiry.isExpired(client.expiry_date);
   if (client.status === 'locked_expired' && !isDateExpired) {
     db.prepare("UPDATE clients SET status = 'active' WHERE id = ?").run(client.id);
+    if (client.type === 'xray') xray.syncQuietly();
   }
 
   audit.log(actor.type, actor.name, 'client_reset_usage',
@@ -192,6 +212,7 @@ function editClient(clientId, input, actor) {
 
   db.prepare('UPDATE clients SET quota_gb = ?, expiry_date = ?, max_connections = ?, status = ? WHERE id = ?')
     .run(newQuotaGb, newExpiry, newMaxConn, newStatus, clientId);
+  if (client.type === 'xray' && reactivated) xray.syncQuietly();
 
   audit.log(actor.type, actor.name, 'client_edit',
     'Modification du compte ' + client.type.toUpperCase() + ' "' + client.identifier + '"' +
@@ -206,6 +227,7 @@ function lockClient(clientId, actor) {
   if (client.type === 'ssh') system.lockSshUser(client.identifier);
   else if (client.type === 'zivpn') zivpn.lockPassword(client.identifier);
   db.prepare("UPDATE clients SET status = 'locked_manual' WHERE id = ?").run(clientId);
+  if (client.type === 'xray') xray.syncQuietly();
 
   audit.log(actor.type, actor.name, 'client_lock', 'Verrouillage du compte ' + client.type.toUpperCase() + ' "' + client.identifier + '"', client.reseller_id);
 }
@@ -217,6 +239,7 @@ function unlockClient(clientId, actor) {
   if (client.type === 'ssh') system.unlockSshUser(client.identifier);
   else if (client.type === 'zivpn') zivpn.unlockPassword(client.identifier);
   db.prepare("UPDATE clients SET status = 'active' WHERE id = ?").run(clientId);
+  if (client.type === 'xray') xray.syncQuietly();
 
   audit.log(actor.type, actor.name, 'client_unlock', 'Deverrouillage du compte ' + client.type.toUpperCase() + ' "' + client.identifier + '"', client.reseller_id);
 }
@@ -224,6 +247,7 @@ function unlockClient(clientId, actor) {
 function getClientPassword(client) {
   if (client.type === 'ssh') return system.getSshPassword(client.identifier);
   if (client.type === 'zivpn') return client.identifier; // the password IS the identifier for ZiVPN
+  if (client.type === 'xray') return client.secret;
   return null;
 }
 
@@ -240,6 +264,11 @@ function changeClientPassword(clientId, newPassword, actor) {
     zivpn.renamePassword(client.identifier, newPassword);
     db.prepare('UPDATE clients SET identifier = ? WHERE id = ?').run(newPassword, clientId);
     finalPassword = newPassword;
+  } else if (client.type === 'xray') {
+    // New UUID: the old link stops working immediately.
+    finalPassword = xray.newSecret();
+    db.prepare('UPDATE clients SET secret = ? WHERE id = ?').run(finalPassword, clientId);
+    xray.syncQuietly();
   } else {
     throw new Error('Type de client invalide.');
   }
@@ -251,7 +280,7 @@ function changeClientPassword(clientId, newPassword, actor) {
 }
 
 function clientUsageGb(client) {
-  if (client.type === 'ssh') {
+  if (client.type === 'ssh' || client.type === 'xray') {
     return system.readSshUsageBytes(client.identifier) / Math.pow(1024, 3);
   }
   return null;

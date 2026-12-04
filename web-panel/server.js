@@ -106,6 +106,15 @@ app.use('/reseller', resellerRoutes);
 
 app.use((req, res) => res.status(404).send('Page introuvable.'));
 
+// V2Ray: align Xray with the database at boot, then count traffic every 30 s.
+try {
+  const xray = require('./lib/xray');
+  if (xray.isInstalled()) {
+    xray.syncQuietly();
+    xray.startCollector();
+  }
+} catch (e) { console.error('Xray init:', e.message); }
+
 // Run enforcement once at boot, then every 2 minutes.
 try { runEnforcement(); } catch (e) { console.error('Enforcement error (boot):', e.message); }
 cron.schedule('*/2 * * * *', () => {

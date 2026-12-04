@@ -137,6 +137,9 @@ try {
   fillAll();
 } catch (e) { console.error('status_token backfill error:', e.message); }
 
+// Migration: secret for V2Ray (Xray) clients = UUID used as VLESS id and Trojan password
+try { db.exec('ALTER TABLE clients ADD COLUMN secret TEXT'); } catch {}
+
 // Migration: status_token for clients table (unique shareable tracking link per client)
 try { db.exec('ALTER TABLE clients ADD COLUMN status_token TEXT'); } catch {}
 try {

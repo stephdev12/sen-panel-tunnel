@@ -2777,6 +2777,28 @@ select_edge_certificate() {
 write_internal_nginx_config() {
     local server_name="$1"
     [[ -z "$server_name" ]] && server_name="_"
+    local xray_ngx=""
+    if [[ -f /etc/novaxtunnel/xray.conf ]]; then
+        xray_ngx='    # sen-v2ray: V2Ray WebSocket
+    location /vless {
+        proxy_pass http://127.0.0.1:10001;
+        proxy_http_version 1.1;
+        proxy_set_header Upgrade $http_upgrade;
+        proxy_set_header Connection "upgrade";
+        proxy_set_header Host $host;
+        proxy_read_timeout 1d;
+        proxy_buffering off;
+    }
+    location /trojan {
+        proxy_pass http://127.0.0.1:10002;
+        proxy_http_version 1.1;
+        proxy_set_header Upgrade $http_upgrade;
+        proxy_set_header Connection "upgrade";
+        proxy_set_header Host $host;
+        proxy_read_timeout 1d;
+        proxy_buffering off;
+    }'
+    fi
     mkdir -p /etc/nginx/sites-available /etc/nginx/sites-enabled
     cat > "$NGINX_CONFIG_FILE" <<EOF
 server {
@@ -2811,6 +2833,8 @@ server {
         break;
     }
 
+${xray_ngx}
+
     location / {
         client_body_timeout 1d;
         proxy_read_timeout 1d;
@@ -2838,6 +2862,23 @@ write_haproxy_edge_config() {
     # Native senproxy (sen-turbo.sh) listens on 127.0.0.1:2444; legacy Python proxy on 444.
     local ws_backend_port=444
     [[ -f /etc/systemd/system/senproxy-ws.service ]] && ws_backend_port=2444
+    # V2Ray (sen-v2ray.sh): /vless and /trojan WebSocket paths go to Xray
+    local xr="" xrb=""
+    if [[ -f /etc/novaxtunnel/xray.conf ]]; then
+        xr='    # sen-v2ray: V2Ray WebSocket paths go to Xray, everything else is unchanged
+    acl is_xray_vless payload(0,0) -m reg "^[A-Z]+ /vless[/? ]"
+    acl is_xray_trojan payload(0,0) -m reg "^[A-Z]+ /trojan[/? ]"
+    use_backend xray_vless if is_xray_vless
+    use_backend xray_trojan if is_xray_trojan'
+        xrb='# sen-v2ray backends
+backend xray_vless
+    mode tcp
+    server xray_vless 127.0.0.1:10001
+
+backend xray_trojan
+    mode tcp
+    server xray_trojan 127.0.0.1:10002'
+    fi
     cat > "$HAPROXY_CONFIG" <<EOF
 global
     log /dev/log local0
@@ -2878,6 +2919,7 @@ frontend port_80_edge
     tcp-request content accept if is_ssh
     tcp-request content accept if HTTP
 
+${xr}
     use_backend direct_sshp if is_payload
     default_backend nginx_cleartext
 
@@ -2899,6 +2941,7 @@ frontend port_443_edge
     tcp-request content accept if HTTP
     tcp-request content accept if is_tls
 
+${xr}
     use_backend direct_ssht if is_payload
     use_backend nginx_cleartext if HTTP
     use_backend nginx_tls if is_tls has_web_alpn
@@ -2916,6 +2959,7 @@ frontend internal_decryptor
     tcp-request content accept if is_ssh
     tcp-request content accept if HTTP
 
+${xr}
     use_backend direct_ssh if is_ssh
     default_backend nginx_cleartext
 
@@ -2945,6 +2989,8 @@ backend nginx_tls
 backend loopback_ssl_terminator
     mode tcp
     server haproxy_ssl 127.0.0.1:${HAPROXY_INTERNAL_DECRYPT_PORT}
+
+${xrb}
 EOF
 }
 

@@ -75,6 +75,25 @@ function buildConnectionInfo(client) {
   const protocols = JSON.parse(client.protocols || '[]');
   const sections = [];
 
+  if (client.type === 'xray') {
+    const xray = require('./xray');
+    const l = xray.links(client);
+    if (!l) return [{ title: 'V2Ray', lines: ['Serveur V2Ray non configuré (sen-v2ray.sh).'] }];
+    const s = l.settings;
+    sections.push({
+      title: 'V2Ray',
+      lines: [
+        `Adresse: ${s.address}`,
+        `Port: ${s.port} | TLS: ${s.tls ? 'oui' : 'non'}${s.tls ? ` | SNI: ${s.sni}` : ''}`,
+        `Host: ${s.host} | Transport: WebSocket`,
+        `UUID / mot de passe: ${client.secret}`
+      ]
+    });
+    sections.push({ title: 'Lien VLESS (recommandé)', lines: [l.vless] });
+    sections.push({ title: 'Lien Trojan', lines: [l.trojan] });
+    return sections;
+  }
+
   sections.push({
     title: 'Identifiants',
     lines: [

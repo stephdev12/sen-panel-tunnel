@@ -110,7 +110,13 @@ function getHealth() {
     diskPct,
     turbo,
     limiter,
-    heartbeat
+    heartbeat,
+    v2ray: (() => {
+      try {
+        const xray = require('./xray');
+        return xray.isInstalled() ? (xray.isRunning() ? 'actif' : 'ARRÊTÉ') : null;
+      } catch { return null; }
+    })()
   };
 }
 

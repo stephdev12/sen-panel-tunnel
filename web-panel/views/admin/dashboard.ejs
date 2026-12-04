@@ -152,6 +152,7 @@
             </div>
             <% } %>
             <div class="meter-row" style="margin:0;"><span>Compteur de consommation</span><b style="color:<%= health.limiter ? 'var(--success)' : 'var(--danger)' %>"><%= health.limiter ? 'actif' : 'ARRÊTÉ' %><% if (health.heartbeat) { %> · il y a <%= health.heartbeat.ageSec %> s<% } %></b></div>
+            <% if (health.v2ray) { %><div class="meter-row" style="margin:0;"><span>V2Ray (VLESS / Trojan)</span><b style="color:<%= health.v2ray === 'actif' ? 'var(--success)' : 'var(--danger)' %>"><%= health.v2ray %></b></div><% } %>
             <div class="meter-row" style="margin:0;"><span>Uptime</span><b><%= uptime %></b></div>
           </div>
           <a href="/admin/system" class="btn subtle block" style="margin-top:12px;"><i data-lucide="activity"></i> Trafic en direct</a>

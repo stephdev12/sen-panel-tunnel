@@ -9,6 +9,8 @@
   const qLvl = (pct) => pct >= 100 ? 'crit' : (pct >= 80 ? 'warn' : '');
   const baseUrl = typeof panelBaseUrl !== 'undefined' ? panelBaseUrl : '';
   const onlineNow = clients.filter((c) => (c.onlineCount || 0) > 0).length;
+  const typeLabel = (t) => t === 'ssh' ? 'SSH' : (t === 'xray' ? 'V2Ray' : 'ZiVPN');
+  const hasUsage = (t) => t === 'ssh' || t === 'xray';
 %>
 <section>
   <div class="toolbar">
@@ -28,6 +30,7 @@
     <button type="button" class="chip" data-filter="expired">Expirés</button>
     <button type="button" class="chip" data-filter="ssh">SSH</button>
     <button type="button" class="chip" data-filter="zivpn">ZiVPN</button>
+    <button type="button" class="chip" data-filter="xray">V2Ray</button>
   </div>
 
   <% if (clients.length === 0) { %>
@@ -55,7 +58,7 @@
           <div class="item-title">
             <% if (isSsh) { %><span class="online-dot <%= online ? 'on' : '' %>" title="<%= online ? 'En ligne' : 'Hors ligne' %>"></span><% } %>
             <span class="name mono"><%= c.identifier %></span>
-            <span class="type-badge"><%= isSsh ? 'SSH' : 'ZiVPN' %></span>
+            <span class="type-badge"><%= typeLabel(c.type) %></span>
             <span class="pill <%= c.status %>"><%= statusText(c.status) %></span>
           </div>
           <div class="item-sub">
@@ -89,7 +92,7 @@
           <div class="kv">
             <div class="kv-block">
               <h4><%= t('common.credentials') %></h4>
-              <span class="mono"><%= isSsh ? t('form.username') : t('common.password') %> : <%= c.identifier %></span>
+              <span class="mono"><%= c.type === 'zivpn' ? t('common.password') : t('form.username') %> : <%= c.identifier %></span>
               <% if (isSsh && c.password) { %><span class="mono"><%= t('common.password') %> : <%= c.password %></span><% } %>
             </div>
             <% (c.connectionInfo || []).forEach(section => { %>
@@ -111,6 +114,11 @@
             <div class="details-actions"><button class="btn small" type="submit"><i data-lucide="save"></i> <%= t('common.save') %></button></div>
           </form>
 
+          <% if (c.type === 'xray') { %>
+          <form method="POST" action="<%= clientBase %>/<%= c.id %>/password" style="margin-top:12px;" data-confirm="Générer un nouvel identifiant (UUID) ? L'ancien lien ne fonctionnera plus.">
+            <button class="btn small subtle" type="submit"><i data-lucide="refresh-cw"></i> Nouveau lien (nouvel UUID)</button>
+          </form>
+          <% } %>
           <% if (isSsh) { %>
           <form method="POST" action="<%= clientBase %>/<%= c.id %>/password" style="margin-top:12px;">
             <div class="form-grid two">
@@ -121,7 +129,7 @@
           <% } %>
 
           <div class="details-actions">
-            <% if (isSsh) { %>
+            <% if (hasUsage(c.type)) { %>
             <form method="POST" action="<%= clientBase %>/<%= c.id %>/reset-usage" class="inline" data-confirm="Remettre à zéro le trafic de <%= c.identifier %> ?">
               <button class="btn small subtle" type="submit"><i data-lucide="rotate-ccw"></i> Remettre le trafic à zéro</button>
             </form>
@@ -143,7 +151,7 @@
     🌐  𝗦𝗘𝗡 𝗣𝗔𝗡𝗘𝗟 𝗧𝗨𝗡𝗡𝗘𝗟  🌐
 ╚════════════════════════════╝
 
-👤 <%= isSsh ? t('form.username') : t('common.password') %> : `<%= c.identifier %>`
+👤 <%= c.type === 'zivpn' ? t('common.password') : t('form.username') %> : `<%= c.identifier %>`
 <% if (isSsh && c.password) { -%>
 🔑 <%= t('common.password') %> : `<%= c.password %>`
 <% } -%>
@@ -191,6 +199,9 @@
           <% if (allowedProtocols.some(p => p.key === 'zivpn')) { %>
             <option value="zivpn">ZiVPN</option>
           <% } %>
+          <% if (allowedProtocols.some(p => p.key === 'v2ray')) { %>
+            <option value="xray">V2Ray (VLESS / Trojan) — le plus rapide</option>
+          <% } %>
         </select>
       </div>
 
@@ -202,12 +213,18 @@
         <div class="field" style="margin-top:12px;">
           <label><%= t('clients.protocols_for_account') %></label>
           <div class="checkbox-row">
-            <% allowedProtocols.filter(p => p.key !== 'zivpn').forEach(p => { %>
+            <% allowedProtocols.filter(p => p.key !== 'zivpn' && p.key !== 'v2ray').forEach(p => { %>
               <label class="checkbox-pill"><input type="checkbox" name="protocols" value="<%= p.key %>" checked> <%= p.label %></label>
             <% }) %>
           </div>
         </div>
         <div class="field" style="margin-top:12px; max-width:220px;"><label><%= t('clients.edit.max_conn') %></label><input type="number" name="maxConnections" value="1" min="1"></div>
+      </div>
+
+      <div id="xray-fields" style="display:none; margin-top:12px;">
+        <div class="field"><label><%= t('form.username') %></label><input type="text" name="username" placeholder="<%= t('form.username_placeholder') %>" autocomplete="off"></div>
+        <div class="hint" style="margin-top:6px;">Un lien VLESS et un lien Trojan sont générés automatiquement (NPV Tunnel, HTTP Custom, v2rayNG…).</div>
+        <input type="hidden" name="protocols" value="v2ray">
       </div>
 
       <div id="zivpn-fields" style="display:none; margin-top:12px;">
@@ -232,15 +249,18 @@
   (function () {
     var sel = document.getElementById('client-type-select');
     if (!sel) return;
-    var ssh = document.getElementById('ssh-fields');
-    var ziv = document.getElementById('zivpn-fields');
+    var sections = {
+      ssh: document.getElementById('ssh-fields'),
+      zivpn: document.getElementById('zivpn-fields'),
+      xray: document.getElementById('xray-fields')
+    };
     function sync() {
-      var isSsh = sel.value === 'ssh';
-      ssh.style.display = isSsh ? 'block' : 'none';
-      ziv.style.display = isSsh ? 'none' : 'block';
-      // Only the visible section's inputs are submitted (both share the "password" name).
-      ssh.querySelectorAll('input, select, textarea').forEach(function (el) { el.disabled = !isSsh; });
-      ziv.querySelectorAll('input, select, textarea').forEach(function (el) { el.disabled = isSsh; });
+      // Only the visible section's inputs are submitted (they share field names).
+      Object.keys(sections).forEach(function (k) {
+        var on = sel.value === k;
+        sections[k].style.display = on ? 'block' : 'none';
+        sections[k].querySelectorAll('input, select, textarea').forEach(function (el) { el.disabled = !on; });
+      });
     }
     sel.addEventListener('change', sync);
     sync();
