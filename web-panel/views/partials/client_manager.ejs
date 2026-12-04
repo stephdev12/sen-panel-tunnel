@@ -28,12 +28,7 @@
   <div class="chips" data-filter-for="client-list" style="margin-bottom:12px;">
     <button type="button" class="chip active" data-filter="all">Tous · <%= clients.length %></button>
     <button type="button" class="chip" data-filter="online">En ligne · <%= onlineNow %></button>
-    <button type="button" class="chip" data-filter="active">Actifs</button>
-    <button type="button" class="chip" data-filter="locked">Bloqués</button>
-    <button type="button" class="chip" data-filter="expired">Expirés</button>
-    <button type="button" class="chip" data-filter="ssh">SSH</button>
-    <button type="button" class="chip" data-filter="zivpn">ZiVPN</button>
-    <button type="button" class="chip" data-filter="xray">V2Ray</button>
+    <button type="button" class="chip" data-filter="locked">Bloqués / expirés</button>
   </div>
 
   <% if (clients.length === 0) { %>
@@ -83,10 +78,6 @@
             <div class="metric-label"><%= t('common.used') %></div>
             <div class="metric-value"><%= c.usageGb != null ? fmtData(c.usageGb) : '—' %> <span class="dim">/ <%= c.quota_gb == null ? '∞' : fmtData(c.quota_gb) %></span></div>
             <% if (pct != null) { %><div class="progress <%= qLvl(pct) %>"><span style="width:<%= pct %>%"></span></div><% } %>
-          </div>
-          <div class="metric">
-            <div class="metric-label">Protocoles</div>
-            <div class="metric-value dim" style="font-size:12px;"><%= (() => { try { return JSON.parse(c.protocols || '[]').map(k => k.replace('ssh_', '').toUpperCase()).join(' · ') || '—'; } catch (e) { return '—'; } })() %></div>
           </div>
         </div>
       </div>
@@ -216,9 +207,7 @@
         <div class="field tc-ssh"><label>Connexions</label><input type="number" name="maxConnections" value="1" min="1"></div>
       </div>
       <div class="field" id="tc-date" style="margin-top:12px; display:none;"><label>Expire le</label><input type="datetime-local" name="expiryDate"></div>
-      <details style="margin-top:12px;"><summary class="dim">Limite de data (optionnel)</summary>
-        <div class="field" style="margin-top:8px;"><input type="number" step="0.1" min="0" name="quotaGb" placeholder="Go — vide = illimité"></div>
-      </details>
+      <div class="field" style="margin-top:12px;"><label>Limite de data (Go)</label><input type="number" step="0.1" min="0" name="quotaGb" placeholder="Vide = illimité"></div>
       <div class="sheet-foot">
         <button type="button" class="btn subtle" data-close>Annuler</button>
         <button class="btn" type="submit"><i data-lucide="check"></i> Créer et afficher la fiche</button>

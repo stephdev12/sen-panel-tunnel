@@ -40,7 +40,7 @@ router.get('/', (req, res) => {
   `).all();
 
   const accountsWithUsage = accounts.map((a) => {
-    const usedBytes = getUserUsedBytes(a.username);
+    const usedBytes = system.appAccountUsageBytes(a);
     const quotaGb = parseFloat(a.quota_gb) || 0;
     const quotaBytes = quotaGb > 0 ? Math.round(quotaGb * 1024 * 1024 * 1024) : 0;
     const percent = quotaBytes > 0 ? Math.min(100, Math.round((usedBytes / quotaBytes) * 100)) : 0;
@@ -180,7 +180,7 @@ router.post('/:id/reset-traffic', (req, res) => {
     const account = db.prepare('SELECT * FROM app_accounts WHERE id = ?').get(id);
     if (!account) throw new Error('Compte introuvable.');
 
-    system.resetSshUsage(account.username);
+    system.resetAppAccountUsage(account);
     try { system.unlockSshUser(account.username); } catch {}
 
     const isDateExpired = expiry.isExpired(account.expiry_date);
@@ -289,7 +289,7 @@ router.post('/:id/edit', (req, res) => {
     db.prepare('UPDATE app_accounts SET quota_gb = ?, expiry_date = ?, max_devices = ? WHERE id = ?')
       .run(quotaGb, expiryDate, maxDev, id);
 
-    const usedGb = system.readSshUsageBytes(acc.username) / Math.pow(1024, 3);
+    const usedGb = system.appAccountUsageBytes(acc) / Math.pow(1024, 3);
     const stillOver = quotaGb > 0 && usedGb >= quotaGb;
     if (['expired', 'quota_exhausted', 'quota_exceeded'].includes(acc.state) && !expiry.isExpired(expiryDate) && !stillOver) {
       db.prepare("UPDATE app_accounts SET state = 'active' WHERE id = ?").run(id);

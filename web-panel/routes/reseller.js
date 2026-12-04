@@ -78,7 +78,7 @@ router.get('/', (req, res) => {
   `).all(reseller.id);
 
   const surfeoAccountsWithUsage = surfeoAccounts.map((a) => {
-    const usedBytes = getUserUsedBytes(a.username);
+    const usedBytes = system.appAccountUsageBytes(a);
     const quotaGb = parseFloat(a.quota_gb) || 0;
     const quotaBytes = quotaGb > 0 ? Math.round(quotaGb * 1024 * 1024 * 1024) : 0;
     const percent = quotaBytes > 0 ? Math.min(100, Math.round((usedBytes / quotaBytes) * 100)) : 0;
@@ -332,13 +332,13 @@ router.post('/surfeo/:id/reset-traffic', (req, res) => {
     if (!acc) throw new Error('Compte Surfeo introuvable ou non autorisé.');
 
     // Bank consumed Surfeo GB into surfeo_consumed_quota_gb (never simple consumed_quota_gb)
-    const usedGb = system.readSshUsageBytes(acc.username) / Math.pow(1024, 3);
+    const usedGb = system.appAccountUsageBytes(acc) / Math.pow(1024, 3);
     if (usedGb > 0) {
       db.prepare('UPDATE resellers SET surfeo_consumed_quota_gb = COALESCE(surfeo_consumed_quota_gb, 0) + ? WHERE id = ?')
         .run(usedGb, reseller.id);
     }
 
-    system.resetSshUsage(acc.username);
+    system.resetAppAccountUsage(acc);
     try { system.unlockSshUser(acc.username); } catch {}
 
     const isDateExpired = expiry.isExpired(acc.expiry_date);
@@ -382,7 +382,7 @@ router.post('/surfeo/:id/delete', (req, res) => {
   if (!acc) return res.redirect('/reseller?error=Compte Surfeo introuvable');
 
   // Bank consumed Surfeo GB before deleting so Surfeo quota accounting remains accurate
-  const usedGb = system.readSshUsageBytes(acc.username) / Math.pow(1024, 3);
+  const usedGb = system.appAccountUsageBytes(acc) / Math.pow(1024, 3);
   if (usedGb > 0) {
     db.prepare('UPDATE resellers SET surfeo_consumed_quota_gb = COALESCE(surfeo_consumed_quota_gb, 0) + ? WHERE id = ?')
       .run(usedGb, reseller.id);

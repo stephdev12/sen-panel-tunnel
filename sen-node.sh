@@ -25,6 +25,7 @@ INSTALL_DIR="/opt/nova-x-tunnel"
 MASTER=""; TOKEN=""; WS_PATH="/sen"; INSECURE=0
 SKIP_UDP=0
 CONVERT=0
+IMPORT_ONLY=0
 
 while [[ $# -gt 0 ]]; do
     case "$1" in
@@ -34,6 +35,7 @@ while [[ $# -gt 0 ]]; do
         --insecure) INSECURE=1; shift ;;
         --skip-udp) SKIP_UDP=1; shift ;;
         --convert) CONVERT=1; shift ;;
+        --import-only) IMPORT_ONLY=1; CONVERT=1; shift ;;
         *) echo "Option inconnue : $1"; exit 1 ;;
     esac
 done
@@ -75,6 +77,25 @@ if ! curl "${CURL_OPTS[@]}" "$MASTER/api/node/v1/state" -o /dev/null; then
     exit 1
 fi
 ok "Maître joignable, jeton accepté"
+
+# Re-send the old panel's data only (e.g. Surfeo accounts after a first conversion)
+send_import() {
+    local PANEL_DIR="$INSTALL_DIR/web-panel" EXPORT="/root/sen-panel-export-$(date +%Y%m%d-%H%M%S).json"
+    if ! (cd "$PANEL_DIR" && node deploy/export-for-master.js > "$EXPORT"); then
+        err "Export de l'ancien panel impossible."; return 1
+    fi
+    if curl "${CURL_OPTS[@]}" -X POST -H "Content-Type: application/json" --data-binary @"$EXPORT" "$MASTER/api/node/v1/import" -o /tmp/sen-import.json; then
+        ok "Données importées dans le maître : $(cat /tmp/sen-import.json)"
+        echo "     Sauvegarde de l'export : $EXPORT"
+        return 0
+    fi
+    err "Import refusé par le maître. Détail : $(cat /tmp/sen-import.json 2>/dev/null)"
+    return 1
+}
+if (( IMPORT_ONLY )); then
+    info "Import seul des données de l'ancien panel"
+    send_import; exit $?
+fi
 
 # -----------------------------------------------------------------------------
 info "4/9 Pare-feu"
@@ -166,22 +187,10 @@ grep -q 'xray_vless' /etc/haproxy/haproxy.cfg 2>/dev/null && ok "Routes /vless e
 
 if (( CONVERT )); then
     info "Conversion : envoi des données de l'ancien panel au maître"
-    PANEL_DIR="$INSTALL_DIR/web-panel"
-    EXPORT=/root/sen-panel-export-$(date +%Y%m%d-%H%M%S).json
-    if (cd "$PANEL_DIR" && node deploy/export-for-master.js > "$EXPORT"); then
-        if curl "${CURL_OPTS[@]}" -X POST -H "Content-Type: application/json" --data-binary @"$EXPORT" "$MASTER/api/node/v1/import" -o /tmp/sen-import.json; then
-            ok "Données importées dans le maître : $(cat /tmp/sen-import.json)"
-            for svc in novaxpanel senpanel; do
-                systemctl is-active --quiet $svc && { systemctl stop $svc; systemctl disable $svc >/dev/null 2>&1; ok "Ancien panel local ($svc) arrêté"; }
-            done
-            echo "     Sauvegarde de l'export : $EXPORT"
-        else
-            err "Import refusé par le maître : l'ancien panel reste actif. Détail : $(cat /tmp/sen-import.json 2>/dev/null)"
-            exit 1
-        fi
-    else
-        err "Export de l'ancien panel impossible."; exit 1
-    fi
+    send_import || { err "L'ancien panel reste actif."; exit 1; }
+    for svc in novaxpanel senpanel; do
+        systemctl is-active --quiet $svc && { systemctl stop $svc; systemctl disable $svc >/dev/null 2>&1; ok "Ancien panel local ($svc) arrêté"; }
+    done
 fi
 
 info "9/9 Agent de synchronisation avec le maître"

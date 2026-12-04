@@ -57,4 +57,36 @@ const clients = db.prepare("SELECT * FROM clients WHERE deleted = 0").all().map(
   usage_bytes: c.type === 'zivpn' ? 0 : usage(c.identifier)
 }));
 
-process.stdout.write(JSON.stringify({ version: 1, exportedAt: new Date().toISOString(), resellers, clients }));
+// ---- Surfeo (mobile app) accounts, their devices, keys and connection profiles ----
+const tableExists = (t) => !!db.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name = ?").get(t);
+const all = (sql) => { try { return db.prepare(sql).all(); } catch { return []; } };
+
+const env = {};
+try {
+  fs.readFileSync(path.join(__dirname, '..', '.env'), 'utf8').split('\n').forEach((l) => {
+    const m = l.match(/^([A-Z_]+)=(.*)$/);
+    if (m) env[m[1]] = m[2].trim().replace(/^"|"$/g, '');
+  });
+} catch { /* no .env */ }
+
+const appAccounts = tableExists('app_accounts') ? all('SELECT * FROM app_accounts').map((a) => ({
+  ...a,
+  password: a.password || passwords.get(a.username) || null,
+  usage_bytes: usage(a.username)
+})) : [];
+
+process.stdout.write(JSON.stringify({
+  version: 2,
+  exportedAt: new Date().toISOString(),
+  resellers,
+  clients,
+  surfeo: {
+    // keys are HMAC-hashed with this panel's secret: needed for unused keys to keep working
+    keySecret: env.ACTIVATION_KEY_SECRET || env.SESSION_SECRET || 'sen-panel-secret-key-salt',
+    serverCode: (env.SERVER_CODE || 'SEN').toUpperCase(),
+    profiles: tableExists('connection_profiles') ? all('SELECT * FROM connection_profiles') : [],
+    accounts: appAccounts,
+    devices: tableExists('app_account_devices') ? all('SELECT * FROM app_account_devices') : [],
+    keys: tableExists('activation_keys') ? all('SELECT * FROM activation_keys') : []
+  }
+}));

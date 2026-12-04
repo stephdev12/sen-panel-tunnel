@@ -305,6 +305,13 @@ CREATE TABLE IF NOT EXISTS client_types (
 `);
 try { db.exec('ALTER TABLE clients ADD COLUMN node_id INTEGER'); } catch {}
 try { db.exec('ALTER TABLE client_types ADD COLUMN node_id INTEGER'); } catch {}
+// Surfeo accounts imported from an old server live on that server (managed by its agent)
+try { db.exec('ALTER TABLE app_accounts ADD COLUMN node_id INTEGER'); } catch {}
+try { db.exec('ALTER TABLE app_accounts ADD COLUMN usage_bytes INTEGER NOT NULL DEFAULT 0'); } catch {}
+// Activation-key secret and server code of an imported old panel (its unused keys keep working)
+try { db.exec('ALTER TABLE nodes ADD COLUMN key_secret TEXT'); } catch {}
+try { db.exec('ALTER TABLE nodes ADD COLUMN server_code TEXT'); } catch {}
+try { db.exec('ALTER TABLE nodes ADD COLUMN import_done INTEGER NOT NULL DEFAULT 0'); } catch {}
 try { db.exec('ALTER TABLE clients ADD COLUMN type_id INTEGER'); } catch {}
 try { db.exec('ALTER TABLE clients ADD COLUMN usage_bytes INTEGER NOT NULL DEFAULT 0'); } catch {}
 try { db.exec('ALTER TABLE clients ADD COLUMN online INTEGER NOT NULL DEFAULT 0'); } catch {}

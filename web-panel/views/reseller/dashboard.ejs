@@ -53,7 +53,7 @@ Installez l'application Surfeo, puis collez cette clé à l'écran d'activation.
     <% } %>
 
     <!-- KPIs -->
-    <div class="kpi-grid">
+    <div class="kpi-grid three">
       <div class="kpi">
         <div class="kpi-top"><span class="kpi-label"><%= t('reseller_dash.stat.online_users') %></span><span class="kpi-icon green"><i data-lucide="radio"></i></span></div>
         <div class="kpi-value"><%= stats.onlineClientCount %> <small>/ <%= reseller.max_users %></small></div>
@@ -74,18 +74,11 @@ Installez l'application Surfeo, puis collez cette clé à l'écran d'activation.
         <% if (surfeoPct != null) { %><div class="progress <%= lvl(surfeoPct) %>"><span style="width:<%= surfeoPct %>%"></span></div><% } %>
         <div class="kpi-foot"><span>Comptes</span><b><%= surfeoAccounts.length %> / <%= maxSurfeo %></b></div>
       </div>
-      <div class="kpi">
-        <div class="kpi-top"><span class="kpi-label">Clients</span><span class="kpi-icon"><i data-lucide="contact"></i></span></div>
-        <div class="kpi-value"><%= stats.activeClientCount %></div>
-        <div class="kpi-foot"><span><%= t('reseller_dash.stat.locked_clients') %></span><b><%= stats.lockedClientCount %></b></div>
-      </div>
     </div>
 
     <div class="tabs" data-tabs="main" role="tablist">
       <button class="tab" data-tab="tab-clients" type="button"><i data-lucide="contact"></i> Clients <span class="count"><%= clients.length %></span></button>
       <button class="tab" data-tab="tab-surfeo" type="button"><i data-lucide="smartphone"></i> Surfeo <span class="count"><%= surfeoAccounts.length %></span></button>
-      <button class="tab" data-tab="tab-deleted" type="button"><i data-lucide="archive"></i> Supprimés</button>
-      <button class="tab" data-tab="tab-activity" type="button"><i data-lucide="history"></i> Activité</button>
     </div>
 
     <div class="tab-panel" id="tab-clients">
@@ -194,14 +187,6 @@ Installez l'application Surfeo, puis collez cette clé à l'écran d'activation.
       <% } %>
     </div>
 
-    <div class="tab-panel" id="tab-deleted">
-      <%- include('../partials/deleted_clients', { deletedClients }) %>
-    </div>
-
-    <div class="tab-panel" id="tab-activity">
-      <%- include('../partials/activity_log', { activity, activityTitle: 'Mes dernières actions' }) %>
-      <a href="/reseller/activity" class="btn subtle">Tout l'historique</a>
-    </div>
   </main>
 </div>
 

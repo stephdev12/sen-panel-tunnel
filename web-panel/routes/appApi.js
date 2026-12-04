@@ -60,7 +60,7 @@ function buildSubscriptionInfo(appAccount) {
       console.warn('[AppApi] Could not read users.db:', dbErr.message);
     }
 
-    const usedBytes = getUserUsedBytes(appAccount.username);
+    const usedBytes = require('../lib/system').appAccountUsageBytes(appAccount);
     const quotaGb = parseFloat(userEntry.bandwidthGb) || parseFloat(appAccount.quota_gb) || 0;
     const quotaBytes = quotaGb > 0 ? Math.round(quotaGb * 1024 * 1024 * 1024) : 0; // 0 = unlimited
 
@@ -260,7 +260,16 @@ router.post('/activate', express.json(), (req, res) => {
 
     // Find key by hash
     const keyHash = hashActivationKey(key);
-    const keyRecord = db.prepare('SELECT * FROM activation_keys WHERE key_hash = ?').get(keyHash);
+    let keyRecord = db.prepare('SELECT * FROM activation_keys WHERE key_hash = ?').get(keyHash);
+    if (!keyRecord) {
+      // Keys created by an old panel imported into this one were hashed with its own secret
+      const norm = String(key).trim().toUpperCase();
+      for (const n of db.prepare('SELECT key_secret FROM nodes WHERE key_secret IS NOT NULL').all()) {
+        const h = require('crypto').createHmac('sha256', n.key_secret).update(norm).digest('hex');
+        keyRecord = db.prepare('SELECT * FROM activation_keys WHERE key_hash = ?').get(h);
+        if (keyRecord) break;
+      }
+    }
     if (!keyRecord) {
       return res.status(400).json({ error: 'invalid_key', message: 'Clé d\'activation inconnue ou incorrecte.' });
     }

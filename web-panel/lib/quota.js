@@ -59,11 +59,11 @@ function getResellerStats(reseller) {
   let surfeoActiveGb = 0;
   let surfeoAccountCount = 0;
   try {
-    const appAccounts = db.prepare('SELECT username FROM app_accounts WHERE reseller_id = ?').all(reseller.id);
+    const appAccounts = db.prepare('SELECT id, username, node_id, usage_bytes FROM app_accounts WHERE reseller_id = ?').all(reseller.id);
     surfeoAccountCount = appAccounts.length;
     for (const a of appAccounts) {
       if (a.username) {
-        const bytes = system.readSshUsageBytes(a.username);
+        const bytes = system.appAccountUsageBytes(a);
         if (bytes > 0) surfeoActiveGb += bytes / Math.pow(1024, 3);
       }
     }

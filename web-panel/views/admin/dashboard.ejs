@@ -20,7 +20,7 @@
     </div>
 
     <!-- KPIs -->
-    <div class="kpi-grid five">
+    <div class="kpi-grid">
       <div class="kpi">
         <div class="kpi-top"><span class="kpi-label">Revendeurs</span><span class="kpi-icon blue"><i data-lucide="users"></i></span></div>
         <div class="kpi-value"><%= totals.resellersActive %> <small>/ <%= totals.resellers %></small></div>
@@ -40,11 +40,6 @@
         <div class="kpi-top"><span class="kpi-label">Surfeo</span><span class="kpi-icon blue"><i data-lucide="smartphone"></i></span></div>
         <div class="kpi-value"><%= totals.surfeoActive %> <small>/ <%= totals.surfeoAccounts %></small></div>
         <div class="kpi-foot"><span>actifs</span><b><%= fmtData(totals.surfeoGb) %></b></div>
-      </div>
-      <div class="kpi">
-        <div class="kpi-top"><span class="kpi-label">Données (simple)</span><span class="kpi-icon amber"><i data-lucide="database"></i></span></div>
-        <div class="kpi-value" style="font-size:20px;"><%= fmtData(totals.consumedGb) %></div>
-        <div class="kpi-foot"><span>consommées par les clients</span></div>
       </div>
     </div>
 
@@ -81,7 +76,7 @@
                if (alertIds.has(r.id)) tags.push('alert');
                const maxSurfeo = r.max_surfeo_users != null ? r.max_surfeo_users : 5;
           %>
-          <article class="item" data-search="<%= r.username %> <%= r.notes || '' %>" data-tags="<%= tags.join(' ') %>">
+          <article class="item" data-search="<%= r.username %>" data-tags="<%= tags.join(' ') %>">
             <div class="item-row">
               <div>
                 <div class="item-title">
@@ -99,7 +94,7 @@
                 </form>
                 <a href="/admin/resellers/<%= r.id %>" class="icon-btn" title="<%= t('dash.admin.manage') %>"><i data-lucide="chevron-right"></i></a>
               </div>
-              <div class="item-metrics four">
+              <div class="item-metrics">
                 <div class="metric">
                   <div class="metric-label">En ligne</div>
                   <div class="metric-value"><span class="online-dot <%= r.stats.onlineClientCount ? 'on' : '' %>"></span> <%= r.stats.onlineClientCount %> <span class="dim">/ <%= r.max_users %></span></div>
@@ -113,10 +108,6 @@
                   <div class="metric-label">Surfeo</div>
                   <div class="metric-value"><%= r.stats.surfeoAccountCount || 0 %> <span class="dim">/ <%= maxSurfeo %> comptes</span></div>
                   <% if (r.surfeoPct != null) { %><div class="progress <%= lvl(r.surfeoPct) %>"><span style="width:<%= r.surfeoPct %>%"></span></div><% } else { %><div class="dim" style="font-size:11px;"><%= fmtData(r.stats.surfeoConsumedTotalGb || 0) %> / ∞</div><% } %>
-                </div>
-                <div class="metric">
-                  <div class="metric-label">Bloqués / expirés</div>
-                  <div class="metric-value"><%= r.stats.lockedClientCount %> <span class="dim">/ <%= r.stats.expiredClientCount %></span></div>
                 </div>
               </div>
             </div>
@@ -173,36 +164,6 @@
           <% } %>
         </div>
 
-        <% if (topConsumers.length) { %>
-        <div class="panel" style="margin:0;">
-          <div class="card-head"><h2><i data-lucide="trending-up"></i> Plus gros consommateurs</h2></div>
-          <% const maxC = Math.max(...topConsumers.map(r => r.stats.consumedTotalGb + (r.stats.surfeoConsumedTotalGb || 0)), 0.000001); %>
-          <div class="meters">
-            <% topConsumers.forEach(r => { const v = r.stats.consumedTotalGb + (r.stats.surfeoConsumedTotalGb || 0); %>
-              <div>
-                <div class="meter-row"><a href="/admin/resellers/<%= r.id %>" style="color:var(--text); font-weight:600;"><%= r.username %></a><b><%= fmtData(v) %></b></div>
-                <div class="progress"><span style="width:<%= Math.round((v / maxC) * 100) %>%"></span></div>
-              </div>
-            <% }) %>
-          </div>
-        </div>
-        <% } %>
-
-        <div class="panel" style="margin:0;">
-          <div class="card-head"><h2><i data-lucide="history"></i> Activité récente</h2><a href="/admin/activity" class="dim">Tout voir</a></div>
-          <% if (activity.length === 0) { %>
-            <div class="dim"><%= t('activity.empty') %></div>
-          <% } else { %>
-            <div class="timeline">
-              <% activity.forEach(a => { %>
-                <div class="tl-item">
-                  <span class="tl-dot <%= a.actor_type %>"></span>
-                  <div><div class="tl-msg"><%= a.message %></div><div class="tl-meta"><%= a.actor_name %> · <%= a.created_at %></div></div>
-                </div>
-              <% }) %>
-            </div>
-          <% } %>
-        </div>
       </aside>
     </div>
 

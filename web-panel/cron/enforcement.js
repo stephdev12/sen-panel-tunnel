@@ -105,7 +105,7 @@ function runEnforcement() {
         const pausedSurfeo = db.prepare(`SELECT * FROM app_accounts WHERE reseller_id = ? AND state = 'quota_exhausted'`).all(reseller.id);
         for (const a of pausedSurfeo) {
           const ownQuota = parseFloat(a.quota_gb) || 0;
-          const ownUsedGb = system.readSshUsageBytes(a.username) / Math.pow(1024, 3);
+          const ownUsedGb = system.appAccountUsageBytes(a) / Math.pow(1024, 3);
           const ownOver = ownQuota > 0 && ownUsedGb >= ownQuota;
           if (!ownOver && !expiry.isExpired(a.expiry_date)) {
             try {

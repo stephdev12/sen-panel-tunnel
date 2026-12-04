@@ -396,8 +396,25 @@ function healShadowExpiry() {
   return fixed;
 }
 
+/** Surfeo account usage: from the database for accounts living on another server. */
+function appAccountUsageBytes(acc) {
+  if (!acc) return 0;
+  if (acc.node_id) return acc.usage_bytes || 0;
+  return readSshUsageBytes(acc.username);
+}
+
+function resetAppAccountUsage(acc) {
+  if (acc.node_id) {
+    require('../db/database').prepare('UPDATE app_accounts SET usage_bytes = 0 WHERE id = ?').run(acc.id);
+  } else {
+    resetSshUsage(acc.username);
+  }
+}
+
 module.exports = {
   healShadowExpiry,
+  appAccountUsageBytes,
+  resetAppAccountUsage,
   validateUsername,
   randomPassword,
   sshUserExistsOnSystem,

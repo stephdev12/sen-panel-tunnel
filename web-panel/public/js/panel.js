@@ -154,11 +154,17 @@
       const chips = document.querySelectorAll('[data-filter-for="' + id + '"] .chip');
       const empty = document.querySelector('[data-empty-for="' + id + '"]');
       let filter = 'all';
+      const norm = (v) => String(v || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().trim();
+      const key = 'filter:' + location.pathname + ':' + id;
+      function save() {
+        try { sessionStorage.setItem(key, JSON.stringify({ q: search ? search.value : '', f: filter })); } catch (e) { /* ignore */ }
+      }
       function apply() {
-        const q = search ? search.value.trim().toLowerCase() : '';
+        const q = norm(search ? search.value : '');
+        save();
         let shown = 0;
         list.querySelectorAll('[data-search]').forEach((el) => {
-          const okText = !q || el.dataset.search.toLowerCase().includes(q);
+          const okText = !q || norm(el.dataset.search).includes(q);
           const okFilter = filter === 'all' || (el.dataset.tags || '').split(' ').includes(filter);
           const visible = okText && okFilter;
           el.style.display = visible ? '' : 'none';
@@ -166,13 +172,28 @@
         });
         if (empty) empty.style.display = shown === 0 ? 'block' : 'none';
       }
-      if (search) search.addEventListener('input', apply);
+      if (search) {
+        search.addEventListener('input', apply);
+        search.addEventListener('search', apply);
+      }
       chips.forEach((c) => c.addEventListener('click', () => {
         chips.forEach((x) => x.classList.remove('active'));
         c.classList.add('active');
         filter = c.dataset.filter;
         apply();
       }));
+      // restore after a reload / auto-refresh
+      try {
+        const saved = JSON.parse(sessionStorage.getItem(key) || 'null');
+        if (saved) {
+          if (search && saved.q) search.value = saved.q;
+          if (saved.f && saved.f !== 'all') {
+            const chip = Array.from(chips).find((c) => c.dataset.filter === saved.f);
+            if (chip) { chips.forEach((x) => x.classList.remove('active')); chip.classList.add('active'); filter = saved.f; }
+          }
+          if (saved.q || (saved.f && saved.f !== 'all')) apply();
+        }
+      } catch (e) { /* ignore */ }
     });
   }
 
@@ -235,7 +256,7 @@
       if (document.hidden) return;
       if (document.querySelector('dialog[open], .item.open, .action-menu.open')) return;
       const a = document.activeElement;
-      if (a && /^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName) && a.value) return;
+      if (a && /^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName)) return;
       const y = window.scrollY;
       try { sessionStorage.setItem('scroll:' + location.pathname, String(y)); } catch (e) { /* ignore */ }
       location.reload();
