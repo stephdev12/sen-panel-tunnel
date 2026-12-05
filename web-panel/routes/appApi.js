@@ -206,6 +206,18 @@ router.get('/servers', (req, res) => {
       };
     }
 
+    // Servers converted into this master: their old panel is stopped, every request for
+    // their codes (keys NVX1-<CODE>-…, devices pinned to them) is answered here.
+    try {
+      const master = rows.find((r) => r.is_master) || rows[0];
+      const masterUrl = master ? master.api_url : 'https://panel.senstudio.space:2045';
+      for (const n of db.prepare("SELECT name, server_code FROM nodes WHERE import_done = 1 AND server_code IS NOT NULL AND server_code != ''").all()) {
+        const code = String(n.server_code).toUpperCase();
+        if (master && code === String(master.code).toUpperCase()) continue;
+        serverMap[code] = { name: (serverMap[code] && serverMap[code].name) || n.name, api: [masterUrl], isMaster: false };
+      }
+    } catch {}
+
     // Default master server if empty
     if (Object.keys(serverMap).length === 0) {
       serverMap['SEN'] = {
