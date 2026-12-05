@@ -44,6 +44,8 @@ app.set('views', path.join(__dirname, 'views'));
 app.use(express.json({ limit: '5mb' })); // old-panel imports can be large
 app.use(express.urlencoded({ extended: true }));
 app.use(express.static(path.join(__dirname, 'public')));
+// Pages and live data are never cached (browser, CDN): consumption must always be current.
+app.use((req, res, next) => { res.set('Cache-Control', 'no-store'); next(); });
 
 app.use(session({
   name: 'novaxpanel.sid',

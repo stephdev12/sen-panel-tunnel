@@ -87,22 +87,22 @@
       <div class="gauge-wrap">
         <svg width="200" height="200" viewBox="0 0 200 200">
           <circle cx="100" cy="100" r="86" fill="none" stroke="var(--track)" stroke-width="16"/>
-          <circle cx="100" cy="100" r="86" fill="none" stroke="<%= unlimited ? 'var(--accent)' : ringColor %>" stroke-width="16" stroke-linecap="round"
+          <circle id="ring" cx="100" cy="100" r="86" fill="none" stroke="<%= unlimited ? 'var(--accent)' : ringColor %>" stroke-width="16" stroke-linecap="round"
             stroke-dasharray="<%= C.toFixed(1) %>" stroke-dashoffset="<%= (unlimited ? 0 : dash).toFixed(1) %>"/>
         </svg>
         <div class="mid">
           <% if (unlimited) { %>
-            <div class="big"><%= fmtBytes(usedBytes) %></div><div class="sub">utilisés · illimité</div>
+            <div class="big" id="lv-big"><%= fmtBytes(usedBytes) %></div><div class="sub">utilisés · illimité</div>
           <% } else { %>
-            <div class="big"><%= fmtBytes(leftBytes) %></div><div class="sub">restants</div>
+            <div class="big" id="lv-big"><%= fmtBytes(leftBytes) %></div><div class="sub">restants</div>
           <% } %>
         </div>
       </div>
     </div>
 
     <% if (!unlimited) { %>
-    <div class="usedrow"><span class="k">Utilisé</span><span class="v"><%= fmtBytes(usedBytes) %> / <%= fmtBytes(quotaBytes) %></span></div>
-    <div class="bar"><span style="width:<%= pct %>%"></span></div>
+    <div class="usedrow"><span class="k">Utilisé</span><span class="v"><span id="lv-used"><%= fmtBytes(usedBytes) %></span> / <%= fmtBytes(quotaBytes) %></span></div>
+    <div class="bar"><span id="lv-bar" style="width:<%= pct %>%"></span></div>
     <% } %>
   </div>
 
@@ -115,7 +115,7 @@
     </div>
     <div class="mini">
       <div class="k">Appareils</div>
-      <div class="v"><%= onlineCount %> <span style="color:var(--muted);font-size:20px">/ <%= maxDevices %></span></div>
+      <div class="v"><span id="lv-on"><%= onlineCount %></span> <span style="color:var(--muted);font-size:20px">/ <%= maxDevices %></span></div>
       <div class="u">en ligne</div>
     </div>
   </div>
@@ -146,7 +146,25 @@
   (function(){
     var u=document.getElementById('upd');
     if(u){var n=new Date();u.textContent=('0'+n.getHours()).slice(-2)+':'+('0'+n.getMinutes()).slice(-2);}
-    setTimeout(function(){location.reload();}, 60000);
+    // Live: numbers refreshed every 15 s without reloading; full reload every 5 min.
+    var tok = <%- JSON.stringify(typeof token !== 'undefined' && token ? token : '') %>;
+    var C = 2 * Math.PI * 86;
+    function tick(){
+      if (!tok || document.hidden) return;
+      fetch('/client/' + tok + '/live', {cache:'no-store'}).then(function(r){return r.ok ? r.json() : null;}).then(function(d){
+        if (!d) return;
+        var big = document.getElementById('lv-big'); if (big) big.textContent = d.left != null ? d.left : d.used;
+        var used = document.getElementById('lv-used'); if (used) used.textContent = d.used;
+        var bar = document.getElementById('lv-bar'); if (bar) bar.style.width = d.pct + '%';
+        var on = document.getElementById('lv-on'); if (on) on.textContent = d.online;
+        var ring = document.getElementById('ring');
+        if (ring && d.quotaBytes) { ring.setAttribute('stroke-dashoffset', (C * (100 - d.pct) / 100).toFixed(1));
+          ring.setAttribute('stroke', d.pct >= 90 ? 'var(--bad)' : (d.pct >= 75 ? 'var(--warn)' : 'var(--accent)')); }
+        var n = new Date(); if (u) u.textContent = ('0'+n.getHours()).slice(-2)+':'+('0'+n.getMinutes()).slice(-2)+':'+('0'+n.getSeconds()).slice(-2);
+      }).catch(function(){});
+    }
+    setInterval(tick, 15000);
+    setTimeout(function(){location.reload();}, 300000);
   })();
 </script>
 </body>

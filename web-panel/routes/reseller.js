@@ -242,6 +242,28 @@ router.get('/', (req, res) => {
   });
 });
 
+// Live numbers for the open page (polled every 20 s): no reload needed.
+router.get('/live', (req, res) => {
+  const reseller = loadSelf(req);
+  if (!reseller) return res.status(401).json({});
+  const stats = quota.getResellerStats(reseller);
+  const accounts = {};
+  for (const c of stats.clients) {
+    const usedGb = c.usageGb != null ? c.usageGb : 0;
+    accounts[c.id] = { usedGb, online: c._online || 0, pct: c.quota_gb > 0 ? Math.min(100, Math.round((usedGb / c.quota_gb) * 100)) : 0 };
+  }
+  const surfeo = {};
+  for (const a of db.prepare('SELECT id, username, node_id, usage_bytes, quota_gb FROM app_accounts WHERE reseller_id = ?').all(reseller.id)) {
+    const usedGb = system.appAccountUsageBytes(a) / 1024 ** 3;
+    surfeo[a.id] = { usedGb, pct: a.quota_gb > 0 ? Math.min(100, Math.round((usedGb / a.quota_gb) * 100)) : 0 };
+  }
+  res.json({
+    consumedTotalGb: stats.consumedTotalGb, online: stats.onlineClientCount, allocated: stats.allocatedConnections,
+    dataPct: reseller.data_quota_gb ? Math.min(100, Math.round((stats.consumedTotalGb / reseller.data_quota_gb) * 100)) : null,
+    accounts, surfeo
+  });
+});
+
 router.get('/activity', (req, res) => {
   const reseller = loadSelf(req);
   if (!reseller) return res.redirect('/login');

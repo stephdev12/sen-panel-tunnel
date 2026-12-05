@@ -37,7 +37,7 @@ Installez l'application Surfeo, puis collez cette clé à l'écran d'activation.
   <% } %>
 
   <!-- ============================== TABLEAU ============================== -->
-  <section class="rs-view" id="v-home" data-autorefresh="60">
+  <section class="rs-view" id="v-home">
     <div class="rs-hero">
       <div><h1>Tableau de bord</h1><p>Revendeur · <%= reseller.username %></p></div>
       <% if (canCreate) { %><button class="rs-btn" type="button" data-open="dlg-new"><i data-lucide="plus"></i> Nouveau compte</button><% } %>
@@ -53,9 +53,9 @@ Installez l'application Surfeo, puis collez cette clé à l'écran d'activation.
 
     <div class="rs-stats">
       <div class="rs-stat ok"><div class="k">Comptes actifs</div><div class="v"><%= nActive %></div><div class="u">sur <%= accounts.length %></div></div>
-      <div class="rs-stat"><div class="k">En ligne</div><div class="v"><%= stats.onlineClientCount %></div><div class="u">appareils</div></div>
+      <div class="rs-stat"><div class="k">En ligne</div><div class="v" id="lv-online"><%= stats.onlineClientCount %></div><div class="u">appareils</div></div>
       <div class="rs-stat <%= expiringSoon ? 'warn' : '' %>"><div class="k">Expirent bientôt</div><div class="v"><%= expiringSoon %></div><div class="u">sous 3 jours</div></div>
-      <div class="rs-stat"><div class="k">Data consommée</div><div class="v" style="font-size:22px;"><%= gb(stats.consumedTotalGb) %></div><div class="u">au total</div></div>
+      <div class="rs-stat"><div class="k">Data consommée</div><div class="v" style="font-size:22px;" id="lv-consumed"><%= gb(stats.consumedTotalGb) %></div><div class="u" id="lv-age">au total</div></div>
     </div>
 
     <div class="rs-card">
@@ -65,8 +65,8 @@ Installez l'application Surfeo, puis collez cette clé à l'écran d'activation.
         <div class="rs-bar <%= lvl(connPct) %>"><span style="width:<%= connPct %>%"></span></div>
       </div>
       <div class="rs-limit">
-        <div class="rs-row"><span class="k">Data</span><span class="v"><%= gb(stats.consumedTotalGb) %> <small>/ <%= reseller.data_quota_gb != null ? gb(reseller.data_quota_gb) : 'illimité' %></small></span></div>
-        <% if (dataPct != null) { %><div class="rs-bar <%= lvl(dataPct) %>"><span style="width:<%= dataPct %>%"></span></div><% } %>
+        <div class="rs-row"><span class="k">Data</span><span class="v"><span id="lv-used"><%= gb(stats.consumedTotalGb) %></span> <small>/ <%= reseller.data_quota_gb != null ? gb(reseller.data_quota_gb) : 'illimité' %></small></span></div>
+        <% if (dataPct != null) { %><div class="rs-bar <%= lvl(dataPct) %>" id="lv-bar"><span style="width:<%= dataPct %>%"></span></div><% } %>
       </div>
       <% if (surfeoOn) { %>
       <div class="rs-row"><span class="k">Comptes Surfeo</span><span class="v"><%= surfeo.length %> <small>/ <%= maxSurfeo %></small></span></div>
@@ -105,17 +105,17 @@ Installez l'application Surfeo, puis collez cette clé à l'écran d'activation.
       <% } else { %>
       <div id="acc-list" data-list>
         <% accounts.forEach((a) => { %>
-        <article class="rs-acc" data-search="<%= a.name %>" data-tags="<%= a.status %><%= a.online > 0 ? ' online' : '' %>">
+        <article class="rs-acc" data-acc="<%= a.id %>" data-search="<%= a.name %>" data-tags="<%= a.status %><%= a.online > 0 ? ' online' : '' %>">
           <div class="rs-acc-head">
             <span class="rs-acc-name"><%= a.name %></span>
             <span class="rs-pill <%= a.status %>"><%= statusText[a.status] %></span>
           </div>
           <div class="rs-acc-type"><%= a.typeName %></div>
           <div class="rs-row"><span class="k">Fin</span><span class="v"><%= a.end %> <small>· <%= a.left %></small></span></div>
-          <div class="rs-row"><span class="k">Appareils</span><span class="v"><span class="rs-dot <%= a.online > 0 ? 'on' : '' %>"></span><%= a.online %> <small>/ <%= a.maxConn %></small></span></div>
+          <div class="rs-row"><span class="k">Appareils</span><span class="v"><span class="rs-dot <%= a.online > 0 ? 'on' : '' %>"></span><span class="lv-on"><%= a.online %></span> <small>/ <%= a.maxConn %></small></span></div>
           <div class="rs-data">
-            <div class="rs-row"><span class="k">Data</span><span class="v"><%= gb(a.usedGb) %> <small>/ <%= a.quotaGb ? gb(a.quotaGb) : '∞' %></small></span></div>
-            <% if (a.quotaGb) { %><div class="rs-bar <%= lvl(a.pct) %>"><span style="width:<%= a.pct %>%"></span></div><% } %>
+            <div class="rs-row"><span class="k">Data</span><span class="v"><span class="lv-used"><%= gb(a.usedGb) %></span> <small>/ <%= a.quotaGb ? gb(a.quotaGb) : '∞' %></small></span></div>
+            <% if (a.quotaGb) { %><div class="rs-bar lv-bar <%= lvl(a.pct) %>"><span style="width:<%= a.pct %>%"></span></div><% } %>
           </div>
           <div class="rs-row"><span class="k">Protocoles</span><span class="rs-badges"><% a.badges.forEach((b) => { %><span class="rs-badge"><%= b %></span><% }) %></span></div>
           <div class="rs-acc-foot">
@@ -140,7 +140,7 @@ Installez l'application Surfeo, puis collez cette clé à l'écran d'activation.
       <% } else { %>
       <div id="surfeo-list" data-list>
         <% surfeo.forEach((a) => { %>
-        <article class="rs-acc" data-search="<%= a.name %>" data-tags="<%= a.status %>">
+        <article class="rs-acc" data-sacc="<%= a.id %>" data-search="<%= a.name %>" data-tags="<%= a.status %>">
           <div class="rs-acc-head">
             <span class="rs-acc-name"><%= a.name %></span>
             <span class="rs-pill <%= a.status %>"><%= statusText[a.status] || a.status %></span>
@@ -149,8 +149,8 @@ Installez l'application Surfeo, puis collez cette clé à l'écran d'activation.
           <div class="rs-row"><span class="k">Fin</span><span class="v"><%= a.end %> <small>· <%= a.left %></small></span></div>
           <div class="rs-row"><span class="k">Appareils</span><span class="v"><%= a.devices.length %> <small>/ <%= a.maxDevices %></small></span></div>
           <div class="rs-data">
-            <div class="rs-row"><span class="k">Data</span><span class="v"><%= gb(a.usedGb) %> <small>/ <%= a.quotaGb ? gb(a.quotaGb) : '∞' %></small></span></div>
-            <% if (a.quotaGb) { %><div class="rs-bar <%= lvl(a.pct) %>"><span style="width:<%= a.pct %>%"></span></div><% } %>
+            <div class="rs-row"><span class="k">Data</span><span class="v"><span class="lv-used"><%= gb(a.usedGb) %></span> <small>/ <%= a.quotaGb ? gb(a.quotaGb) : '∞' %></small></span></div>
+            <% if (a.quotaGb) { %><div class="rs-bar lv-bar <%= lvl(a.pct) %>"><span style="width:<%= a.pct %>%"></span></div><% } %>
           </div>
           <div class="rs-acc-foot" style="grid-template-columns:1fr;">
             <button class="rs-btn sm" type="button" data-smanage='<%= JSON.stringify(a) %>'><i data-lucide="settings-2"></i> Gérer</button>
@@ -438,6 +438,37 @@ Installez l'application Surfeo, puis collez cette clé à l'écran d'activation.
     }).catch(function () { $('sheet-rows').innerHTML = '<p class="dim">Fiche indisponible.</p>'; });
   }
   document.querySelectorAll('[data-sheet]').forEach(function (b) { b.addEventListener('click', function () { openSheet(b.dataset.sheet); }); });
+  // ---- Live numbers: refreshed every 20 s without reloading (agents report every 30 s)
+  function gbf(v) { v = Number(v) || 0; return v >= 1 ? v.toFixed(2) + ' Go' : Math.round(v * 1024) + ' Mo'; }
+  function setBar(el, p) { if (!el) return; el.classList.toggle('warn', p >= 75 && p < 90); el.classList.toggle('crit', p >= 90); el.firstElementChild.style.width = p + '%'; }
+  var last = Date.now();
+  function poll() {
+    if (document.hidden) return;
+    fetch('/reseller/live', { credentials: 'same-origin', cache: 'no-store' }).then(function (r) { return r.ok ? r.json() : null; }).then(function (d) {
+      if (!d || !d.accounts) return;
+      last = Date.now();
+      if ($('lv-online')) $('lv-online').textContent = d.online;
+      if ($('lv-consumed')) $('lv-consumed').textContent = gbf(d.consumedTotalGb);
+      if ($('lv-used')) $('lv-used').textContent = gbf(d.consumedTotalGb);
+      if (d.dataPct != null) setBar($('lv-bar'), d.dataPct);
+      document.querySelectorAll('[data-acc]').forEach(function (el) {
+        var a = d.accounts[el.dataset.acc]; if (!a) return;
+        var u = el.querySelector('.lv-used'); if (u) u.textContent = gbf(a.usedGb);
+        var o = el.querySelector('.lv-on'); if (o) o.textContent = a.online;
+        var dot = el.querySelector('.rs-dot'); if (dot) dot.classList.toggle('on', a.online > 0);
+        setBar(el.querySelector('.lv-bar'), a.pct);
+      });
+      document.querySelectorAll('[data-sacc]').forEach(function (el) {
+        var a = d.surfeo[el.dataset.sacc]; if (!a) return;
+        var u = el.querySelector('.lv-used'); if (u) u.textContent = gbf(a.usedGb);
+        setBar(el.querySelector('.lv-bar'), a.pct);
+      });
+    }).catch(function () {});
+  }
+  setInterval(poll, 20000);
+  setInterval(function () { var s = Math.round((Date.now() - last) / 1000); if ($('lv-age')) $('lv-age').textContent = s < 5 ? 'à l\'instant' : 'il y a ' + s + ' s'; }, 1000);
+  document.addEventListener('visibilitychange', function () { if (!document.hidden) poll(); });
+
   var auto = <%- JSON.stringify(autoSheetId ? String(autoSheetId) : '') %>;
   if (auto) { view('v-accounts'); pane('p-clients'); setTimeout(function () { openSheet(auto); }, 200); }
 })();

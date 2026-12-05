@@ -83,6 +83,17 @@ router.get('/speed/:token', async (req, res) => {
   } catch { res.json({ rxBps: 0, txBps: 0 }); }
 });
 
+router.get('/:token/live', (req, res) => {
+  const token = req.params.token;
+  if (!/^[a-f0-9]{32}$/i.test(token || '')) return res.status(404).json({});
+  const c = db.prepare('SELECT * FROM clients WHERE status_token = ? AND deleted = 0').get(token);
+  const a = c ? null : db.prepare('SELECT * FROM app_accounts WHERE status_token = ?').get(token);
+  if (!c && !a) return res.status(404).json({});
+  const v = view(c || a, c ? 'client' : 'app');
+  res.json({ usedBytes: v.usedBytes, quotaBytes: v.quotaBytes, online: v.onlineCount, used: fmtBytes(v.usedBytes),
+    left: v.quotaBytes ? fmtBytes(Math.max(0, v.quotaBytes - v.usedBytes)) : null, pct: v.percentUsed });
+});
+
 router.get('/:token', (req, res) => {
   const token = req.params.token;
   if (!/^[a-f0-9]{32}$/i.test(token || '')) {
