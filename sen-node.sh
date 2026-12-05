@@ -28,6 +28,7 @@ SKIP_UDP=0
 CONVERT=0
 IMPORT_ONLY=0
 RELINK=0
+RELAY_ONLY=0
 
 while [[ $# -gt 0 ]]; do
     case "$1" in
@@ -39,6 +40,7 @@ while [[ $# -gt 0 ]]; do
         --convert) CONVERT=1; shift ;;
         --import-only) IMPORT_ONLY=1; CONVERT=1; shift ;;
         --relink) RELINK=1; CONVERT=1; shift ;;
+        --relay) RELAY_ONLY=1; shift ;;
         *) echo "Option inconnue : $1"; exit 1 ;;
     esac
 done
@@ -51,6 +53,63 @@ warn() { echo "${C_Y}[!!]${C_0} $*"; }
 err()  { echo "${C_R}[XX]${C_0} $*"; }
 
 [[ $EUID -eq 0 ]] || { err "Lance ce script en root."; exit 1; }
+
+# Old panel URL -> master. Nginx still forwards it to 127.0.0.1:<PORT>; without this the
+# stopped panel gives "502 Bad Gateway" and the Surfeo app stops there instead of
+# trying the master. sen-relay answers 308 to the master (same path, method and body).
+setup_relay() {
+    local port
+    port=$(grep -E '^PORT=' "$INSTALL_DIR/web-panel/.env" 2>/dev/null | tail -1 | cut -d= -f2 | tr -d '"'"'"' ')
+    [[ "$port" =~ ^[0-9]+$ ]] || port=3000
+    local mhost mip
+    mhost=$(echo "$MASTER" | sed -E 's#^[a-z]+://([^/:]+).*#\1#')
+    mip=$(getent hosts "$mhost" | awk '{print $1; exit}')
+    if [[ -n "$mip" ]] && hostname -I | tr ' ' '\n' | grep -qx "$mip"; then
+        err "$mhost pointe vers CE serveur (DNS) : la redirection tournerait en boucle."
+        err "Fais pointer $mhost vers le maître, ou relance avec --master https://IP-DU-MAITRE:2045"
+        return 1
+    fi
+    install -m 755 "$INSTALL_DIR/agent/sen-relay.py" /usr/local/bin/sen-relay
+    cat > /etc/novaxtunnel/relay.conf <<EOF
+MASTER_URL="$MASTER"
+PORT="$port"
+EOF
+    cat > /etc/systemd/system/sen-relay.service <<'EOF'
+[Unit]
+Description=SEN PANEL relay (ancien panel -> panel maître)
+After=network-online.target
+
+[Service]
+ExecStart=/usr/bin/python3 /usr/local/bin/sen-relay
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target
+EOF
+    systemctl daemon-reload
+    systemctl enable sen-relay >/dev/null 2>&1
+    systemctl restart sen-relay
+    sleep 1
+    local code
+    code=$(curl -s -o /dev/null -m 5 -w '%{http_code}' "http://127.0.0.1:$port/api/app/v1/meta")
+    if [[ "$code" == "308" ]]; then ok "Ancienne adresse du panel redirigée vers le maître (port $port)"
+    else warn "sen-relay ne répond pas sur 127.0.0.1:$port (systemctl status sen-relay)"; fi
+}
+
+if (( RELAY_ONLY )); then
+    # Master taken from --master, else from the agent configuration of this server
+    if [[ -z "$MASTER" && -f /etc/novaxtunnel/agent.conf ]]; then
+        MASTER=$(grep -E '^MASTER_URL=' /etc/novaxtunnel/agent.conf | cut -d= -f2- | tr -d '"')
+    fi
+    [[ -n "$MASTER" ]] || { err "Usage : sen-node.sh --relay [--master URL]"; exit 1; }
+    [[ -d "$INSTALL_DIR/.git" ]] && git -C "$INSTALL_DIR" pull -q
+    for svc in novaxpanel senpanel; do
+        systemctl is-active --quiet $svc && { systemctl stop $svc; systemctl disable $svc >/dev/null 2>&1; ok "Ancien panel local ($svc) arrêté"; }
+    done
+    setup_relay
+    exit 0
+fi
 [[ -n "$MASTER" && -n "$TOKEN" ]] || { err "Usage : sen-node.sh --master URL --token JETON [--ws-path /sen]"; exit 1; }
 if [[ -f "$INSTALL_DIR/web-panel/.env" ]] && (( ! CONVERT )); then
     err "Ce serveur a déjà son propre panel SEN. Pour le rattacher au maître en reprenant"
@@ -236,6 +295,7 @@ if (( CONVERT )); then
     for svc in novaxpanel senpanel; do
         systemctl is-active --quiet $svc && { systemctl stop $svc; systemctl disable $svc >/dev/null 2>&1; ok "Ancien panel local ($svc) arrêté"; }
     done
+    setup_relay
 fi
 
 info "9/9 Agent de synchronisation avec le maître"
