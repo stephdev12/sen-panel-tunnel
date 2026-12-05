@@ -1,6 +1,6 @@
 <%- include('../partials/head', { title: 'SEN PANEL', extraCss: '/css/reseller.css?v=2' }) %>
 <%
-  const gb = (v) => { v = Number(v) || 0; return v >= 1 ? v.toFixed(2) + ' Go' : Math.round(v * 1024) + ' Mo'; };
+  const gb = (v) => { v = Number(v) || 0; return v >= 1 ? v.toFixed(3) + ' Go' : Math.round(v * 1024) + ' Mo'; };
   const lvl = (p) => p >= 90 ? 'crit' : (p >= 75 ? 'warn' : '');
   const envPct = sub.data_quota_gb ? Math.min(100, Math.round((st.consumedTotalGb / sub.data_quota_gb) * 100)) : null;
   const activeNodes = nodes.filter((n) => n.status === 'active');
