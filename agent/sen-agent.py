@@ -20,6 +20,7 @@ import subprocess
 import sys
 import tempfile
 import time
+import urllib.error
 import urllib.request
 
 CONF = '/etc/novaxtunnel/agent.conf'
@@ -418,12 +419,20 @@ def metrics(state, sessions):
 
 
 # ---------------------------------------------------------------- main loop
+def explain(e):
+    """Readable reason for a failed call to the master."""
+    if isinstance(e, urllib.error.HTTPError) and e.code == 401:
+        return ('jeton refusé (401) : le jeton a été régénéré ou le serveur est désactivé dans le panel. '
+                'Relance la commande du panel (Admin > Serveurs > Nouvelle commande) avec --relink')
+    return str(e)
+
+
 def cycle(master, state):
     try:
         desired = master.call('GET', '/state')
     except Exception as e:  # noqa: BLE001
         desired = None
-        log(f'maître injoignable : {e}')
+        log(f'maître injoignable : {explain(e)}')
 
     if desired is not None:
         accounts = [a for a in desired.get('accounts', []) if USER_RE.match(str(a.get('user', '')))]
@@ -445,8 +454,9 @@ def cycle(master, state):
         master.call('POST', '/report', report)
         state['pending'] = {}
     except Exception as e:  # noqa: BLE001
-        log(f'rapport non envoyé (gardé pour plus tard) : {e}')
+        log(f'rapport non envoyé (gardé pour plus tard) : {explain(e)}')
     save_state(state)
+    return desired is not None
 
 
 def main():
@@ -459,12 +469,17 @@ def main():
     once = '--once' in sys.argv
     while True:
         started = time.time()
+        # agent.conf re-read every cycle: a new token works without a restart
+        fresh = read_vars(CONF)
+        if fresh.get('MASTER_URL') and fresh.get('NODE_TOKEN'):
+            master = Master(fresh)
+        ok = False
         try:
-            cycle(master, state)
+            ok = cycle(master, state)
         except Exception as e:  # noqa: BLE001
             log(f'erreur de cycle : {e}')
         if once:
-            break
+            sys.exit(0 if ok else 1)
         time.sleep(max(5, INTERVAL - (time.time() - started)))
 
 

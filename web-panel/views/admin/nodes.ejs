@@ -22,6 +22,9 @@
       <p class="muted" style="margin-bottom:10px;">Sur le nouveau VPS (Ubuntu, en root), collez cette commande. Elle installe tout et relie le serveur au panel. Cette commande contient un jeton secret : elle ne sera plus affichée.</p>
       <div class="kv-block"><span class="mono" id="install-cmd"><%= installCmd.cmd %></span></div>
       <div class="details-actions"><button class="btn" data-copy-target="install-cmd" data-copied-label="Commande copiée !"><i data-lucide="copy"></i> Copier la commande</button></div>
+      <p class="muted" style="margin:14px 0 10px;"><b>Serveur déjà installé</b> (agent hors ligne, « 401 Unauthorized ») : collez plutôt celle-ci. Elle donne seulement le nouveau jeton à l'agent.</p>
+      <div class="kv-block"><span class="mono" id="relink-cmd"><%= installCmd.relink %></span></div>
+      <div class="details-actions"><button class="btn subtle" data-copy-target="relink-cmd" data-copied-label="Commande copiée !"><i data-lucide="copy"></i> Copier (serveur déjà installé)</button></div>
       <p class="dim" style="margin-top:8px;">Ensuite : distribution CloudFront avec pour origine ce serveur (HTTP, port 80), puis renseignez son domaine CloudFront ici.</p>
     </div>
     <% } %>

@@ -1,0 +1,446 @@
+<%- include('../partials/head', { title: 'SEN PANEL', extraCss: '/css/reseller.css?v=1' }) %>
+<%
+  const gb = (v) => { v = Number(v) || 0; return v >= 1 ? v.toFixed(2) + ' Go' : Math.round(v * 1024) + ' Mo'; };
+  const lvl = (p) => p >= 90 ? 'crit' : (p >= 75 ? 'warn' : '');
+  const statusText = { active: 'Actif', expired: 'Expiré', locked: 'Bloqué', pending: 'En attente' };
+  const canCreate = !!(server.node && !server.full && server.types.length) && reseller.status === 'active';
+  const surfeoOn = maxSurfeo > 0 || surfeo.length > 0;
+  const nActive = accounts.filter((a) => a.status === 'active').length;
+  const nOnline = accounts.filter((a) => a.online > 0).length;
+  const nExpired = accounts.filter((a) => a.status === 'expired').length;
+  const nLocked = accounts.filter((a) => a.status === 'locked').length;
+  const connPct = reseller.max_users ? Math.min(100, Math.round(stats.allocatedConnections / reseller.max_users * 100)) : 0;
+  const dataPct = reseller.data_quota_gb ? Math.min(100, Math.round(stats.consumedTotalGb / reseller.data_quota_gb * 100)) : null;
+%>
+<div class="rs">
+  <header class="rs-top">
+    <div class="rs-brand"><span class="rs-logo">S</span>SEN PANEL</div>
+    <form method="POST" action="/logout" data-confirm="Se déconnecter ?" style="margin:0;">
+      <button class="rs-iconbtn" type="submit" aria-label="Déconnexion" title="Déconnexion"><i data-lucide="log-out"></i></button>
+    </form>
+  </header>
+
+  <%- include('../partials/flash') %>
+
+  <% if (createdKey) { %>
+  <div class="rs-card">
+    <h2>Clé Surfeo de <%= createdKey.username %></h2>
+    <div class="key" id="new-key"><%= createdKey.key %></div>
+    <div class="rs-actions" style="margin-top:10px;">
+      <button class="rs-btn" type="button" data-copy-target="new-key" data-copied-label="Clé copiée !"><i data-lucide="copy"></i> Copier la clé</button>
+      <button class="rs-btn ghost" type="button" data-copy-target="new-key-msg" data-copied-label="Message copié !"><i data-lucide="message-square"></i> Message client</button>
+    </div>
+    <span id="new-key-msg" hidden>Voici votre clé Surfeo : <%= createdKey.key %>
+Installez l'application Surfeo, puis collez cette clé à l'écran d'activation.</span>
+    <p class="dim" style="margin-top:8px;font-size:13px;">Elle ne sera plus affichée : copiez-la maintenant.</p>
+  </div>
+  <% } %>
+
+  <!-- ============================== TABLEAU ============================== -->
+  <section class="rs-view" id="v-home" data-autorefresh="60">
+    <div class="rs-hero">
+      <div><h1>Tableau de bord</h1><p>Revendeur · <%= reseller.username %></p></div>
+      <% if (canCreate) { %><button class="rs-btn" type="button" data-open="dlg-new"><i data-lucide="plus"></i> Nouveau compte</button><% } %>
+    </div>
+
+    <% if (reseller.status !== 'active') { %>
+      <div class="rs-note"><i data-lucide="alert-triangle"></i><span>Votre compte revendeur est <%= reseller.status === 'locked_expired' ? 'expiré' : 'bloqué' %>. Contactez l'administrateur.</span></div>
+    <% } else if (!server.node) { %>
+      <div class="rs-note"><i data-lucide="server-off"></i><span>Aucun serveur ne vous est attribué. Contactez l'administrateur.</span></div>
+    <% } else if (server.full) { %>
+      <div class="rs-note"><i data-lucide="server-off"></i><span>Votre serveur est plein ou en maintenance. Contactez l'administrateur.</span></div>
+    <% } %>
+
+    <div class="rs-stats">
+      <div class="rs-stat ok"><div class="k">Comptes actifs</div><div class="v"><%= nActive %></div><div class="u">sur <%= accounts.length %></div></div>
+      <div class="rs-stat"><div class="k">En ligne</div><div class="v"><%= stats.onlineClientCount %></div><div class="u">appareils</div></div>
+      <div class="rs-stat <%= expiringSoon ? 'warn' : '' %>"><div class="k">Expirent bientôt</div><div class="v"><%= expiringSoon %></div><div class="u">sous 3 jours</div></div>
+      <div class="rs-stat"><div class="k">Data consommée</div><div class="v" style="font-size:22px;"><%= gb(stats.consumedTotalGb) %></div><div class="u">au total</div></div>
+    </div>
+
+    <div class="rs-card">
+      <h2>Mes limites</h2>
+      <div class="rs-limit">
+        <div class="rs-row"><span class="k">Connexions</span><span class="v"><%= stats.allocatedConnections %> <small>/ <%= reseller.max_users %></small></span></div>
+        <div class="rs-bar <%= lvl(connPct) %>"><span style="width:<%= connPct %>%"></span></div>
+      </div>
+      <div class="rs-limit">
+        <div class="rs-row"><span class="k">Data</span><span class="v"><%= gb(stats.consumedTotalGb) %> <small>/ <%= reseller.data_quota_gb != null ? gb(reseller.data_quota_gb) : 'illimité' %></small></span></div>
+        <% if (dataPct != null) { %><div class="rs-bar <%= lvl(dataPct) %>"><span style="width:<%= dataPct %>%"></span></div><% } %>
+      </div>
+      <% if (surfeoOn) { %>
+      <div class="rs-row"><span class="k">Comptes Surfeo</span><span class="v"><%= surfeo.length %> <small>/ <%= maxSurfeo %></small></span></div>
+      <% } %>
+      <div class="rs-row"><span class="k">Serveur</span><span class="v"><%= server.node ? server.node.name : '—' %></span></div>
+      <div class="rs-row"><span class="k">Fin de mon accès</span><span class="v"><%= accountEnd %></span></div>
+    </div>
+  </section>
+
+  <!-- ============================== COMPTES ============================== -->
+  <section class="rs-view" id="v-accounts">
+    <% if (surfeoOn) { %>
+    <div class="rs-seg">
+      <button type="button" data-pane="p-clients">Comptes · <%= accounts.length %></button>
+      <button type="button" data-pane="p-surfeo">Surfeo · <%= surfeo.length %></button>
+    </div>
+    <% } %>
+
+    <div class="rs-pane" id="p-clients">
+      <div class="rs-tools">
+        <label class="rs-search"><i data-lucide="search"></i><input type="search" placeholder="Rechercher un nom" data-search-for="acc-list" aria-label="Rechercher"></label>
+        <% if (canCreate) { %><button class="rs-btn" type="button" data-open="dlg-new" aria-label="Nouveau compte"><i data-lucide="plus"></i></button><% } %>
+      </div>
+      <div class="chips rs-chips" data-filter-for="acc-list">
+        <button type="button" class="chip active" data-filter="all">Tous · <%= accounts.length %></button>
+        <button type="button" class="chip" data-filter="active">Actifs · <%= nActive %></button>
+        <button type="button" class="chip" data-filter="online">En ligne · <%= nOnline %></button>
+        <button type="button" class="chip" data-filter="expired">Expirés · <%= nExpired %></button>
+        <button type="button" class="chip" data-filter="locked">Bloqués · <%= nLocked %></button>
+      </div>
+
+      <% if (!accounts.length) { %>
+        <div class="rs-empty"><i data-lucide="users"></i><div>Aucun compte pour le moment.</div>
+          <% if (canCreate) { %><button class="rs-btn" type="button" data-open="dlg-new" style="margin-top:14px;"><i data-lucide="plus"></i> Nouveau compte</button><% } %>
+        </div>
+      <% } else { %>
+      <div id="acc-list" data-list>
+        <% accounts.forEach((a) => { %>
+        <article class="rs-acc" data-search="<%= a.name %>" data-tags="<%= a.status %><%= a.online > 0 ? ' online' : '' %>">
+          <div class="rs-acc-head">
+            <span class="rs-acc-name"><%= a.name %></span>
+            <span class="rs-pill <%= a.status %>"><%= statusText[a.status] %></span>
+          </div>
+          <div class="rs-acc-type"><%= a.typeName %></div>
+          <div class="rs-row"><span class="k">Fin</span><span class="v"><%= a.end %> <small>· <%= a.left %></small></span></div>
+          <div class="rs-row"><span class="k">Appareils</span><span class="v"><span class="rs-dot <%= a.online > 0 ? 'on' : '' %>"></span><%= a.online %> <small>/ <%= a.maxConn %></small></span></div>
+          <div class="rs-data">
+            <div class="rs-row"><span class="k">Data</span><span class="v"><%= gb(a.usedGb) %> <small>/ <%= a.quotaGb ? gb(a.quotaGb) : '∞' %></small></span></div>
+            <% if (a.quotaGb) { %><div class="rs-bar <%= lvl(a.pct) %>"><span style="width:<%= a.pct %>%"></span></div><% } %>
+          </div>
+          <div class="rs-row"><span class="k">Protocoles</span><span class="rs-badges"><% a.badges.forEach((b) => { %><span class="rs-badge"><%= b %></span><% }) %></span></div>
+          <div class="rs-acc-foot">
+            <% if (a.type !== 'zivpn') { %><button class="rs-btn ghost sm" type="button" data-sheet="<%= a.id %>"><i data-lucide="file-text"></i> Fiche</button><% } else { %><span></span><% } %>
+            <button class="rs-btn sm" type="button" data-manage='<%= JSON.stringify(a) %>'><i data-lucide="settings-2"></i> Gérer</button>
+          </div>
+        </article>
+        <% }) %>
+        <div class="rs-empty" data-empty-for="acc-list" style="display:none;">Aucun compte ne correspond.</div>
+      </div>
+      <% } %>
+    </div>
+
+    <% if (surfeoOn) { %>
+    <div class="rs-pane" id="p-surfeo">
+      <div class="rs-tools">
+        <label class="rs-search"><i data-lucide="search"></i><input type="search" placeholder="Rechercher un nom" data-search-for="surfeo-list" aria-label="Rechercher"></label>
+        <% if (surfeo.length < maxSurfeo && reseller.status === 'active') { %><button class="rs-btn" type="button" data-open="dlg-surfeo-new" aria-label="Nouvelle clé Surfeo"><i data-lucide="plus"></i></button><% } %>
+      </div>
+      <% if (!surfeo.length) { %>
+        <div class="rs-empty"><i data-lucide="smartphone"></i><div>Aucun compte Surfeo.</div></div>
+      <% } else { %>
+      <div id="surfeo-list" data-list>
+        <% surfeo.forEach((a) => { %>
+        <article class="rs-acc" data-search="<%= a.name %>" data-tags="<%= a.status %>">
+          <div class="rs-acc-head">
+            <span class="rs-acc-name"><%= a.name %></span>
+            <span class="rs-pill <%= a.status %>"><%= statusText[a.status] || a.status %></span>
+          </div>
+          <div class="rs-acc-type"><%= a.profile %></div>
+          <div class="rs-row"><span class="k">Fin</span><span class="v"><%= a.end %> <small>· <%= a.left %></small></span></div>
+          <div class="rs-row"><span class="k">Appareils</span><span class="v"><%= a.devices.length %> <small>/ <%= a.maxDevices %></small></span></div>
+          <div class="rs-data">
+            <div class="rs-row"><span class="k">Data</span><span class="v"><%= gb(a.usedGb) %> <small>/ <%= a.quotaGb ? gb(a.quotaGb) : '∞' %></small></span></div>
+            <% if (a.quotaGb) { %><div class="rs-bar <%= lvl(a.pct) %>"><span style="width:<%= a.pct %>%"></span></div><% } %>
+          </div>
+          <div class="rs-acc-foot" style="grid-template-columns:1fr;">
+            <button class="rs-btn sm" type="button" data-smanage='<%= JSON.stringify(a) %>'><i data-lucide="settings-2"></i> Gérer</button>
+          </div>
+        </article>
+        <% }) %>
+        <div class="rs-empty" data-empty-for="surfeo-list" style="display:none;">Aucun compte ne correspond.</div>
+      </div>
+      <% } %>
+    </div>
+    <% } %>
+  </section>
+
+  <!-- ============================== MON COMPTE ============================== -->
+  <section class="rs-view" id="v-me">
+    <div class="rs-hero"><div><h1>Mon compte</h1></div></div>
+    <div class="rs-card rs-me">
+      <div class="rs-avatar"><%= reseller.username.charAt(0).toUpperCase() %></div>
+      <div><b><%= reseller.username %></b><span>Revendeur · accès jusqu'au <%= accountEnd %></span></div>
+    </div>
+    <div class="rs-card">
+      <h2>Changer mon mot de passe</h2>
+      <form method="POST" action="/reseller/change-password">
+        <div class="field"><input type="password" name="new_password" required minlength="6" autocomplete="new-password" placeholder="Nouveau mot de passe (6 caractères min.)"></div>
+        <button class="rs-btn block" type="submit" style="margin-top:10px;">Enregistrer</button>
+      </form>
+    </div>
+    <form method="POST" action="/logout" data-confirm="Se déconnecter ?">
+      <button class="rs-btn red block" type="submit"><i data-lucide="log-out"></i> Se déconnecter</button>
+    </form>
+  </section>
+
+  <nav class="rs-nav">
+    <button type="button" data-view="v-home"><i data-lucide="layout-dashboard"></i>Tableau</button>
+    <button type="button" data-view="v-accounts"><i data-lucide="users"></i>Comptes</button>
+    <button type="button" data-view="v-me"><i data-lucide="user"></i>Mon</button>
+  </nav>
+</div>
+
+<!-- ============================== DIALOGS ============================== -->
+<% if (canCreate) { %>
+<dialog class="sheet" id="dlg-new">
+  <div class="sheet-body">
+    <div class="sheet-grip"></div>
+    <div class="sheet-head"><h3>Nouveau compte</h3><button type="button" class="icon-btn" data-close aria-label="Fermer"><i data-lucide="x"></i></button></div>
+    <form method="POST" action="/reseller/clients" id="new-form">
+      <% if (server.types.length > 1) { %>
+      <div class="field">
+        <label>Type</label>
+        <div class="type-grid">
+          <% server.types.forEach((ty, i) => { %>
+            <label class="type-card"><input type="radio" name="type_id" value="<%= ty.id %>" data-kind="<%= ty.kind %>" <%= i === 0 ? 'checked' : '' %> required><span class="type-card-body"><b><%= ty.name %></b></span></label>
+          <% }) %>
+        </div>
+      </div>
+      <% } else { %>
+        <input type="radio" name="type_id" value="<%= server.types[0].id %>" data-kind="<%= server.types[0].kind %>" checked hidden>
+      <% } %>
+      <div class="form-grid two" style="margin-top:12px;">
+        <div class="field"><label>Nom</label><input type="text" name="username" required autocomplete="off" autocapitalize="none" placeholder="ex: client01"></div>
+        <div class="field nf-ssh"><label>Mot de passe</label><input type="text" name="password" autocomplete="off" placeholder="vide = automatique"></div>
+        <div class="field"><label>Durée</label>
+          <select name="duration_days" id="nf-duration">
+            <option value="1">1 jour</option><option value="3">3 jours</option><option value="7">7 jours</option>
+            <option value="15">15 jours</option><option value="30" selected>30 jours</option><option value="60">60 jours</option>
+            <option value="90">90 jours</option><option value="0">Date précise…</option>
+          </select>
+        </div>
+        <div class="field nf-ssh"><label>Appareils</label><input type="number" name="maxConnections" value="1" min="1"></div>
+      </div>
+      <div class="field" id="nf-date" style="margin-top:12px;display:none;"><label>Expire le</label><input type="datetime-local" name="expiryDate"></div>
+      <div class="field" style="margin-top:12px;"><label>Limite de data (Go)</label><input type="number" step="0.1" min="0" name="quotaGb" placeholder="vide = illimité"></div>
+      <div class="sheet-foot">
+        <button type="button" class="btn subtle" data-close>Annuler</button>
+        <button class="btn" type="submit">Créer</button>
+      </div>
+    </form>
+  </div>
+</dialog>
+<% } %>
+
+<dialog class="sheet" id="dlg-manage">
+  <div class="sheet-body">
+    <div class="sheet-grip"></div>
+    <div class="sheet-head"><h3 id="m-title">Gérer</h3><button type="button" class="icon-btn" data-close aria-label="Fermer"><i data-lucide="x"></i></button></div>
+    <button class="rs-btn ghost block" type="button" id="m-link" data-copy-target="m-url" data-copied-label="Lien de suivi copié !"><i data-lucide="link"></i> Copier le lien de suivi</button>
+    <span id="m-url" hidden></span>
+    <div class="rs-split"></div>
+    <form method="POST" id="m-edit">
+      <div class="field"><label>Expire le</label><input type="datetime-local" name="expiryDate" id="m-exp"></div>
+      <div class="rs-quick">
+        <button type="button" class="rs-btn ghost sm" data-add="7">+7 jours</button>
+        <button type="button" class="rs-btn ghost sm" data-add="30">+30 jours</button>
+      </div>
+      <div class="form-grid two" style="margin-top:12px;">
+        <div class="field"><label>Data (Go)</label><input type="number" step="0.1" min="0" name="quotaGb" id="m-quota" placeholder="vide = illimité"></div>
+        <div class="field" id="m-conn-f"><label>Appareils</label><input type="number" min="1" name="maxConnections" id="m-conn"></div>
+      </div>
+      <button class="rs-btn block" type="submit" style="margin-top:12px;">Enregistrer</button>
+    </form>
+    <div class="rs-split"></div>
+    <form method="POST" id="m-pass">
+      <div class="field" id="m-pass-f"><label>Nouveau mot de passe</label><input type="text" name="new_password" autocomplete="off" placeholder="vide = automatique"></div>
+      <button class="rs-btn ghost block" type="submit" id="m-pass-btn" style="margin-top:10px;"><i data-lucide="key-round"></i> Changer le mot de passe</button>
+    </form>
+    <div class="rs-split"></div>
+    <div class="rs-actions">
+      <form method="POST" id="m-reset" data-confirm="Remettre la data de ce compte à zéro ?"><button class="rs-btn ghost sm" type="submit"><i data-lucide="rotate-ccw"></i> Data à zéro</button></form>
+      <form method="POST" id="m-lock"><button class="rs-btn ghost sm" type="submit" id="m-lock-btn">Bloquer</button></form>
+      <form method="POST" id="m-del" data-confirm="Supprimer définitivement ce compte ?" style="grid-column:1/-1;"><button class="rs-btn red sm" type="submit"><i data-lucide="trash-2"></i> Supprimer</button></form>
+    </div>
+  </div>
+</dialog>
+
+<dialog class="sheet" id="dlg-sheet">
+  <div class="sheet-body">
+    <div class="sheet-grip"></div>
+    <div class="sheet-head"><h3 id="sheet-title">Fiche</h3><button type="button" class="icon-btn" data-close aria-label="Fermer"><i data-lucide="x"></i></button></div>
+    <div id="sheet-rows" class="sheet-rows"><p class="dim">Chargement…</p></div>
+    <span id="sheet-all" hidden></span>
+    <div class="sheet-foot">
+      <button type="button" class="btn subtle" data-close>Fermer</button>
+      <button type="button" class="btn" data-copy-target="sheet-all" data-copied-label="Fiche copiée !"><i data-lucide="copy"></i> Tout copier</button>
+    </div>
+  </div>
+</dialog>
+
+<% if (surfeoOn) { %>
+<% if (surfeo.length < maxSurfeo) { %>
+<dialog class="sheet" id="dlg-surfeo-new">
+  <div class="sheet-body">
+    <div class="sheet-grip"></div>
+    <div class="sheet-head"><h3>Nouvelle clé Surfeo</h3><button type="button" class="icon-btn" data-close aria-label="Fermer"><i data-lucide="x"></i></button></div>
+    <form method="POST" action="/reseller/surfeo/create">
+      <div class="form-grid two">
+        <div class="field"><label>Nom</label><input type="text" name="username" required autocomplete="off" autocapitalize="none" placeholder="ex: client01"></div>
+        <div class="field"><label>Profil</label>
+          <select name="profile_id" required><% profiles.forEach((p) => { %><option value="<%= p.id %>"><%= p.name %></option><% }) %></select>
+        </div>
+        <div class="field"><label>Data (Go)</label><input type="number" step="0.1" min="0" name="quota_gb" placeholder="vide = illimité"></div>
+        <div class="field"><label>Appareils</label><input type="number" name="max_devices" value="2" min="1" max="10"></div>
+      </div>
+      <div class="field" style="margin-top:12px;"><label>Expire le</label><input type="datetime-local" name="expiry_date"></div>
+      <div class="sheet-foot">
+        <button type="button" class="btn subtle" data-close>Annuler</button>
+        <button class="btn" type="submit">Générer la clé</button>
+      </div>
+    </form>
+  </div>
+</dialog>
+<% } %>
+
+<dialog class="sheet" id="dlg-smanage">
+  <div class="sheet-body">
+    <div class="sheet-grip"></div>
+    <div class="sheet-head"><h3 id="s-title">Gérer</h3><button type="button" class="icon-btn" data-close aria-label="Fermer"><i data-lucide="x"></i></button></div>
+    <button class="rs-btn ghost block" type="button" id="s-link" data-copy-target="s-url" data-copied-label="Lien de suivi copié !"><i data-lucide="link"></i> Copier le lien de suivi</button>
+    <span id="s-url" hidden></span>
+    <div class="rs-row"><span class="k">Clé</span><span class="v" id="s-key"></span></div>
+    <div class="rs-devices" id="s-devices"></div>
+    <div class="rs-split"></div>
+    <div class="rs-actions">
+      <form method="POST" id="s-reset" data-confirm="Remettre la data de ce compte à zéro ?"><button class="rs-btn ghost sm" type="submit"><i data-lucide="rotate-ccw"></i> Data à zéro</button></form>
+      <form method="POST" id="s-key-new" data-confirm="Générer une nouvelle clé ? L'ancienne ne fonctionnera plus."><button class="rs-btn ghost sm" type="submit"><i data-lucide="key-round"></i> Nouvelle clé</button></form>
+      <form method="POST" id="s-dev" data-confirm="Dissocier tous les appareils ?"><button class="rs-btn ghost sm" type="submit"><i data-lucide="smartphone"></i> Dissocier</button></form>
+      <form method="POST" id="s-del" data-confirm="Supprimer définitivement ce compte Surfeo ?"><button class="rs-btn red sm" type="submit"><i data-lucide="trash-2"></i> Supprimer</button></form>
+    </div>
+  </div>
+</dialog>
+<% } %>
+
+<script>
+(function () {
+  var $ = function (id) { return document.getElementById(id); };
+  function show(dlg) { if (dlg.parentElement !== document.body) document.body.appendChild(dlg); if (!dlg.open) dlg.showModal(); }
+
+  // ---- Views (bottom nav) and Comptes/Surfeo switch, kept across reloads
+  var views = document.querySelectorAll('.rs-view'), navs = document.querySelectorAll('[data-view]');
+  function view(id) {
+    if (!$(id)) id = 'v-home';
+    views.forEach(function (v) { v.classList.toggle('on', v.id === id); });
+    navs.forEach(function (b) { b.classList.toggle('on', b.dataset.view === id); });
+    try { sessionStorage.setItem('rs:view', id); } catch (e) {}
+    window.scrollTo(0, 0);
+  }
+  navs.forEach(function (b) { b.addEventListener('click', function () { view(b.dataset.view); }); });
+  var panes = document.querySelectorAll('[data-pane]');
+  function pane(id) {
+    if (!$(id)) id = 'p-clients';
+    document.querySelectorAll('.rs-pane').forEach(function (p) { p.classList.toggle('on', p.id === id); });
+    panes.forEach(function (b) { b.classList.toggle('on', b.dataset.pane === id); });
+    try { sessionStorage.setItem('rs:pane', id); } catch (e) {}
+  }
+  panes.forEach(function (b) { b.addEventListener('click', function () { pane(b.dataset.pane); }); });
+  var sv = null, sp = null;
+  try { sv = sessionStorage.getItem('rs:view'); sp = sessionStorage.getItem('rs:pane'); } catch (e) {}
+  <% if (createdKey) { %>sv = 'v-accounts'; sp = 'p-surfeo';<% } %>
+  view(sv || 'v-home'); pane(sp || 'p-clients');
+  // "Nouveau compte" from the Tableau: go to Comptes so the result is visible after creation
+  document.querySelectorAll('[data-open="dlg-new"]').forEach(function (b) { b.addEventListener('click', function () { try { sessionStorage.setItem('rs:view', 'v-accounts'); sessionStorage.setItem('rs:pane', 'p-clients'); } catch (e) {} }); });
+
+  // ---- New account form: password / devices only for SSH-like types; precise date option
+  var nf = $('new-form');
+  if (nf) {
+    var sync = function () {
+      var r = nf.querySelector('input[name="type_id"]:checked');
+      var ssh = !r || String(r.dataset.kind).indexOf('v2ray') !== 0;
+      nf.querySelectorAll('.nf-ssh').forEach(function (el) { el.style.display = ssh ? '' : 'none'; el.querySelectorAll('input').forEach(function (i) { i.disabled = !ssh; }); });
+      $('nf-date').style.display = $('nf-duration').value === '0' ? '' : 'none';
+    };
+    nf.addEventListener('change', sync); sync();
+  }
+
+  // ---- Gérer (client)
+  var base = '/reseller/clients/';
+  document.querySelectorAll('[data-manage]').forEach(function (b) {
+    b.addEventListener('click', function () {
+      var a = JSON.parse(b.dataset.manage), u = base + a.id;
+      $('m-title').textContent = a.name;
+      $('m-url').textContent = a.url; $('m-link').style.display = a.url ? '' : 'none';
+      $('m-edit').action = u + '/edit';
+      $('m-exp').value = a.expiryInput || '';
+      $('m-quota').value = a.quotaGb != null ? a.quotaGb : '';
+      var ssh = a.type === 'ssh';
+      $('m-conn-f').style.display = ssh ? '' : 'none'; $('m-conn').disabled = !ssh; $('m-conn').value = a.maxConn;
+      $('m-pass').action = u + '/password';
+      $('m-pass-f').style.display = ssh ? '' : 'none';
+      $('m-pass').style.display = (ssh || a.type === 'xray') ? '' : 'none';
+      $('m-pass-btn').lastChild.textContent = ssh ? ' Changer le mot de passe' : ' Nouveau lien (nouvel UUID)';
+      $('m-reset').action = u + '/reset-usage'; $('m-reset').style.display = a.type === 'zivpn' ? 'none' : '';
+      $('m-lock').action = u + '/toggle-lock'; $('m-lock-btn').textContent = a.locked ? 'Débloquer' : 'Bloquer';
+      $('m-del').action = u + '/delete';
+      show($('dlg-manage'));
+    });
+  });
+  document.querySelectorAll('[data-add]').forEach(function (b) {
+    b.addEventListener('click', function () {
+      var inp = $('m-exp'), now = new Date(), cur = inp.value ? new Date(inp.value) : now;
+      if (isNaN(cur) || cur < now) cur = now;
+      cur = new Date(cur.getTime() + (+b.dataset.add) * 86400000);
+      var p = function (n) { return ('0' + n).slice(-2); };
+      inp.value = cur.getFullYear() + '-' + p(cur.getMonth() + 1) + '-' + p(cur.getDate()) + 'T' + p(cur.getHours()) + ':' + p(cur.getMinutes());
+    });
+  });
+
+  // ---- Gérer (Surfeo)
+  document.querySelectorAll('[data-smanage]').forEach(function (b) {
+    b.addEventListener('click', function () {
+      var a = JSON.parse(b.dataset.smanage), u = '/reseller/surfeo/' + a.id;
+      $('s-title').textContent = a.name;
+      $('s-url').textContent = a.url; $('s-link').style.display = a.url ? '' : 'none';
+      $('s-key').textContent = a.key4 ? '…' + a.key4 : '—';
+      $('s-devices').textContent = a.devices.length ? a.devices.join('\n') : 'Aucun appareil lié.';
+      $('s-devices').style.whiteSpace = 'pre-line';
+      $('s-reset').action = u + '/reset-traffic';
+      $('s-key-new').action = u + '/regenerate-key';
+      $('s-dev').action = u + '/reset-devices';
+      $('s-del').action = u + '/delete';
+      show($('dlg-smanage'));
+    });
+  });
+
+  // ---- Fiche (one copy button per line)
+  var sheet = $('dlg-sheet');
+  function esc(s) { var d = document.createElement('div'); d.textContent = s; return d.innerHTML; }
+  function copy(text, btn) {
+    var done = function () { btn.innerHTML = '<i data-lucide="check"></i>'; if (window.lucide) lucide.createIcons(); setTimeout(function () { btn.innerHTML = '<i data-lucide="copy"></i>'; if (window.lucide) lucide.createIcons(); }, 1200); };
+    if (navigator.clipboard && window.isSecureContext) navigator.clipboard.writeText(text).then(done, done);
+    else { var ta = document.createElement('textarea'); ta.value = text; ta.style.position = 'fixed'; ta.style.opacity = '0'; document.body.appendChild(ta); ta.select(); try { document.execCommand('copy'); } catch (e) {} document.body.removeChild(ta); done(); }
+  }
+  function openSheet(id) {
+    $('sheet-rows').innerHTML = '<p class="dim">Chargement…</p>';
+    show(sheet);
+    fetch(base + id + '/sheet', { credentials: 'same-origin' }).then(function (r) { return r.json(); }).then(function (s) {
+      if (s.error) { $('sheet-rows').innerHTML = '<p class="dim">' + esc(s.error) + '</p>'; return; }
+      $('sheet-title').textContent = s.title;
+      $('sheet-all').textContent = s.copyAll;
+      var rows = $('sheet-rows');
+      rows.innerHTML = s.lines.map(function (l, i) {
+        return '<div class="sheet-row"><div class="sheet-cell"><div class="sheet-label">' + esc(l.label) + '</div><div class="sheet-value mono">' + esc(l.value) + '</div></div>' +
+          '<button type="button" class="icon-btn sheet-copy" data-i="' + i + '" aria-label="Copier ' + esc(l.label) + '"><i data-lucide="copy"></i></button></div>';
+      }).join('');
+      rows.querySelectorAll('.sheet-copy').forEach(function (b) { b.addEventListener('click', function () { copy(s.lines[+b.dataset.i].value, b); }); });
+      if (window.lucide) lucide.createIcons();
+    }).catch(function () { $('sheet-rows').innerHTML = '<p class="dim">Fiche indisponible.</p>'; });
+  }
+  document.querySelectorAll('[data-sheet]').forEach(function (b) { b.addEventListener('click', function () { openSheet(b.dataset.sheet); }); });
+  var auto = <%- JSON.stringify(autoSheetId ? String(autoSheetId) : '') %>;
+  if (auto) { view('v-accounts'); pane('p-clients'); setTimeout(function () { openSheet(auto); }, 200); }
+})();
+</script>
+</body>
+</html>

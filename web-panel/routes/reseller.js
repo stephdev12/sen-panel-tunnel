@@ -125,66 +125,119 @@ function actorFrom(req) {
   return { type: 'reseller', name: req.session.username };
 }
 
+// ---- Reseller home (Tableau / Comptes / Mon) -----------------------------
+const PROTO_BADGES = { ssh: ['SSH'], udp_custom: ['UDP'], v2ray_vless: ['VLESS'], v2ray_trojan: ['TROJAN'] };
+const LEGACY_BADGES = { ssh: ['SSH'], xray: ['VLESS', 'TROJAN'], zivpn: ['ZIVPN'] };
+
+function fmtDate(v) {
+  if (!v) return 'Jamais';
+  const m = String(v).replace('.', ':').match(/^(\d{4})-(\d{2})-(\d{2})(?:[T ](\d{2}):(\d{2}))?/);
+  return m ? `${m[3]}/${m[2]}/${m[1]}${m[4] ? ` ${m[4]}:${m[5]}` : ''}` : String(v);
+}
+
+/** "12 j", "5 h", "40 min", "Expiré" or "∞" */
+function leftText(v) {
+  const d = expiry.parseExpiryDate(v);
+  if (!d) return '∞';
+  const ms = d.getTime() - Date.now();
+  if (ms <= 0) return 'Expiré';
+  const h = Math.floor(ms / 3600000);
+  if (h >= 48) return Math.floor(h / 24) + ' j';
+  if (h >= 1) return h + ' h';
+  return Math.max(1, Math.floor(ms / 60000)) + ' min';
+}
+
+/** value for <input type="datetime-local"> */
+function toInput(v) {
+  const d = expiry.parseExpiryDate(v);
+  if (!d) return '';
+  const p = (n) => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}T${p(d.getHours())}:${p(d.getMinutes())}`;
+}
+
 router.get('/', (req, res) => {
   const reseller = loadSelf(req);
   if (!reseller) return res.redirect('/login');
   const stats = quota.getResellerStats(reseller);
-  const clients = stats.clients.map((c) => ({
-    ...c,
-    usageGb: clientsLib.clientUsageGb(c),
-    connectionInfo: connectionInfo.buildConnectionInfo(c),
-    password: clientsLib.getClientPassword(c),
-    onlineCount: c._online
-  }));
-  const deletedClients = clientsLib.getDeletedClients(reseller.id);
-  const activity = audit.recentByActor(reseller.id, 'reseller', 10);
-  const allowedProtocols = config.PROTOCOLS.filter((p) => JSON.parse(reseller.protocols || '[]').includes(p.key));
+  const typesLib = require('../lib/types');
 
-  // Load Surfeo accounts for this reseller
-  const surfeoAccounts = db.prepare(`
-    SELECT a.*, p.name AS profile_name, p.version AS profile_version,
-           k.key_last4, k.status AS key_status
-    FROM app_accounts a
-    LEFT JOIN connection_profiles p ON a.profile_id = p.id
-    LEFT JOIN activation_keys k ON k.app_account_id = a.id AND k.status != 'revoked'
-    WHERE a.reseller_id = ?
-    ORDER BY a.id DESC
-  `).all(reseller.id);
-
-  const surfeoAccountsWithUsage = surfeoAccounts.map((a) => {
-    const usedBytes = system.appAccountUsageBytes(a);
-    const quotaGb = parseFloat(a.quota_gb) || 0;
-    const quotaBytes = quotaGb > 0 ? Math.round(quotaGb * 1024 * 1024 * 1024) : 0;
-    const percent = quotaBytes > 0 ? Math.min(100, Math.round((usedBytes / quotaBytes) * 100)) : 0;
-    const devices = db.prepare('SELECT id, device_id, device_platform, app_version, last_active_at FROM app_account_devices WHERE app_account_id = ?').all(a.id);
-    return {
-      ...a,
-      usedBytes,
-      quotaBytes,
-      percentUsed: percent,
-      devices,
-      max_devices: a.max_devices || 2
-    };
-  });
-
-  const profiles = db.prepare('SELECT * FROM connection_profiles WHERE is_active = 1 ORDER BY name ASC').all();
-  const createdKey = req.session.createdKey || null;
-  req.session.createdKey = null;
-
-  // Build base URL dynamically from the current request — works on any server
   const rPublicPort = process.env.PUBLIC_PORT || '';
   const rIsStdPort = !rPublicPort || rPublicPort === '80' || rPublicPort === '443';
   const panelBaseUrl = req.protocol + '://' + req.hostname + (rIsStdPort ? '' : ':' + rPublicPort);
 
-  const typesLib = require('../lib/types');
-  const resellerTypes = typesLib.namesForReseller(reseller);
-  const serverTypes = typesLib.serversForReseller(reseller);
-  const resellerServer = typesLib.resellerServerTypes(reseller);
+  const soonLimit = Date.now() + 72 * 3600000;
+  let expiringSoon = 0;
+  const accounts = stats.clients.map((c) => {
+    const exp = expiry.parseExpiryDate(c.expiry_date);
+    const expired = c.status === 'locked_expired' || (exp && exp.getTime() <= Date.now());
+    const status = expired ? 'expired' : (c.status === 'active' ? 'active' : 'locked');
+    if (status === 'active' && exp && exp.getTime() <= soonLimit) expiringSoon += 1;
+    let type = null;
+    try { type = typesLib.resolveForClient(c); } catch {}
+    const usedGb = c.usageGb != null ? c.usageGb : 0;
+    const online = c._online || 0;
+    return {
+      id: c.id,
+      name: c.identifier,
+      type: c.type,
+      typeName: type ? type.name : (c.type === 'xray' ? 'V2Ray' : (c.type === 'zivpn' ? 'ZiVPN' : 'SSH')),
+      badges: (type && PROTO_BADGES[type.kind]) || LEGACY_BADGES[c.type] || ['SSH'],
+      status,
+      locked: c.status === 'locked_manual',
+      end: fmtDate(c.expiry_date),
+      left: leftText(c.expiry_date),
+      expiryInput: toInput(c.expiry_date),
+      online,
+      maxConn: c.max_connections || 1,
+      usedGb,
+      quotaGb: c.quota_gb != null && c.quota_gb > 0 ? c.quota_gb : null,
+      pct: c.quota_gb > 0 ? Math.min(100, Math.round((usedGb / c.quota_gb) * 100)) : 0,
+      url: c.status_token ? panelBaseUrl + '/client/' + c.status_token : ''
+    };
+  }).sort((x, y) => x.name.localeCompare(y.name));
+
+  const maxSurfeo = reseller.max_surfeo_users != null ? reseller.max_surfeo_users : 5;
+  const surfeo = db.prepare(`
+    SELECT a.*, p.name AS profile_name, k.key_last4
+    FROM app_accounts a
+    LEFT JOIN connection_profiles p ON a.profile_id = p.id
+    LEFT JOIN activation_keys k ON k.app_account_id = a.id AND k.status != 'revoked'
+    WHERE a.reseller_id = ?
+    ORDER BY a.username COLLATE NOCASE
+  `).all(reseller.id).map((a) => {
+    const usedBytes = system.appAccountUsageBytes(a);
+    const quotaGb = parseFloat(a.quota_gb) || 0;
+    const usedGb = usedBytes / 1024 ** 3;
+    const devices = db.prepare('SELECT device_id, device_platform FROM app_account_devices WHERE app_account_id = ?').all(a.id);
+    const expired = expiry.isExpired(a.expiry_date) || a.state === 'expired';
+    return {
+      id: a.id,
+      name: a.username,
+      profile: a.profile_name || '—',
+      status: expired ? 'expired' : (a.state === 'active' ? 'active' : (a.state === 'pending' ? 'pending' : 'locked')),
+      end: fmtDate(a.expiry_date),
+      left: leftText(a.expiry_date),
+      devices: devices.map((d) => (d.device_platform ? d.device_platform + ' · ' : '') + d.device_id),
+      maxDevices: a.max_devices || 2,
+      usedGb,
+      quotaGb: quotaGb > 0 ? quotaGb : null,
+      pct: quotaGb > 0 ? Math.min(100, Math.round((usedGb / quotaGb) * 100)) : 0,
+      key4: a.key_last4 || '',
+      url: a.status_token ? panelBaseUrl + '/client/' + a.status_token : ''
+    };
+  });
+
+  const createdKey = req.session.createdKey || null;
+  req.session.createdKey = null;
   const autoSheetId = req.session.sheetClientId || null;
   req.session.sheetClientId = null;
-  res.render('reseller/dashboard', {
-    reseller, stats, clients, deletedClients, activity, allowedProtocols, resellerTypes, serverTypes, resellerServer, autoSheetId,
-    surfeoAccounts: surfeoAccountsWithUsage, profiles, createdKey, panelBaseUrl,
+
+  res.render('reseller/home', {
+    reseller, stats, accounts, surfeo, maxSurfeo, expiringSoon,
+    server: typesLib.resellerServerTypes(reseller),
+    profiles: db.prepare('SELECT id, name, type FROM connection_profiles WHERE is_active = 1 ORDER BY name ASC').all(),
+    accountEnd: fmtDate(reseller.expiry_date),
+    createdKey, autoSheetId,
     error: req.query.error, success: req.query.success
   });
 });
@@ -308,8 +361,9 @@ router.post('/surfeo/create', (req, res) => {
 
   try {
     const { username, password, device_id, type, profile_id, expiry_date, quota_gb } = req.body;
-    if (!username || !device_id || !profile_id) {
-      throw new Error('Nom d\'utilisateur, ID appareil et profil sont requis.');
+    // device_id is optional: the first device that activates the key is bound to it
+    if (!username || !profile_id) {
+      throw new Error('Nom d\'utilisateur et profil sont requis.');
     }
 
     // Check Surfeo-only allocation & quota limits (completely independent of simple client quota)

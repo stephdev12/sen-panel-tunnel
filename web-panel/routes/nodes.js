@@ -19,10 +19,13 @@ router.get('/', (req, res) => {
   if (installFor) {
     const node = list.find((n) => n.id === installFor.id);
     const master = res.locals.panelBaseUrl;
+    const base = 'curl -fsSL https://raw.githubusercontent.com/stephdev12/sen-panel-tunnel/main/sen-node.sh | sudo bash -s -- '
+      + `--master ${master} --token ${installFor.token}`;
     installCmd = {
       node,
-      cmd: 'curl -fsSL https://raw.githubusercontent.com/stephdev12/sen-panel-tunnel/main/sen-node.sh | sudo bash -s -- '
-        + `--master ${master} --token ${installFor.token} --ws-path ${node ? node.ws_path : '/sen'}`
+      cmd: `${base} --ws-path ${node ? node.ws_path : '/sen'}`,
+      // Server already installed: only give the agent the new token (fixes "401 Unauthorized")
+      relink: `${base} --relink`
     };
   }
   res.render('admin/nodes', { nodes: list, installCmd, error: req.query.error, success: req.query.success });

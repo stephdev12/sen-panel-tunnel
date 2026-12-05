@@ -3,6 +3,7 @@
 # sen-node.sh - Transforme un VPS neuf en serveur de tunnel relié au panel maître
 #
 # Commande fournie par le panel (Admin > Serveurs > Ajouter) :
+# (agent en "401 Unauthorized" après un nouveau jeton : même commande + --relink)
 #   curl -fsSL https://raw.githubusercontent.com/stephdev12/sen-panel-tunnel/main/sen-node.sh \
 #     | sudo bash -s -- --master https://panel.exemple.com:2045 --token XXXX --ws-path /sen
 #
@@ -26,6 +27,7 @@ MASTER=""; TOKEN=""; WS_PATH="/sen"; INSECURE=0
 SKIP_UDP=0
 CONVERT=0
 IMPORT_ONLY=0
+RELINK=0
 
 while [[ $# -gt 0 ]]; do
     case "$1" in
@@ -36,6 +38,7 @@ while [[ $# -gt 0 ]]; do
         --skip-udp) SKIP_UDP=1; shift ;;
         --convert) CONVERT=1; shift ;;
         --import-only) IMPORT_ONLY=1; CONVERT=1; shift ;;
+        --relink) RELINK=1; CONVERT=1; shift ;;
         *) echo "Option inconnue : $1"; exit 1 ;;
     esac
 done
@@ -57,11 +60,15 @@ fi
 export DEBIAN_FRONTEND=noninteractive
 
 # -----------------------------------------------------------------------------
-info "1/9 Paquets"
-apt-get update -y >/dev/null 2>&1
-apt-get install -y git curl ca-certificates haproxy python3 openssl iptables psmisc procps \
-    cmake g++ make >/dev/null 2>&1 || { err "apt-get install a échoué"; exit 1; }
-ok "Paquets installés"
+if (( RELINK || IMPORT_ONLY )) && [[ -d "$INSTALL_DIR/.git" ]]; then
+    ok "1/9 Paquets déjà présents"
+else
+    info "1/9 Paquets"
+    apt-get update -y >/dev/null 2>&1
+    apt-get install -y git curl ca-certificates haproxy python3 openssl iptables psmisc procps \
+        cmake g++ make >/dev/null 2>&1 || { err "apt-get install a échoué"; exit 1; }
+    ok "Paquets installés"
+fi
 
 info "2/9 Code SEN PANEL"
 if [[ -d "$INSTALL_DIR/.git" ]]; then git -C "$INSTALL_DIR" pull -q; else git clone -q "$REPO_URL" "$INSTALL_DIR"; fi
@@ -92,9 +99,47 @@ send_import() {
     err "Import refusé par le maître. Détail : $(cat /tmp/sen-import.json 2>/dev/null)"
     return 1
 }
+# Agent: config (master URL + CURRENT token), service, first exchange.
+setup_agent() {
+    install -m 755 "$INSTALL_DIR/agent/sen-agent.py" /usr/local/bin/sen-agent
+    cat > /etc/novaxtunnel/agent.conf <<EOF
+MASTER_URL="$MASTER"
+NODE_TOKEN="$TOKEN"
+INSECURE="$INSECURE"
+EOF
+    chmod 600 /etc/novaxtunnel/agent.conf
+    cat > /etc/systemd/system/sen-agent.service <<'EOF'
+[Unit]
+Description=SEN PANEL agent (synchronisation avec le panel maître)
+After=network-online.target
+StartLimitIntervalSec=0
+
+[Service]
+ExecStart=/usr/bin/python3 /usr/local/bin/sen-agent
+Restart=always
+RestartSec=10
+
+[Install]
+WantedBy=multi-user.target
+EOF
+    systemctl daemon-reload
+    if /usr/bin/python3 /usr/local/bin/sen-agent --once; then ok "Échange avec le maître réussi"; else warn "Premier échange en échec (journalctl -u sen-agent -n 20)"; fi
+    systemctl enable --now sen-agent >/dev/null 2>&1
+    systemctl restart sen-agent
+}
+
+if (( RELINK )); then
+    info "Re-liaison : le nouveau jeton est enregistré dans l'agent"
+    setup_agent
+    ok "Agent relié au maître. Il apparaît en ligne dans Admin > Serveurs d'ici 30 s."
+    exit 0
+fi
 if (( IMPORT_ONLY )); then
     info "Import seul des données de l'ancien panel"
-    send_import; exit $?
+    send_import; rc=$?
+    # The token used here may be new: the agent must use it too, or it gets 401.
+    setup_agent
+    exit $rc
 fi
 
 # -----------------------------------------------------------------------------
@@ -194,31 +239,7 @@ if (( CONVERT )); then
 fi
 
 info "9/9 Agent de synchronisation avec le maître"
-install -m 755 "$INSTALL_DIR/agent/sen-agent.py" /usr/local/bin/sen-agent
-cat > /etc/novaxtunnel/agent.conf <<EOF
-MASTER_URL="$MASTER"
-NODE_TOKEN="$TOKEN"
-INSECURE="$INSECURE"
-EOF
-chmod 600 /etc/novaxtunnel/agent.conf
-cat > /etc/systemd/system/sen-agent.service <<'EOF'
-[Unit]
-Description=SEN PANEL agent (synchronisation avec le panel maître)
-After=network-online.target
-StartLimitIntervalSec=0
-
-[Service]
-ExecStart=/usr/bin/python3 /usr/local/bin/sen-agent
-Restart=always
-RestartSec=10
-
-[Install]
-WantedBy=multi-user.target
-EOF
-systemctl daemon-reload
-/usr/bin/python3 /usr/local/bin/sen-agent --once && ok "Premier échange avec le maître réussi"
-systemctl enable --now sen-agent >/dev/null 2>&1
-systemctl restart sen-agent
+setup_agent
 
 # Every night the agent is refreshed from the repository.
 cat > /etc/cron.d/sen-node-update <<EOF
