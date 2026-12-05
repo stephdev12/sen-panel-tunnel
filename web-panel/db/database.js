@@ -342,6 +342,7 @@ CREATE TABLE IF NOT EXISTS reseller_alt_passwords (
 `);
 try { db.exec('ALTER TABLE clients ADD COLUMN type_id INTEGER'); } catch {}
 try { db.exec('ALTER TABLE clients ADD COLUMN usage_bytes INTEGER NOT NULL DEFAULT 0'); } catch {}
+try { db.exec('ALTER TABLE nodes ADD COLUMN usage_db INTEGER NOT NULL DEFAULT 0'); } catch {}
 try { db.exec('ALTER TABLE clients ADD COLUMN online INTEGER NOT NULL DEFAULT 0'); } catch {}
 try { db.exec("ALTER TABLE resellers ADD COLUMN allowed_types TEXT NOT NULL DEFAULT '[]'"); } catch {}
 try { db.exec('CREATE INDEX IF NOT EXISTS idx_clients_node ON clients(node_id)'); } catch {}

@@ -120,3 +120,21 @@
 .rs-actions .rs-btn { width: 100%; }
 .rs-devices { font-family: var(--font-mono); font-size: 12.5px; color: var(--muted); }
 .rs .alert.flash { margin-bottom: 12px; }
+
+/* Admin pages: same cards, inside the sidebar layout */
+.adm .rs-hero { margin-top: 0; }
+.adm-title { font-size: 17px; font-weight: 800; margin: 22px 0 10px; }
+.adm-stats { grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); }
+.adm-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(290px, 1fr)); gap: 10px; }
+.adm-grid .rs-acc { margin: 0; }
+.adm-grid > .rs-empty { grid-column: 1 / -1; }
+.adm-name { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.adm-name a { color: var(--text); text-decoration: none; }
+.adm-check { display: none; width: 18px; height: 18px; accent-color: var(--accent); flex: none; }
+.adm-bulk-on .adm-check { display: inline-block; }
+.adm-bulk select { padding: 10px 12px; border-radius: 12px; background: var(--surface-alt); color: var(--text); border: 1px solid var(--border); font: inherit; }
+.adm-alert { color: var(--text); text-decoration: none; }
+.adm-alert svg { width: 16px; height: 16px; color: var(--dim); flex: none; }
+.adm-alert.crit span, .adm-alert.danger span { color: var(--danger); }
+.adm-alert.warn span, .adm-alert.warning span { color: var(--warning); }
+a.rs-btn { text-decoration: none; }

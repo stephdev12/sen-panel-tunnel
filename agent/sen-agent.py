@@ -32,7 +32,7 @@ XRAY_CFG = '/usr/local/etc/xray/config.json'
 XRAY_SETTINGS = '/etc/novaxtunnel/xray.conf'
 GROUP = 'ffusers'
 INTERVAL = 30
-VERSION = '1.0.0'
+VERSION = '1.1.0'
 USER_RE = re.compile(r'^[a-zA-Z][a-zA-Z0-9_-]{2,31}$')
 TAG_VLESS, TAG_TROJAN = 'vless-ws', 'trojan-ws'
 
@@ -180,10 +180,6 @@ def apply_ssh(state, wanted):
 
     # Accounts the master no longer wants here (deleted or migrated away)
     for u in [x for x, k in managed.items() if k == 'ssh' and x not in wanted]:
-        final = read_usage(u)
-        last = state['last_usage'].get(u)
-        if last is not None and final > last:
-            state['pending'][u] = state['pending'].get(u, 0) + final - last
         run(['pkill', '-KILL', '-u', u])
         run(['userdel', '-r', u])
         for f in [usage_file(u)]:
@@ -234,19 +230,57 @@ def online_sessions(users):
     return counts
 
 
+def read_wchar(pid):
+    try:
+        with open(f'/proc/{pid}/io') as f:
+            for line in f:
+                if line.startswith('wchar:'):
+                    return int(line.split()[1])
+    except (OSError, ValueError, IndexError):
+        pass
+    return None
+
+
 def collect_ssh_usage(state):
+    """Bytes moved by each SSH session, read from its sshd process (/proc/<pid>/io wchar:
+    client download + upload, the same measure the limiter uses). Counted here so the
+    reports do not depend on the limiter running, or on its version, on this server."""
+    by_uid = {}
     for u, kind in state['managed'].items():
         if kind != 'ssh':
             continue
-        cur = read_usage(u)
-        last = state['last_usage'].get(u)
-        if last is None:
-            state['last_usage'][u] = cur
+        try:
+            by_uid[pwd.getpwnam(u).pw_uid] = u
+        except KeyError:
+            pass
+    r = run(['ps', '-C', 'sshd,sshd-session', '-o', 'pid=,uid='])
+    if r is None:
+        return
+    io = state.setdefault('io', {})
+    baseline = not state.get('io_ready')  # first run: sessions already open are not re-counted
+    seen = set()
+    for line in r.stdout.splitlines():
+        parts = line.split()
+        if len(parts) != 2 or not parts[0].isdigit() or not parts[1].isdigit():
             continue
-        delta = cur - last if cur >= last else cur  # counter reset on the node
+        u = by_uid.get(int(parts[1]))
+        if not u:
+            continue  # root-owned privsep monitor, or an account not managed here
+        w = read_wchar(parts[0])
+        if w is None:
+            continue
+        seen.add(parts[0])
+        prev = io.get(parts[0])
+        if prev is None or prev[0] != u:
+            delta = 0 if baseline else w  # new session: everything since it started
+        else:
+            delta = w - prev[1] if w >= prev[1] else w
+        io[parts[0]] = [u, w]
         if delta > 0:
             state['pending'][u] = state['pending'].get(u, 0) + delta
-        state['last_usage'][u] = cur
+    for pid in [k for k in io if k not in seen]:
+        io.pop(pid, None)
+    state['io_ready'] = True
 
 
 # ---------------------------------------------------------------- V2Ray (Xray)

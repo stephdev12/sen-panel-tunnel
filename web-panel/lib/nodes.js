@@ -150,6 +150,30 @@ function ensureLocalNode() {
     writeLocalAgentConf(regenerateToken(local.id));
   }
 
+  // One-time switch of this server's accounts to database usage (fed by the local agent):
+  // keep whichever counter is higher, and copy the last 14 days of history.
+  if (!local.usage_db) {
+    const usage = require('./usage');
+    const up = db.prepare('UPDATE clients SET usage_bytes = MAX(usage_bytes, ?) WHERE id = ?');
+    const upApp = db.prepare('UPDATE app_accounts SET usage_bytes = MAX(usage_bytes, ?) WHERE id = ?');
+    const day = db.prepare(`INSERT INTO usage_daily (owner_kind, owner_id, day, bytes) VALUES (?, ?, ?, ?)
+      ON CONFLICT(owner_kind, owner_id, day) DO UPDATE SET bytes = MAX(bytes, excluded.bytes)`);
+    db.transaction(() => {
+      const copy = (kind, row, name) => {
+        for (const d of usage.last14(kind, { ...row, node_id: null, identifier: name, username: name })) {
+          if (d.bytes > 0) day.run(kind, row.id, d.date, d.bytes);
+        }
+      };
+      for (const c of db.prepare('SELECT id, identifier FROM clients WHERE node_id = ? AND deleted = 0').all(local.id)) {
+        up.run(readUsageFile(c.identifier), c.id); copy('client', c, c.identifier);
+      }
+      for (const a of db.prepare('SELECT id, username FROM app_accounts WHERE node_id = ?').all(local.id)) {
+        upApp.run(readUsageFile(a.username), a.id); copy('app', a, a.username);
+      }
+      db.prepare('UPDATE nodes SET usage_db = 1 WHERE id = ?').run(local.id);
+    })();
+  }
+
   // Attach legacy clients (created before the multi-server model) to this server.
   const legacy = db.prepare("SELECT * FROM clients WHERE node_id IS NULL AND deleted = 0 AND type IN ('ssh','xray')").all();
   if (legacy.length) {

@@ -1,4 +1,4 @@
-<%- include('../partials/head', { title: reseller.username + ' — SEN PANEL TUNNEL' }) %>
+<%- include('../partials/head', { title: reseller.username + ' — SEN PANEL TUNNEL', extraCss: '/css/reseller.css?v=2' }) %>
 <div class="shell">
   <%- include('../partials/sidebar', { role: 'admin', pageTitle: reseller.username }) %>
 <%
@@ -32,34 +32,24 @@
       </div>
     </div>
 
-    <div class="kpi-grid">
-      <div class="kpi">
-        <div class="kpi-top"><span class="kpi-label"><%= t('reseller_dash.stat.online_users') %></span><span class="kpi-icon green"><i data-lucide="radio"></i></span></div>
-        <div class="kpi-value"><%= stats.onlineClientCount %> <small>/ <%= reseller.max_users %></small></div>
-        <div class="kpi-foot"><span>Allouées</span><b><%= stats.allocatedConnections %> / <%= reseller.max_users %></b></div>
-      </div>
-      <div class="kpi">
-        <div class="kpi-top"><span class="kpi-label">Quota clients</span><span class="kpi-icon amber"><i data-lucide="database"></i></span></div>
-        <div class="kpi-value" style="font-size:20px;"><%= fmtData(stats.consumedTotalGb) %> <small>/ <%= reseller.data_quota_gb == null ? '∞' : fmtData(reseller.data_quota_gb) %></small></div>
-        <% if (simplePct != null) { %><div class="progress <%= lvl(simplePct) %>"><span style="width:<%= simplePct %>%"></span></div><% } %>
-        <form method="POST" action="/admin/resellers/<%= reseller.id %>/reset-quota" data-confirm="<%= t('detail.reset_quota_confirm') %>">
-          <button class="link-btn" type="submit"><i data-lucide="rotate-ccw"></i> <%= t('detail.btn.reset_quota') %></button>
+    <div class="rs-stats adm-stats">
+      <div class="rs-stat ok"><div class="k">Clients actifs</div><div class="v"><%= stats.activeClientCount %></div><div class="u"><%= stats.lockedClientCount %> bloqué(s)</div></div>
+      <div class="rs-stat"><div class="k">En ligne</div><div class="v"><%= stats.onlineClientCount %></div><div class="u">alloués <%= stats.allocatedConnections %> / <%= reseller.max_users %></div></div>
+      <div class="rs-stat">
+        <div class="k">Data clients</div><div class="v" style="font-size:20px;"><%= fmtData(stats.consumedTotalGb) %></div>
+        <div class="u">sur <%= reseller.data_quota_gb == null ? '∞' : fmtData(reseller.data_quota_gb) %></div>
+        <% if (simplePct != null) { %><div class="rs-bar <%= lvl(simplePct) %>" style="margin-top:8px;"><span style="width:<%= simplePct %>%"></span></div><% } %>
+        <form method="POST" action="/admin/resellers/<%= reseller.id %>/reset-quota" data-confirm="<%= t('detail.reset_quota_confirm') %>" style="margin-top:8px;">
+          <button class="link-btn" type="submit"><i data-lucide="rotate-ccw"></i> Remettre à zéro</button>
         </form>
       </div>
-      <div class="kpi">
-        <div class="kpi-top"><span class="kpi-label">Quota Surfeo</span><span class="kpi-icon blue"><i data-lucide="smartphone"></i></span></div>
-        <div class="kpi-value" style="font-size:20px;"><%= fmtData(stats.surfeoConsumedTotalGb || 0) %> <small>/ <%= reseller.surfeo_quota_gb == null ? '∞' : fmtData(reseller.surfeo_quota_gb) %></small></div>
-        <% if (surfeoPct != null) { %><div class="progress <%= lvl(surfeoPct) %>"><span style="width:<%= surfeoPct %>%"></span></div><% } %>
-        <div class="kpi-foot"><span>Comptes <b><%= stats.surfeoAccountCount || 0 %> / <%= maxSurfeo %></b></span>
-          <form method="POST" action="/admin/resellers/<%= reseller.id %>/reset-surfeo-quota" data-confirm="Remettre à zéro le compteur Surfeo de ce revendeur ?">
-            <button class="link-btn" type="submit"><i data-lucide="rotate-ccw"></i> Reset</button>
-          </form>
-        </div>
-      </div>
-      <div class="kpi">
-        <div class="kpi-top"><span class="kpi-label">Clients</span><span class="kpi-icon"><i data-lucide="contact"></i></span></div>
-        <div class="kpi-value"><%= stats.activeClientCount %></div>
-        <div class="kpi-foot"><span>Bloqués <b><%= stats.lockedClientCount %></b></span><span>Supprimés <b><%= fmtData(stats.consumedByDeletedGb) %></b></span></div>
+      <div class="rs-stat">
+        <div class="k">Surfeo</div><div class="v" style="font-size:20px;"><%= fmtData(stats.surfeoConsumedTotalGb || 0) %></div>
+        <div class="u"><%= stats.surfeoAccountCount || 0 %> / <%= maxSurfeo %> comptes · sur <%= reseller.surfeo_quota_gb == null ? '∞' : fmtData(reseller.surfeo_quota_gb) %></div>
+        <% if (surfeoPct != null) { %><div class="rs-bar <%= lvl(surfeoPct) %>" style="margin-top:8px;"><span style="width:<%= surfeoPct %>%"></span></div><% } %>
+        <form method="POST" action="/admin/resellers/<%= reseller.id %>/reset-surfeo-quota" data-confirm="Remettre à zéro le compteur Surfeo de ce revendeur ?" style="margin-top:8px;">
+          <button class="link-btn" type="submit"><i data-lucide="rotate-ccw"></i> Remettre à zéro</button>
+        </form>
       </div>
     </div>
 

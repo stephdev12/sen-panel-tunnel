@@ -1,8 +1,10 @@
 // One place to read consumption, whichever server an account lives on.
 //
-// Accounts on a tunnel node (clients.node_id / app_accounts.node_id set) have their usage
-// in the database (usage_bytes, and usage_daily filled by the agents' reports).
-// Legacy accounts still on the master read the local /etc/novaxtunnel/bandwidth/*.usage files.
+// Every account attached to a server (clients.node_id / app_accounts.node_id set, the
+// master's own "Serveur principal" included) has its usage in the database: usage_bytes
+// and usage_daily, filled every 30 s by that server's sen-agent, which counts the bytes
+// itself. Only accounts with no server (old local Surfeo accounts, ZiVPN) read the local
+// /etc/novaxtunnel/bandwidth/*.usage files written by the limiter.
 const fs = require('fs');
 const path = require('path');
 const config = require('../config');
@@ -18,8 +20,8 @@ function localNodeId() {
   return _localId;
 }
 
-/** An account is "local" (live files) when it has no node, or sits on this master's node. */
-function isLocal(nodeId) { return !nodeId || nodeId === localNodeId(); }
+/** An account reads the local limiter files only when it is attached to no server. */
+function isLocal(nodeId) { return !nodeId; }
 
 function localTotal(username) {
   try {

@@ -205,6 +205,9 @@ function addUsage(name, bytes) {
 let collecting = false;
 function collectStats() {
   if (collecting || !isInstalled()) return;
+  // With the local sen-agent running, IT reads (and resets) the Xray counters and reports
+  // them to the database; reading them here too would split the bytes between the two.
+  if (fs.existsSync('/etc/novaxtunnel/agent.conf')) return;
   collecting = true;
   const s = getSettings();
   execFile(XRAY_BIN, ['api', 'statsquery', `--server=127.0.0.1:${s.apiPort}`, '-pattern', 'user>>>', '-reset'],

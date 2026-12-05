@@ -1,148 +1,204 @@
-<%- include('../partials/head', { title: 'Mes revendeurs — SEN PANEL TUNNEL' }) %>
-<div class="shell">
-  <%- include('../partials/sidebar', { role: 'reseller', pageTitle: 'Mes revendeurs' }) %>
+<%- include('../partials/head', { title: 'SEN PANEL', extraCss: '/css/reseller.css?v=2' }) %>
 <%
-  const lvl = (pct) => pct >= 90 ? 'crit' : (pct >= 75 ? 'warn' : '');
+  const gb = (v) => { v = Number(v) || 0; return v >= 1 ? v.toFixed(2) + ' Go' : Math.round(v * 1024) + ' Mo'; };
+  const lvl = (p) => p >= 90 ? 'crit' : (p >= 75 ? 'warn' : '');
   const envPct = sub.data_quota_gb ? Math.min(100, Math.round((st.consumedTotalGb / sub.data_quota_gb) * 100)) : null;
   const activeNodes = nodes.filter((n) => n.status === 'active');
+  const canAdd = !(sub.child_limit > 0 && st.childCount >= sub.child_limit) && sub.status === 'active';
+  const nodeName = (id) => { const n = nodes.find((x) => x.id === id); return n ? n.name : '—'; };
+  const nLocked = st.children.filter((r) => r.status !== 'active').length;
+  const subEnd = sub.expiry_date ? String(sub.expiry_date).slice(0, 10).split('-').reverse().join('/') : 'Jamais';
 %>
-  <main class="main" data-autorefresh="60">
-    <div class="page-header">
-      <div>
-        <h1>Mes revendeurs</h1>
-        <p class="page-sub muted">Créez et gérez vos revendeurs. Leur consommation est déduite de votre enveloppe.</p>
-      </div>
-      <div class="header-actions">
-        <button class="btn desktop-only" data-open="dlg-new-sub-reseller"><i data-lucide="user-plus"></i> Nouveau revendeur</button>
-      </div>
+<div class="rs">
+  <header class="rs-top">
+    <div class="rs-brand"><span class="rs-logo">S</span>SEN PANEL</div>
+    <form method="POST" action="/logout" data-confirm="Se déconnecter ?" style="margin:0;">
+      <button class="rs-iconbtn" type="submit" aria-label="Déconnexion" title="Déconnexion"><i data-lucide="log-out"></i></button>
+    </form>
+  </header>
+
+  <%- include('../partials/flash') %>
+
+  <!-- ============================== TABLEAU ============================== -->
+  <section class="rs-view" id="v-home" data-autorefresh="60">
+    <div class="rs-hero">
+      <div><h1>Tableau de bord</h1><p>Sous-admin · <%= sub.username %></p></div>
+      <% if (canAdd) { %><button class="rs-btn" type="button" data-open="dlg-new"><i data-lucide="plus"></i> Revendeur</button><% } %>
     </div>
 
-    <div class="kpi-grid">
-      <div class="kpi">
-        <div class="kpi-top"><span class="kpi-label">Revendeurs</span><span class="kpi-icon blue"><i data-lucide="users"></i></span></div>
-        <div class="kpi-value"><%= st.activeChildren %> <small>/ <%= st.childCount %></small></div>
-        <div class="kpi-foot"><span>actifs</span><% if (sub.child_limit > 0) { %><span>max <%= sub.child_limit %></span><% } %></div>
-      </div>
-      <div class="kpi">
-        <div class="kpi-top"><span class="kpi-label">Mon enveloppe</span><span class="kpi-icon amber"><i data-lucide="database"></i></span></div>
-        <div class="kpi-value" style="font-size:20px;"><%= fmtData(st.consumedTotalGb) %> <small>/ <%= sub.data_quota_gb != null ? fmtData(sub.data_quota_gb) : '∞' %></small></div>
-        <% if (envPct != null) { %><div class="progress <%= lvl(envPct) %>"><span style="width:<%= envPct %>%"></span></div>
-          <div class="kpi-foot"><span>Restant</span><b><%= fmtData(st.remainingGb) %></b></div><% } %>
-      </div>
-      <div class="kpi">
-        <div class="kpi-top"><span class="kpi-label">Clients</span><span class="kpi-icon"><i data-lucide="contact"></i></span></div>
-        <div class="kpi-value"><%= st.clientTotal %></div>
-        <div class="kpi-foot"><span>En ligne</span><b><%= st.onlineTotal %></b></div>
-      </div>
+    <div class="rs-stats">
+      <div class="rs-stat ok"><div class="k">Revendeurs actifs</div><div class="v"><%= st.activeChildren %></div><div class="u">sur <%= st.childCount %><%= sub.child_limit > 0 ? ' · max ' + sub.child_limit : '' %></div></div>
+      <div class="rs-stat"><div class="k">Clients</div><div class="v"><%= st.clientTotal %></div><div class="u">au total</div></div>
+      <div class="rs-stat"><div class="k">En ligne</div><div class="v"><%= st.onlineTotal %></div><div class="u">appareils</div></div>
+      <div class="rs-stat"><div class="k">Data consommée</div><div class="v" style="font-size:22px;"><%= gb(st.consumedTotalGb) %></div><div class="u">au total</div></div>
     </div>
 
-    <div class="toolbar">
-      <label class="search" style="margin:0;">
-        <i data-lucide="search"></i>
-        <input type="text" placeholder="Rechercher un revendeur…" data-search-for="sub-list" aria-label="Rechercher">
-      </label>
+    <div class="rs-card">
+      <h2>Mon enveloppe</h2>
+      <div class="rs-limit">
+        <div class="rs-row"><span class="k">Data</span><span class="v"><%= gb(st.consumedTotalGb) %> <small>/ <%= sub.data_quota_gb != null ? gb(sub.data_quota_gb) : 'illimité' %></small></span></div>
+        <% if (envPct != null) { %><div class="rs-bar <%= lvl(envPct) %>"><span style="width:<%= envPct %>%"></span></div><% } %>
+      </div>
+      <% if (sub.data_quota_gb != null) { %><div class="rs-row"><span class="k">Restant à répartir</span><span class="v"><%= gb(st.remainingGb) %></span></div><% } %>
+      <div class="rs-row"><span class="k">Revendeurs</span><span class="v"><%= st.childCount %> <small>/ <%= sub.child_limit > 0 ? sub.child_limit : '∞' %></small></span></div>
+      <div class="rs-row"><span class="k">Fin de mon accès</span><span class="v"><%= subEnd %></span></div>
+    </div>
+  </section>
+
+  <!-- ============================== REVENDEURS ============================== -->
+  <section class="rs-view" id="v-accounts">
+    <div class="rs-tools">
+      <label class="rs-search"><i data-lucide="search"></i><input type="search" placeholder="Rechercher un revendeur" data-search-for="sub-list" aria-label="Rechercher"></label>
+      <% if (canAdd) { %><button class="rs-btn" type="button" data-open="dlg-new" aria-label="Nouveau revendeur"><i data-lucide="plus"></i></button><% } %>
+    </div>
+    <div class="chips rs-chips" data-filter-for="sub-list">
+      <button type="button" class="chip active" data-filter="all">Tous · <%= st.childCount %></button>
+      <button type="button" class="chip" data-filter="active">Actifs · <%= st.activeChildren %></button>
+      <button type="button" class="chip" data-filter="locked">Bloqués · <%= nLocked %></button>
     </div>
 
     <% if (!st.children.length) { %>
-      <div class="list-empty"><i data-lucide="users"></i><div>Aucun revendeur pour le moment.</div>
-        <button class="btn" style="margin-top:12px;" data-open="dlg-new-sub-reseller"><i data-lucide="user-plus"></i> Créer un revendeur</button>
-      </div>
+      <div class="rs-empty"><i data-lucide="users"></i><div>Aucun revendeur pour le moment.</div></div>
     <% } else { %>
-    <div class="data-list" id="sub-list" data-list>
-      <% st.children.forEach(r => { const rp = r.data_quota_gb ? Math.min(100, Math.round((r.stats.consumedTotalGb / r.data_quota_gb) * 100)) : null; %>
-      <article class="item" data-search="<%= r.username %>">
-        <div class="item-row">
-          <div>
-            <div class="item-title">
-              <span class="name"><%= r.username %></span>
-              <span class="pill <%= r.status === 'active' ? 'active' : 'danger' %>"><%= r.status === 'active' ? 'Actif' : 'Verrouillé' %></span>
-            </div>
-            <div class="item-sub"><span><i data-lucide="contact"></i><%= r.stats.activeClientCount %> clients</span><span><i data-lucide="calendar"></i><%= r.expiry_date || 'jamais' %></span></div>
-          </div>
-          <div class="item-actions">
-            <button type="button" class="icon-btn" data-expand="manage" title="Gérer"><i data-lucide="settings-2"></i></button>
-          </div>
-          <div class="item-metrics">
-            <div class="metric">
-              <div class="metric-label">En ligne</div>
-              <div class="metric-value"><span class="online-dot <%= r.stats.onlineClientCount ? 'on' : '' %>"></span> <%= r.stats.onlineClientCount %> <span class="dim">/ <%= r.max_users %></span></div>
-            </div>
-            <div class="metric">
-              <div class="metric-label">Quota</div>
-              <div class="metric-value"><%= fmtData(r.stats.consumedTotalGb) %> <span class="dim">/ <%= r.data_quota_gb != null ? fmtData(r.data_quota_gb) : '∞' %></span></div>
-              <% if (rp != null) { %><div class="progress <%= lvl(rp) %>"><span style="width:<%= rp %>%"></span></div><% } %>
-            </div>
-          </div>
+    <div id="sub-list" data-list>
+      <% st.children.forEach((r) => {
+           const rp = r.data_quota_gb ? Math.min(100, Math.round((r.stats.consumedTotalGb / r.data_quota_gb) * 100)) : null;
+           const on = r.status === 'active';
+           const m = { id: r.id, name: r.username, active: on, max_users: r.max_users, quota: r.data_quota_gb, expiry: (r.expiry_date || '').slice(0, 10), node_id: r.node_id };
+      %>
+      <article class="rs-acc" data-search="<%= r.username %>" data-tags="<%= on ? 'active' : 'locked' %>">
+        <div class="rs-acc-head">
+          <span class="rs-acc-name"><%= r.username %></span>
+          <span class="rs-pill <%= on ? 'active' : 'locked' %>"><%= on ? 'Actif' : 'Bloqué' %></span>
         </div>
-        <div class="item-details">
-          <div data-panel="manage">
-            <form method="POST" action="/reseller/sub/resellers/<%= r.id %>/edit">
-              <div class="form-grid three">
-                <div class="field"><label>Comptes max</label><input type="number" name="max_users" min="1" value="<%= r.max_users %>"></div>
-                <div class="field"><label>Quota (Go)</label><input type="number" step="0.1" min="0" name="data_quota_gb" value="<%= r.data_quota_gb != null ? r.data_quota_gb : '' %>" <%= sub.data_quota_gb != null ? 'required' : '' %>></div>
-                <div class="field"><label>Expiration</label><input type="date" name="expiry_date" value="<%= (r.expiry_date || '').slice(0,10) %>"></div>
-              </div>
-              <div class="form-grid two" style="margin-top:10px;">
-                <div class="field"><label>Serveur</label>
-                  <select name="node_id">
-                    <% nodes.forEach(n => { %><option value="<%= n.id %>" <%= r.node_id === n.id ? 'selected' : '' %> <%= (n.status !== 'active' && r.node_id !== n.id) ? 'disabled' : '' %>><%= n.name %></option><% }) %>
-                  </select>
-                </div>
-                <div class="field"><label>Nouveau mot de passe (optionnel)</label><input type="text" name="new_password" autocomplete="off"></div>
-              </div>
-              <div class="details-actions"><button class="btn small" type="submit"><i data-lucide="save"></i> Enregistrer</button></div>
-            </form>
-            <div class="details-actions">
-              <a class="btn small subtle" href="/admin/resellers/<%= r.id %>" style="display:none;"></a>
-              <form method="POST" action="/reseller/sub/resellers/<%= r.id %>/toggle-lock" class="inline">
-                <button class="btn small <%= r.status === 'active' ? 'warning' : 'subtle' %>" type="submit"><i data-lucide="<%= r.status === 'active' ? 'lock' : 'unlock' %>"></i> <%= r.status === 'active' ? 'Verrouiller' : 'Déverrouiller' %></button>
-              </form>
-              <form method="POST" action="/reseller/sub/resellers/<%= r.id %>/delete" class="inline" data-confirm="Supprimer le revendeur « <%= r.username %> » et tous ses clients ?">
-                <button class="btn small danger" type="submit"><i data-lucide="trash-2"></i> Supprimer</button>
-              </form>
-            </div>
-          </div>
+        <div class="rs-acc-type">Serveur : <%= nodeName(r.node_id) %></div>
+        <div class="rs-row"><span class="k">Clients</span><span class="v"><%= r.stats.activeClientCount %></span></div>
+        <div class="rs-row"><span class="k">Appareils</span><span class="v"><span class="rs-dot <%= r.stats.onlineClientCount ? 'on' : '' %>"></span><%= r.stats.onlineClientCount %> <small>/ <%= r.max_users %></small></span></div>
+        <div class="rs-data">
+          <div class="rs-row"><span class="k">Data</span><span class="v"><%= gb(r.stats.consumedTotalGb) %> <small>/ <%= r.data_quota_gb != null ? gb(r.data_quota_gb) : '∞' %></small></span></div>
+          <% if (rp != null) { %><div class="rs-bar <%= lvl(rp) %>"><span style="width:<%= rp %>%"></span></div><% } %>
+        </div>
+        <div class="rs-row"><span class="k">Fin</span><span class="v"><%= r.expiry_date ? String(r.expiry_date).slice(0, 10).split('-').reverse().join('/') : 'Jamais' %></span></div>
+        <div class="rs-acc-foot" style="grid-template-columns:1fr;">
+          <button class="rs-btn sm" type="button" data-manage='<%= JSON.stringify(m) %>'><i data-lucide="settings-2"></i> Gérer</button>
         </div>
       </article>
       <% }) %>
-      <div class="list-empty no-match" data-empty-for="sub-list">Aucun revendeur ne correspond.</div>
+      <div class="rs-empty" data-empty-for="sub-list" style="display:none;">Aucun revendeur ne correspond.</div>
     </div>
     <% } %>
+  </section>
 
-    <button class="fab" data-open="dlg-new-sub-reseller" aria-label="Nouveau revendeur"><i data-lucide="user-plus"></i></button>
-  </main>
+  <!-- ============================== MON COMPTE ============================== -->
+  <section class="rs-view" id="v-me">
+    <div class="rs-hero"><div><h1>Mon compte</h1></div></div>
+    <div class="rs-card rs-me">
+      <div class="rs-avatar"><%= sub.username.charAt(0).toUpperCase() %></div>
+      <div><b><%= sub.username %></b><span>Sous-admin · accès jusqu'au <%= subEnd %></span></div>
+    </div>
+    <div class="rs-card">
+      <h2>Changer mon mot de passe</h2>
+      <form method="POST" action="/reseller/change-password">
+        <div class="field"><input type="password" name="new_password" required minlength="6" autocomplete="new-password" placeholder="Nouveau mot de passe (6 caractères min.)"></div>
+        <button class="rs-btn block" type="submit" style="margin-top:10px;">Enregistrer</button>
+      </form>
+    </div>
+    <form method="POST" action="/logout" data-confirm="Se déconnecter ?">
+      <button class="rs-btn red block" type="submit"><i data-lucide="log-out"></i> Se déconnecter</button>
+    </form>
+  </section>
+
+  <nav class="rs-nav">
+    <button type="button" data-view="v-home"><i data-lucide="layout-dashboard"></i>Tableau</button>
+    <button type="button" data-view="v-accounts"><i data-lucide="users"></i>Revendeurs</button>
+    <button type="button" data-view="v-me"><i data-lucide="user"></i>Mon</button>
+  </nav>
 </div>
 
-<dialog class="sheet" id="dlg-new-sub-reseller">
+<% if (canAdd) { %>
+<dialog class="sheet" id="dlg-new">
   <div class="sheet-body">
     <div class="sheet-grip"></div>
-    <div class="sheet-head">
-      <h3><i data-lucide="user-plus"></i> Nouveau revendeur</h3>
-      <button type="button" class="icon-btn" data-close aria-label="Fermer"><i data-lucide="x"></i></button>
-    </div>
+    <div class="sheet-head"><h3>Nouveau revendeur</h3><button type="button" class="icon-btn" data-close aria-label="Fermer"><i data-lucide="x"></i></button></div>
     <form method="POST" action="/reseller/sub/resellers">
       <div class="form-grid two">
-        <div class="field"><label>Nom d'utilisateur</label><input type="text" name="username" required autocomplete="off" placeholder="ex: revendeur01"></div>
+        <div class="field"><label>Nom</label><input type="text" name="username" required autocomplete="off" autocapitalize="none" placeholder="ex: revendeur01"></div>
         <div class="field"><label>Mot de passe</label><input type="text" name="password" required autocomplete="off"></div>
-      </div>
-      <div class="form-grid three" style="margin-top:12px;">
-        <div class="field"><label>Comptes max</label><input type="number" name="max_users" value="10" min="1"></div>
-        <div class="field"><label>Quota (Go)<% if (sub.data_quota_gb != null) { %> <span class="dim">· reste <%= fmtData(st.remainingGb) %></span><% } %></label><input type="number" step="0.1" min="0" name="data_quota_gb" <%= sub.data_quota_gb != null ? 'required' : '' %> placeholder="<%= sub.data_quota_gb != null ? 'ex: 50' : 'vide = illimité' %>"></div>
-        <div class="field"><label>Expiration</label><input type="date" name="expiry_date"></div>
-      </div>
-      <div class="field" style="margin-top:12px;">
-        <label>Serveur</label>
-        <select name="node_id" required>
-          <option value="">— choisir —</option>
-          <% activeNodes.forEach(n => { %><option value="<%= n.id %>" <%= sub.node_id === n.id ? 'selected' : '' %>><%= n.name %></option><% }) %>
-        </select>
+        <div class="field"><label>Appareils max</label><input type="number" name="max_users" value="10" min="1"></div>
+        <div class="field"><label>Data (Go)</label><input type="number" step="0.1" min="0" name="data_quota_gb" <%= sub.data_quota_gb != null ? 'required' : '' %> placeholder="<%= sub.data_quota_gb != null ? 'reste ' + gb(st.remainingGb) : 'vide = illimité' %>"></div>
+        <div class="field"><label>Fin</label><input type="date" name="expiry_date"></div>
+        <div class="field"><label>Serveur</label>
+          <select name="node_id" required>
+            <% activeNodes.forEach((n) => { %><option value="<%= n.id %>" <%= sub.node_id === n.id ? 'selected' : '' %>><%= n.name %></option><% }) %>
+          </select>
+        </div>
       </div>
       <div class="sheet-foot">
         <button type="button" class="btn subtle" data-close>Annuler</button>
-        <button class="btn" type="submit"><i data-lucide="check"></i> Créer le revendeur</button>
+        <button class="btn" type="submit">Créer</button>
       </div>
     </form>
   </div>
 </dialog>
+<% } %>
+
+<dialog class="sheet" id="dlg-manage">
+  <div class="sheet-body">
+    <div class="sheet-grip"></div>
+    <div class="sheet-head"><h3 id="m-title">Gérer</h3><button type="button" class="icon-btn" data-close aria-label="Fermer"><i data-lucide="x"></i></button></div>
+    <form method="POST" id="m-edit">
+      <div class="form-grid two">
+        <div class="field"><label>Appareils max</label><input type="number" name="max_users" min="1" id="m-max"></div>
+        <div class="field"><label>Data (Go)</label><input type="number" step="0.1" min="0" name="data_quota_gb" id="m-quota" <%= sub.data_quota_gb != null ? 'required' : '' %> placeholder="vide = illimité"></div>
+        <div class="field"><label>Fin</label><input type="date" name="expiry_date" id="m-exp"></div>
+        <div class="field"><label>Serveur</label>
+          <select name="node_id" id="m-node">
+            <% nodes.forEach((n) => { %><option value="<%= n.id %>"><%= n.name %><%= n.status !== 'active' ? ' (' + n.status + ')' : '' %></option><% }) %>
+          </select>
+        </div>
+      </div>
+      <div class="field" style="margin-top:12px;"><label>Nouveau mot de passe</label><input type="text" name="new_password" autocomplete="off" placeholder="vide = inchangé"></div>
+      <button class="rs-btn block" type="submit" style="margin-top:12px;">Enregistrer</button>
+    </form>
+    <div class="rs-split"></div>
+    <div class="rs-actions">
+      <form method="POST" id="m-lock"><button class="rs-btn ghost sm" type="submit" id="m-lock-btn">Bloquer</button></form>
+      <form method="POST" id="m-del" data-confirm="Supprimer ce revendeur et tous ses clients ?"><button class="rs-btn red sm" type="submit"><i data-lucide="trash-2"></i> Supprimer</button></form>
+    </div>
+  </div>
+</dialog>
+
+<script>
+(function () {
+  var $ = function (id) { return document.getElementById(id); };
+  var views = document.querySelectorAll('.rs-view'), navs = document.querySelectorAll('[data-view]');
+  function view(id) {
+    if (!$(id)) id = 'v-home';
+    views.forEach(function (v) { v.classList.toggle('on', v.id === id); });
+    navs.forEach(function (b) { b.classList.toggle('on', b.dataset.view === id); });
+    try { sessionStorage.setItem('sa:view', id); } catch (e) {}
+    window.scrollTo(0, 0);
+  }
+  navs.forEach(function (b) { b.addEventListener('click', function () { view(b.dataset.view); }); });
+  var sv = null; try { sv = sessionStorage.getItem('sa:view'); } catch (e) {}
+  view(sv || 'v-home');
+  document.querySelectorAll('[data-open="dlg-new"]').forEach(function (b) { b.addEventListener('click', function () { try { sessionStorage.setItem('sa:view', 'v-accounts'); } catch (e) {} }); });
+
+  document.querySelectorAll('[data-manage]').forEach(function (b) {
+    b.addEventListener('click', function () {
+      var r = JSON.parse(b.dataset.manage), u = '/reseller/sub/resellers/' + r.id;
+      $('m-title').textContent = r.name;
+      $('m-edit').action = u + '/edit';
+      $('m-max').value = r.max_users;
+      $('m-quota').value = r.quota != null ? r.quota : '';
+      $('m-exp').value = r.expiry || '';
+      if (r.node_id) $('m-node').value = r.node_id;
+      $('m-lock').action = u + '/toggle-lock'; $('m-lock-btn').textContent = r.active ? 'Bloquer' : 'Débloquer';
+      $('m-del').action = u + '/delete';
+      var d = $('dlg-manage'); if (d.parentElement !== document.body) document.body.appendChild(d); d.showModal();
+    });
+  });
+})();
+</script>
 </body>
 </html>

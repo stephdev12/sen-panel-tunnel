@@ -1,4 +1,4 @@
-<%- include('../partials/head', { title: 'Tableau de bord — SEN PANEL TUNNEL' }) %>
+<%- include('../partials/head', { title: 'Tableau de bord — SEN PANEL TUNNEL', extraCss: '/css/reseller.css?v=2' }) %>
 <div class="shell">
   <%- include('../partials/sidebar', { role: 'admin', pageTitle: 'Tableau de bord' }) %>
 <%
@@ -7,181 +7,115 @@
   const onlinePct = totals.capacity ? Math.min(100, Math.round((totals.online / totals.capacity) * 100)) : 0;
   const alertIds = new Set(alerts.map((a) => a.resellerId));
 %>
-  <main class="main" data-autorefresh="60">
-    <div class="page-header">
-      <div>
-        <h1>Tableau de bord</h1>
-        <p class="page-sub muted">Vue d'ensemble du serveur, des revendeurs et des clients.</p>
-      </div>
-      <div class="header-actions">
-        <button class="btn subtle" data-open="dlg-admin-password"><i data-lucide="key-round"></i> Mon mot de passe</button>
-        <button class="btn desktop-only" data-open="dlg-new-reseller"><i data-lucide="user-plus"></i> Nouveau revendeur</button>
-      </div>
+  <main class="main adm" data-autorefresh="60">
+    <div class="rs-hero">
+      <div><h1>Tableau de bord</h1><p>Revendeurs, clients et serveurs</p></div>
+      <button class="rs-btn" type="button" data-open="dlg-new-reseller"><i data-lucide="plus"></i> Revendeur</button>
     </div>
 
-    <!-- KPIs -->
-    <div class="kpi-grid">
-      <div class="kpi">
-        <div class="kpi-top"><span class="kpi-label">Revendeurs</span><span class="kpi-icon blue"><i data-lucide="users"></i></span></div>
-        <div class="kpi-value"><%= totals.resellersActive %> <small>/ <%= totals.resellers %></small></div>
-        <div class="kpi-foot"><span>actifs</span><% if (totals.resellers - totals.resellersActive > 0) { %><span style="color:var(--warning)"><%= totals.resellers - totals.resellersActive %> verrouillé(s)</span><% } %></div>
-      </div>
-      <div class="kpi">
-        <div class="kpi-top"><span class="kpi-label">En ligne</span><span class="kpi-icon green"><i data-lucide="radio"></i></span></div>
-        <div class="kpi-value"><%= totals.online %> <small>/ <%= totals.capacity %></small></div>
-        <div class="progress ok"><span style="width:<%= onlinePct %>%"></span></div>
-      </div>
-      <div class="kpi">
-        <div class="kpi-top"><span class="kpi-label">Clients</span><span class="kpi-icon"><i data-lucide="contact"></i></span></div>
-        <div class="kpi-value"><%= totals.clients %></div>
-        <div class="kpi-foot"><span>SSH / ZiVPN</span><% if (totals.clientsLocked) { %><span style="color:var(--warning)"><%= totals.clientsLocked %> bloqué(s)</span><% } %></div>
-      </div>
-      <div class="kpi">
-        <div class="kpi-top"><span class="kpi-label">Surfeo</span><span class="kpi-icon blue"><i data-lucide="smartphone"></i></span></div>
-        <div class="kpi-value"><%= totals.surfeoActive %> <small>/ <%= totals.surfeoAccounts %></small></div>
-        <div class="kpi-foot"><span>actifs</span><b><%= fmtData(totals.surfeoGb) %></b></div>
-      </div>
+    <div class="rs-stats adm-stats">
+      <div class="rs-stat ok"><div class="k">Revendeurs actifs</div><div class="v"><%= totals.resellersActive %></div><div class="u">sur <%= totals.resellers %></div></div>
+      <div class="rs-stat"><div class="k">En ligne</div><div class="v"><%= totals.online %></div><div class="u">sur <%= totals.capacity %> autorisés</div></div>
+      <div class="rs-stat <%= totals.clientsLocked ? 'warn' : '' %>"><div class="k">Clients</div><div class="v"><%= totals.clients %></div><div class="u"><%= totals.clientsLocked %> bloqué(s)</div></div>
+      <div class="rs-stat"><div class="k">Surfeo</div><div class="v"><%= totals.surfeoActive %></div><div class="u">sur <%= totals.surfeoAccounts %> · <%= fmtData(totals.surfeoGb) %></div></div>
     </div>
 
-    <div class="dash-cols">
-      <!-- Resellers -->
-      <section>
-        <div class="card-head">
-          <h2><i data-lucide="users"></i> Revendeurs</h2>
-          <span class="dim"><%= resellers.length %> au total</span>
-        </div>
-        <div class="toolbar">
-          <label class="search" style="margin:0;">
-            <i data-lucide="search"></i>
-            <input type="text" placeholder="Rechercher un revendeur…" data-search-for="reseller-list" aria-label="Rechercher">
-          </label>
-          <div class="chips" data-filter-for="reseller-list">
-            <button type="button" class="chip active" data-filter="all">Tous</button>
-            <button type="button" class="chip" data-filter="active">Actifs</button>
-            <button type="button" class="chip" data-filter="locked">Verrouillés</button>
-            <button type="button" class="chip" data-filter="alert">À surveiller</button>
-          </div>
-        </div>
+    <% if (alerts.length) { %>
+    <div class="rs-card">
+      <h2>À surveiller · <%= alerts.length %></h2>
+      <% alerts.slice(0, 6).forEach(a => { %>
+        <a class="rs-row adm-alert <%= a.level %>" href="<%= a.resellerId ? '/admin/resellers/' + a.resellerId : '/admin/system' %>"><span><%= a.text %></span><i data-lucide="chevron-right"></i></a>
+      <% }) %>
+    </div>
+    <% } %>
 
-        <form method="POST" action="/admin/resellers/bulk-assign" id="bulk-assign">
-        <div class="toolbar" style="gap:8px; align-items:center;">
-          <label class="checkbox-pill"><input type="checkbox" id="bulk-all"> Tout cocher</label>
-          <select name="node_id" style="max-width:220px;">
-            <option value="">Attribuer un serveur…</option>
-            <% (typeof nodes !== 'undefined' ? nodes : []).forEach(n => { %><option value="<%= n.id %>" <%= n.status !== 'active' ? 'disabled' : '' %>><%= n.name %> (<%= n.accounts %>/<%= n.max_accounts %>)</option><% }) %>
-          </select>
-          <button class="btn small" type="submit"><i data-lucide="check"></i> Appliquer</button>
-          <span class="dim" id="bulk-count"></span>
-        </div>
-        </form>
-
-        <% if (resellers.length === 0) { %>
-          <div class="list-empty">
-            <i data-lucide="users"></i>
-            <div><%= t('dash.admin.empty_resellers') %></div>
-            <button class="btn" style="margin-top:12px;" data-open="dlg-new-reseller"><i data-lucide="user-plus"></i> Créer le premier revendeur</button>
-          </div>
-        <% } else { %>
-        <div class="data-list" id="reseller-list" data-list>
-          <% resellers.forEach(r => {
-               const tags = [r.status === 'active' ? 'active' : 'locked'];
-               if (alertIds.has(r.id)) tags.push('alert');
-               const maxSurfeo = r.max_surfeo_users != null ? r.max_surfeo_users : 5;
-          %>
-          <article class="item" data-search="<%= r.username %>" data-tags="<%= tags.join(' ') %>">
-            <div class="item-row">
-              <div>
-                <div class="item-title">
-                  <a class="name" href="/admin/resellers/<%= r.id %>"><%= r.username %></a>
-                  <span class="pill <%= r.status %>"><%= statusLabel(r.status) %></span>
-                </div>
-                <div class="item-sub">
-                  <span><i data-lucide="calendar"></i><%= r.expiry_date || t('common.never') %><% if (r.daysLeft != null && r.daysLeft >= 0 && r.daysLeft <= 7) { %> <b style="color:var(--warning)">(J-<%= r.daysLeft %>)</b><% } %></span>
-                  <span><i data-lucide="contact"></i><%= r.stats.activeClientCount %> clients</span>
-                  <% if (r.is_subadmin) { %><span class="type-badge">Sous-admin</span><% } else if (r.node_id) { const sn = (typeof nodes !== 'undefined' ? nodes : []).find(n => n.id === r.node_id); %><span><i data-lucide="server"></i><%= sn ? sn.name : 'serveur' %></span><% } else { %><span style="color:var(--warning)"><i data-lucide="alert-triangle"></i>sans serveur</span><% } %>
-                </div>
-              </div>
-              <div class="item-actions">
-                <label class="bulk-check" title="Sélectionner"><input type="checkbox" name="reseller_ids" value="<%= r.id %>" form="bulk-assign"></label>
-                <form method="POST" action="/admin/resellers/<%= r.id %>/impersonate" class="inline">
-                  <button class="icon-btn" type="submit" title="Ouvrir son espace"><i data-lucide="log-in"></i></button>
-                </form>
-                <a href="/admin/resellers/<%= r.id %>" class="icon-btn" title="<%= t('dash.admin.manage') %>"><i data-lucide="chevron-right"></i></a>
-              </div>
-              <div class="item-metrics">
-                <div class="metric">
-                  <div class="metric-label">En ligne</div>
-                  <div class="metric-value"><span class="online-dot <%= r.stats.onlineClientCount ? 'on' : '' %>"></span> <%= r.stats.onlineClientCount %> <span class="dim">/ <%= r.max_users %></span></div>
-                </div>
-                <div class="metric">
-                  <div class="metric-label">Quota simple</div>
-                  <div class="metric-value"><%= fmtData(r.stats.consumedTotalGb) %> <span class="dim">/ <%= r.data_quota_gb == null ? '∞' : fmtData(r.data_quota_gb) %></span></div>
-                  <% if (r.quotaPct != null) { %><div class="progress <%= lvl(r.quotaPct) %>"><span style="width:<%= r.quotaPct %>%"></span></div><% } %>
-                </div>
-                <div class="metric">
-                  <div class="metric-label">Surfeo</div>
-                  <div class="metric-value"><%= r.stats.surfeoAccountCount || 0 %> <span class="dim">/ <%= maxSurfeo %> comptes</span></div>
-                  <% if (r.surfeoPct != null) { %><div class="progress <%= lvl(r.surfeoPct) %>"><span style="width:<%= r.surfeoPct %>%"></span></div><% } else { %><div class="dim" style="font-size:11px;"><%= fmtData(r.stats.surfeoConsumedTotalGb || 0) %> / ∞</div><% } %>
-                </div>
-              </div>
-            </div>
-          </article>
-          <% }) %>
-          <div class="list-empty no-match" data-empty-for="reseller-list">Aucun revendeur ne correspond.</div>
-        </div>
-        <% } %>
-      </section>
-
-      <!-- Side column -->
-      <aside style="display:flex; flex-direction:column; gap:14px;">
-        <div class="panel" style="margin:0;">
-          <div class="card-head">
-            <h2><i data-lucide="server"></i> Santé du serveur</h2>
-            <span class="badge <%= health.turbo ? 'green' : 'amber' %>" title="Proxy natif senproxy">
-              <i data-lucide="zap" style="width:12px;height:12px;"></i> Turbo <%= health.turbo ? 'actif' : 'inactif' %>
-            </span>
-          </div>
-          <div class="meters">
-            <div>
-              <div class="meter-row"><span>CPU (<%= health.cpus %> cœur<%= health.cpus > 1 ? 's' : '' %>)</span><b><%= health.cpuPct %>%</b></div>
-              <div class="progress <%= lvl(health.cpuPct) %>"><span style="width:<%= health.cpuPct %>%"></span></div>
-            </div>
-            <div>
-              <div class="meter-row"><span>Mémoire</span><b><%= health.memUsedPct %>%</b></div>
-              <div class="progress <%= lvl(health.memUsedPct) %>"><span style="width:<%= health.memUsedPct %>%"></span></div>
-            </div>
-            <% if (health.diskPct != null) { %>
-            <div>
-              <div class="meter-row"><span>Disque</span><b><%= health.diskPct %>%</b></div>
-              <div class="progress <%= lvl(health.diskPct) %>"><span style="width:<%= health.diskPct %>%"></span></div>
-            </div>
-            <% } %>
-            <div class="meter-row" style="margin:0;"><span>Compteur de consommation</span><b style="color:<%= health.limiter ? 'var(--success)' : 'var(--danger)' %>"><%= health.limiter ? 'actif' : 'ARRÊTÉ' %><% if (health.heartbeat) { %> · il y a <%= health.heartbeat.ageSec %> s<% } %></b></div>
-            <% if (health.v2ray) { %><div class="meter-row" style="margin:0;"><span>V2Ray (VLESS / Trojan)</span><b style="color:<%= health.v2ray === 'actif' ? 'var(--success)' : 'var(--danger)' %>"><%= health.v2ray %></b></div><% } %>
-            <div class="meter-row" style="margin:0;"><span>Uptime</span><b><%= uptime %></b></div>
-          </div>
-          <a href="/admin/system" class="btn subtle block" style="margin-top:12px;"><i data-lucide="activity"></i> Trafic en direct</a>
-        </div>
-
-        <div class="panel" style="margin:0;">
-          <div class="card-head"><h2><i data-lucide="bell"></i> À surveiller</h2><span class="dim"><%= alerts.length %></span></div>
-          <% if (alerts.length === 0) { %>
-            <div class="all-good"><i data-lucide="check-circle-2"></i> Tout est en ordre.</div>
-          <% } else { %>
-            <div class="alert-list">
-              <% alerts.slice(0, 8).forEach(a => { %>
-                <a class="alert-item <%= a.level %>" href="<%= a.resellerId ? '/admin/resellers/' + a.resellerId : '/admin/system' %>">
-                  <i data-lucide="<%= a.icon %>"></i><span><%= a.text %></span><i data-lucide="chevron-right" class="go"></i>
-                </a>
-              <% }) %>
-            </div>
-          <% } %>
-        </div>
-
-      </aside>
+    <h2 class="adm-title">Revendeurs</h2>
+    <div class="rs-tools">
+      <label class="rs-search"><i data-lucide="search"></i><input type="search" placeholder="Rechercher un revendeur" data-search-for="reseller-list" aria-label="Rechercher"></label>
+      <button class="rs-btn ghost" type="button" id="bulk-toggle" title="Attribuer un serveur à plusieurs revendeurs"><i data-lucide="list-checks"></i></button>
+    </div>
+    <div class="chips rs-chips" data-filter-for="reseller-list">
+      <button type="button" class="chip active" data-filter="all">Tous · <%= resellers.length %></button>
+      <button type="button" class="chip" data-filter="active">Actifs · <%= totals.resellersActive %></button>
+      <button type="button" class="chip" data-filter="locked">Bloqués · <%= totals.resellers - totals.resellersActive %></button>
+      <button type="button" class="chip" data-filter="alert">À surveiller</button>
+      <button type="button" class="chip" data-filter="noserver">Sans serveur</button>
     </div>
 
-    <button class="fab" data-open="dlg-new-reseller" aria-label="Nouveau revendeur"><i data-lucide="user-plus"></i></button>
+    <form method="POST" action="/admin/resellers/bulk-assign" id="bulk-assign" class="rs-card adm-bulk" hidden>
+      <div class="rs-row" style="border:0;padding-top:0;"><label class="checkbox-pill"><input type="checkbox" id="bulk-all"> Tout cocher</label><span class="dim" id="bulk-count">0 sélectionné</span></div>
+      <div class="rs-tools" style="margin:0;">
+        <select name="node_id" required style="flex:1;">
+          <option value="">Serveur à attribuer…</option>
+          <% (typeof nodes !== 'undefined' ? nodes : []).forEach(n => { %><option value="<%= n.id %>" <%= n.status !== 'active' ? 'disabled' : '' %>><%= n.name %> (<%= n.accounts %>/<%= n.max_accounts %>)</option><% }) %>
+        </select>
+        <button class="rs-btn" type="submit">Appliquer</button>
+      </div>
+    </form>
+
+    <% if (resellers.length === 0) { %>
+      <div class="rs-empty"><i data-lucide="users"></i><div><%= t('dash.admin.empty_resellers') %></div></div>
+    <% } else { %>
+    <div class="adm-grid" id="reseller-list" data-list>
+      <% resellers.forEach(r => {
+           const on = r.status === 'active';
+           const tags = [on ? 'active' : 'locked'];
+           if (alertIds.has(r.id)) tags.push('alert');
+           if (!r.node_id && !r.is_subadmin) tags.push('noserver');
+           const sn = (typeof nodes !== 'undefined' ? nodes : []).find(n => n.id === r.node_id);
+           const soon = r.daysLeft != null && r.daysLeft >= 0 && r.daysLeft <= 7;
+      %>
+      <article class="rs-acc" data-search="<%= r.username %>" data-tags="<%= tags.join(' ') %>">
+        <div class="rs-acc-head">
+          <span class="adm-name"><input type="checkbox" class="adm-check" name="reseller_ids" value="<%= r.id %>" form="bulk-assign" aria-label="Sélectionner"><a class="rs-acc-name" href="/admin/resellers/<%= r.id %>"><%= r.username %></a></span>
+          <span class="rs-pill <%= on ? 'active' : (r.status === 'locked_expired' ? 'expired' : 'locked') %>"><%= on ? 'Actif' : (r.status === 'locked_expired' ? 'Expiré' : 'Bloqué') %></span>
+        </div>
+        <div class="rs-acc-type">
+          <% if (r.is_subadmin) { %>Sous-admin<% } %><% if (r.is_subadmin && sn) { %> · <% } %>
+          <% if (sn) { %>Serveur : <%= sn.name %><% } else if (!r.is_subadmin) { %><span style="color:var(--warning)">Sans serveur</span><% } %>
+        </div>
+        <div class="rs-row"><span class="k">Clients</span><span class="v"><%= r.stats.activeClientCount %></span></div>
+        <div class="rs-row"><span class="k">Appareils</span><span class="v"><span class="rs-dot <%= r.stats.onlineClientCount ? 'on' : '' %>"></span><%= r.stats.onlineClientCount %> <small>/ <%= r.max_users %></small></span></div>
+        <div class="rs-data">
+          <div class="rs-row"><span class="k">Data</span><span class="v"><%= fmtData(r.stats.consumedTotalGb) %> <small>/ <%= r.data_quota_gb == null ? '∞' : fmtData(r.data_quota_gb) %></small></span></div>
+          <% if (r.quotaPct != null) { %><div class="rs-bar <%= lvl(r.quotaPct) %>"><span style="width:<%= r.quotaPct %>%"></span></div><% } %>
+        </div>
+        <div class="rs-row"><span class="k">Fin</span><span class="v" <%- soon ? 'style="color:var(--warning)"' : '' %>><%= r.expiry_date || 'Jamais' %><% if (soon) { %> <small>· J-<%= r.daysLeft %></small><% } %></span></div>
+        <div class="rs-acc-foot">
+          <form method="POST" action="/admin/resellers/<%= r.id %>/impersonate" style="margin:0;"><button class="rs-btn ghost sm" type="submit" style="width:100%;"><i data-lucide="log-in"></i> Son espace</button></form>
+          <a class="rs-btn sm" href="/admin/resellers/<%= r.id %>"><i data-lucide="settings-2"></i> Gérer</a>
+        </div>
+      </article>
+      <% }) %>
+      <div class="rs-empty" data-empty-for="reseller-list" style="display:none;">Aucun revendeur ne correspond.</div>
+    </div>
+    <% } %>
+
+    <h2 class="adm-title">Serveur principal</h2>
+    <div class="rs-card">
+      <div class="rs-limit">
+        <div class="rs-row"><span class="k">CPU · <%= health.cpus %> cœur<%= health.cpus > 1 ? 's' : '' %></span><span class="v"><%= health.cpuPct %>%</span></div>
+        <div class="rs-bar <%= lvl(health.cpuPct) %>"><span style="width:<%= health.cpuPct %>%"></span></div>
+      </div>
+      <div class="rs-limit">
+        <div class="rs-row"><span class="k">Mémoire</span><span class="v"><%= health.memUsedPct %>%</span></div>
+        <div class="rs-bar <%= lvl(health.memUsedPct) %>"><span style="width:<%= health.memUsedPct %>%"></span></div>
+      </div>
+      <% if (health.diskPct != null) { %>
+      <div class="rs-limit">
+        <div class="rs-row"><span class="k">Disque</span><span class="v"><%= health.diskPct %>%</span></div>
+        <div class="rs-bar <%= lvl(health.diskPct) %>"><span style="width:<%= health.diskPct %>%"></span></div>
+      </div>
+      <% } %>
+      <div class="rs-row"><span class="k">Turbo (senproxy)</span><span class="v" style="color:<%= health.turbo ? 'var(--success)' : 'var(--warning)' %>"><%= health.turbo ? 'actif' : 'inactif' %></span></div>
+      <div class="rs-row"><span class="k">Limiteur</span><span class="v" style="color:<%= health.limiter ? 'var(--success)' : 'var(--danger)' %>"><%= health.limiter ? 'actif' : 'ARRÊTÉ' %></span></div>
+      <% if (health.v2ray) { %><div class="rs-row"><span class="k">V2Ray</span><span class="v" style="color:<%= health.v2ray === 'actif' ? 'var(--success)' : 'var(--danger)' %>"><%= health.v2ray %></span></div><% } %>
+      <div class="rs-row"><span class="k">Uptime</span><span class="v"><%= uptime %></span></div>
+      <div class="rs-actions" style="margin-top:12px;">
+        <a class="rs-btn ghost sm" href="/admin/nodes"><i data-lucide="server"></i> Tous les serveurs</a>
+        <button class="rs-btn ghost sm" type="button" data-open="dlg-admin-password"><i data-lucide="key-round"></i> Mot de passe</button>
+      </div>
+    </div>
   </main>
 </div>
 
@@ -266,8 +200,10 @@
     var all = document.getElementById('bulk-all');
     var count = document.getElementById('bulk-count');
     var boxes = function () { return Array.prototype.slice.call(document.querySelectorAll('input[name="reseller_ids"]')); };
-    function upd() { var n = boxes().filter(function (b) { return b.checked; }).length; if (count) count.textContent = n ? n + ' sélectionné(s)' : ''; }
-    if (all) all.addEventListener('change', function () { boxes().forEach(function (b) { if (b.closest('.item').style.display !== 'none') b.checked = all.checked; }); upd(); });
+    function upd() { var n = boxes().filter(function (b) { return b.checked; }).length; if (count) count.textContent = n + ' sélectionné(s)'; }
+    if (all) all.addEventListener('change', function () { boxes().forEach(function (b) { if (b.closest('.rs-acc').style.display !== 'none') b.checked = all.checked; }); upd(); });
+    var bt = document.getElementById('bulk-toggle'), bf = document.getElementById('bulk-assign');
+    if (bt && bf) bt.addEventListener('click', function () { bf.hidden = !bf.hidden; document.body.classList.toggle('adm-bulk-on', !bf.hidden); });
     document.addEventListener('change', function (e) { if (e.target.name === 'reseller_ids') upd(); });
     var sub = document.getElementById('new-sub');
     var lim = document.getElementById('new-sub-limit');
