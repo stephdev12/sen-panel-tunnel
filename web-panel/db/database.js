@@ -315,6 +315,10 @@ try { db.exec('ALTER TABLE nodes ADD COLUMN import_done INTEGER NOT NULL DEFAULT
 try { db.exec('ALTER TABLE app_accounts ADD COLUMN online INTEGER NOT NULL DEFAULT 0'); } catch {}
 // Default server assigned to a reseller: all its clients are created there
 try { db.exec('ALTER TABLE resellers ADD COLUMN node_id INTEGER'); } catch {}
+// Sub-admin: a reseller that can itself create resellers, bounded by its own data quota
+try { db.exec('ALTER TABLE resellers ADD COLUMN is_subadmin INTEGER NOT NULL DEFAULT 0'); } catch {}
+try { db.exec('ALTER TABLE resellers ADD COLUMN parent_id INTEGER'); } catch {}
+try { db.exec('ALTER TABLE resellers ADD COLUMN child_limit INTEGER NOT NULL DEFAULT 0'); } catch {}
 // Per-day consumption, filled by the agents' reports (for the client status graph)
 db.exec(`
 CREATE TABLE IF NOT EXISTS usage_daily (

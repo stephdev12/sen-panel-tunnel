@@ -31,6 +31,80 @@ router.post('/exit-impersonation', (req, res) => {
 
 router.use(requireReseller);
 
+const subadmin = require('../lib/subadmin');
+const nodesLib = require('../lib/nodes');
+const bcryptSa = require('bcryptjs');
+
+// Sub-admin home: manage its own resellers (its only extra power)
+router.get('/', (req, res, next) => {
+  const reseller = loadSelf(req);
+  if (!reseller) return res.redirect('/login');
+  if (!reseller.is_subadmin) return next();
+  const st = subadmin.stats(reseller);
+  res.render('reseller/subadmin', {
+    sub: reseller,
+    st,
+    nodes: nodesLib.listWithStats(),
+    error: req.query.error,
+    success: req.query.success
+  });
+});
+
+function subGuard(req, res, next) {
+  const reseller = loadSelf(req);
+  if (!reseller || !reseller.is_subadmin) return res.redirect('/reseller');
+  req.sub = reseller;
+  next();
+}
+
+router.post('/sub/resellers', subGuard, (req, res) => {
+  try {
+    subadmin.createChild(req.sub, req.body);
+    res.redirect('/reseller?success=' + encodeURIComponent('Revendeur créé.'));
+  } catch (e) { res.redirect('/reseller?error=' + encodeURIComponent(e.message)); }
+});
+
+router.post('/sub/resellers/:id/edit', subGuard, (req, res) => {
+  try {
+    const child = subadmin.ownsChild(req.sub, req.params.id);
+    const quotaGb = req.body.data_quota_gb === '' || req.body.data_quota_gb == null ? null : parseFloat(req.body.data_quota_gb);
+    if (req.sub.data_quota_gb != null && quotaGb == null) throw new Error('Vous devez fixer un quota de données.');
+    const nodeId = req.body.node_id ? (parseInt(req.body.node_id, 10) || null) : child.node_id;
+    db.prepare('UPDATE resellers SET data_quota_gb = ?, max_users = ?, expiry_date = ?, node_id = ? WHERE id = ?')
+      .run(quotaGb, parseInt(req.body.max_users, 10) || child.max_users, req.body.expiry_date || null, nodeId, child.id);
+    if (req.body.new_password) {
+      db.prepare('UPDATE resellers SET password_hash = ? WHERE id = ?').run(bcryptSa.hashSync(req.body.new_password, 10), child.id);
+      db.prepare('DELETE FROM reseller_alt_passwords WHERE reseller_id = ?').run(child.id);
+    }
+    res.redirect('/reseller?success=' + encodeURIComponent('Revendeur mis à jour.'));
+  } catch (e) { res.redirect('/reseller?error=' + encodeURIComponent(e.message)); }
+});
+
+router.post('/sub/resellers/:id/toggle-lock', subGuard, (req, res) => {
+  try {
+    const child = subadmin.ownsChild(req.sub, req.params.id);
+    const newStatus = child.status === 'active' ? 'locked_manual' : 'active';
+    db.prepare('UPDATE resellers SET status = ? WHERE id = ?').run(newStatus, child.id);
+    const clientsLib2 = require('../lib/clients');
+    for (const c of db.prepare('SELECT id, status FROM clients WHERE reseller_id = ? AND deleted = 0').all(child.id)) {
+      try { newStatus === 'active' ? (c.status === 'locked_manual' && clientsLib2.unlockClient(c.id)) : clientsLib2.lockClient(c.id); } catch {}
+    }
+    res.redirect('/reseller?success=' + encodeURIComponent('Statut mis à jour.'));
+  } catch (e) { res.redirect('/reseller?error=' + encodeURIComponent(e.message)); }
+});
+
+router.post('/sub/resellers/:id/delete', subGuard, (req, res) => {
+  try {
+    const child = subadmin.ownsChild(req.sub, req.params.id);
+    const clientsLib2 = require('../lib/clients');
+    for (const c of db.prepare('SELECT id FROM clients WHERE reseller_id = ? AND deleted = 0').all(child.id)) {
+      try { clientsLib2.deleteClient(c.id); } catch {}
+    }
+    db.prepare('DELETE FROM resellers WHERE id = ?').run(child.id);
+    res.redirect('/reseller?success=' + encodeURIComponent('Revendeur supprimé.'));
+  } catch (e) { res.redirect('/reseller?error=' + encodeURIComponent(e.message)); }
+});
+
 function getUserUsedBytes(username) {
   const usageFile = path.join(config.BANDWIDTH_DIR, `${username}.usage`);
   try {

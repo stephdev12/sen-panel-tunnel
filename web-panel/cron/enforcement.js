@@ -118,6 +118,32 @@ function runEnforcement() {
     }
   }
 
+  // --- 1c. Sub-admin envelope: lock its resellers (and their clients) when its data
+  // envelope is exhausted or it expired; unlock them again when it recovers. ---
+  try {
+    const subadmin = require('../lib/subadmin');
+    const subs = db.prepare('SELECT * FROM resellers WHERE is_subadmin = 1').all();
+    for (const sub of subs) {
+      const st = subadmin.stats(sub);
+      const exhausted = sub.data_quota_gb != null && st.consumedTotalGb >= sub.data_quota_gb;
+      const expired = expiry.isExpired(sub.expiry_date);
+      const shouldLock = exhausted || expired || sub.status !== 'active';
+      for (const child of subadmin.children(sub.id)) {
+        if (shouldLock && child.status === 'active') {
+          db.prepare("UPDATE resellers SET status = 'locked_expired' WHERE id = ?").run(child.id);
+          for (const c of db.prepare("SELECT id FROM clients WHERE reseller_id = ? AND deleted = 0 AND status = 'active'").all(child.id)) {
+            try { clientsLib.lockClient(c.id, SYSTEM_ACTOR); db.prepare("UPDATE clients SET status = 'locked_reseller' WHERE id = ?").run(c.id); } catch {}
+          }
+        } else if (!shouldLock && child.status === 'locked_expired') {
+          db.prepare("UPDATE resellers SET status = 'active' WHERE id = ?").run(child.id);
+          for (const c of db.prepare("SELECT id FROM clients WHERE reseller_id = ? AND deleted = 0 AND status = 'locked_reseller'").all(child.id)) {
+            try { clientsLib.unlockClient(c.id, SYSTEM_ACTOR); } catch {}
+          }
+        }
+      }
+    }
+  } catch (e) { console.error('Enforcement sous-admin:', e.message); }
+
   // --- 2. Client-level individual expiry (independent of reseller status) ---
   const activeClients = db.prepare(`SELECT * FROM clients WHERE deleted = 0 AND status = 'active'`).all();
   for (const c of activeClients) {

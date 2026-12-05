@@ -1311,3 +1311,5 @@ input[type=date], input[type=datetime-local] { color-scheme: dark; }
 .sheet-value { font-size: 14px; color: var(--text); overflow-wrap: anywhere; margin-top: 2px; }
 .sheet-copy.copied { color: var(--success); border-color: var(--success-border); background: var(--success-soft); }
 @media (min-width: 700px) { .kpi-grid.three { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
+.bulk-check { display: inline-flex; align-items: center; padding: 0 6px; }
+.bulk-check input { width: 18px; height: 18px; accent-color: var(--accent); }

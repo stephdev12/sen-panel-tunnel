@@ -100,6 +100,10 @@
             </div>
           </div>
           <div class="fieldset" style="margin-top:12px;">
+            <label class="checkbox-pill" style="display:inline-flex;"><input type="checkbox" name="is_subadmin" value="1" id="edit-sub" <%= reseller.is_subadmin ? 'checked' : '' %>> Sous-admin (peut créer des revendeurs)</label>
+            <div class="field" id="edit-sub-limit" style="margin-top:8px; max-width:260px; <%= reseller.is_subadmin ? '' : 'display:none;' %>"><label>Nombre max de revendeurs (0 = illimité)</label><input type="number" name="child_limit" min="0" value="<%= reseller.child_limit || 0 %>"></div>
+          </div>
+          <div class="fieldset" style="margin-top:12px;">
             <div class="fieldset-title"><i data-lucide="smartphone"></i> Application Surfeo</div>
             <div class="form-grid two">
               <div class="field"><label>Comptes Surfeo max</label><input type="number" name="max_surfeo_users" value="<%= maxSurfeo %>" min="0"></div>
@@ -140,5 +144,9 @@
 
   </main>
 </div>
+<script>
+  (function () { var c = document.getElementById('edit-sub'), l = document.getElementById('edit-sub-limit');
+    if (c && l) c.addEventListener('change', function () { l.style.display = c.checked ? '' : 'none'; }); })();
+</script>
 </body>
 </html>

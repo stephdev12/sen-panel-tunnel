@@ -63,6 +63,18 @@
           </div>
         </div>
 
+        <form method="POST" action="/admin/resellers/bulk-assign" id="bulk-assign">
+        <div class="toolbar" style="gap:8px; align-items:center;">
+          <label class="checkbox-pill"><input type="checkbox" id="bulk-all"> Tout cocher</label>
+          <select name="node_id" style="max-width:220px;">
+            <option value="">Attribuer un serveur…</option>
+            <% (typeof nodes !== 'undefined' ? nodes : []).forEach(n => { %><option value="<%= n.id %>" <%= n.status !== 'active' ? 'disabled' : '' %>><%= n.name %> (<%= n.accounts %>/<%= n.max_accounts %>)</option><% }) %>
+          </select>
+          <button class="btn small" type="submit"><i data-lucide="check"></i> Appliquer</button>
+          <span class="dim" id="bulk-count"></span>
+        </div>
+        </form>
+
         <% if (resellers.length === 0) { %>
           <div class="list-empty">
             <i data-lucide="users"></i>
@@ -86,9 +98,11 @@
                 <div class="item-sub">
                   <span><i data-lucide="calendar"></i><%= r.expiry_date || t('common.never') %><% if (r.daysLeft != null && r.daysLeft >= 0 && r.daysLeft <= 7) { %> <b style="color:var(--warning)">(J-<%= r.daysLeft %>)</b><% } %></span>
                   <span><i data-lucide="contact"></i><%= r.stats.activeClientCount %> clients</span>
+                  <% if (r.is_subadmin) { %><span class="type-badge">Sous-admin</span><% } else if (r.node_id) { const sn = (typeof nodes !== 'undefined' ? nodes : []).find(n => n.id === r.node_id); %><span><i data-lucide="server"></i><%= sn ? sn.name : 'serveur' %></span><% } else { %><span style="color:var(--warning)"><i data-lucide="alert-triangle"></i>sans serveur</span><% } %>
                 </div>
               </div>
               <div class="item-actions">
+                <label class="bulk-check" title="Sélectionner"><input type="checkbox" name="reseller_ids" value="<%= r.id %>" form="bulk-assign"></label>
                 <form method="POST" action="/admin/resellers/<%= r.id %>/impersonate" class="inline">
                   <button class="icon-btn" type="submit" title="Ouvrir son espace"><i data-lucide="log-in"></i></button>
                 </form>
@@ -203,6 +217,10 @@
         </div>
       </div>
       <div class="fieldset" style="margin-top:12px;">
+        <label class="checkbox-pill" style="display:inline-flex;"><input type="checkbox" name="is_subadmin" value="1" id="new-sub"> Sous-admin (peut créer des revendeurs)</label>
+        <div class="field" id="new-sub-limit" style="margin-top:8px; display:none; max-width:260px;"><label>Nombre max de revendeurs (0 = illimité)</label><input type="number" name="child_limit" value="0" min="0"></div>
+      </div>
+      <div class="fieldset" style="margin-top:12px;">
         <div class="fieldset-title"><i data-lucide="smartphone"></i> Application Surfeo</div>
         <div class="form-grid two">
           <div class="field"><label>Comptes Surfeo max</label><input type="number" name="max_surfeo_users" value="5" min="0"></div>
@@ -243,5 +261,18 @@
     </form>
   </div>
 </dialog>
+<script>
+  (function () {
+    var all = document.getElementById('bulk-all');
+    var count = document.getElementById('bulk-count');
+    var boxes = function () { return Array.prototype.slice.call(document.querySelectorAll('input[name="reseller_ids"]')); };
+    function upd() { var n = boxes().filter(function (b) { return b.checked; }).length; if (count) count.textContent = n ? n + ' sélectionné(s)' : ''; }
+    if (all) all.addEventListener('change', function () { boxes().forEach(function (b) { if (b.closest('.item').style.display !== 'none') b.checked = all.checked; }); upd(); });
+    document.addEventListener('change', function (e) { if (e.target.name === 'reseller_ids') upd(); });
+    var sub = document.getElementById('new-sub');
+    var lim = document.getElementById('new-sub-limit');
+    if (sub && lim) sub.addEventListener('change', function () { lim.style.display = sub.checked ? '' : 'none'; });
+  })();
+</script>
 </body>
 </html>

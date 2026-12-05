@@ -149,11 +149,13 @@ router.post('/resellers', (req, res) => {
     const protocols = [].concat(req.body.protocols || []);
     if (!username || !password) throw new Error('Nom d\'utilisateur et mot de passe requis.');
     const nodeId = node_id ? (parseInt(node_id, 10) || null) : null;
+    const isSubadmin = req.body.is_subadmin === '1' ? 1 : 0;
+    const childLimit = parseInt(req.body.child_limit, 10) || 0;
 
     const hash = bcrypt.hashSync(password, 10);
     const info = db.prepare(`
-      INSERT INTO resellers (username, password_hash, data_quota_gb, max_users, max_surfeo_users, surfeo_quota_gb, protocols, expiry_date, notes, node_id)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      INSERT INTO resellers (username, password_hash, data_quota_gb, max_users, max_surfeo_users, surfeo_quota_gb, protocols, expiry_date, notes, node_id, is_subadmin, child_limit)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `).run(
       username,
       hash,
@@ -164,7 +166,9 @@ router.post('/resellers', (req, res) => {
       JSON.stringify(protocols),
       expiry_date || null,
       notes || '',
-      nodeId
+      nodeId,
+      isSubadmin,
+      childLimit
     );
 
     audit.log('admin', req.session.username, 'reseller_create', `Création du reseller "${username}"`, info.lastInsertRowid);
@@ -207,7 +211,10 @@ router.post('/resellers/:id/edit', (req, res) => {
     const protocols = [].concat(req.body.protocols || []);
     const allowedTypes = [].concat(req.body.allowed_types || []).filter(Boolean);
     const nodeId = req.body.node_id ? (parseInt(req.body.node_id, 10) || null) : null;
-    db.prepare('UPDATE resellers SET allowed_types = ?, node_id = ? WHERE id = ?').run(JSON.stringify(allowedTypes), nodeId, id);
+    const isSubadmin = req.body.is_subadmin === '1' ? 1 : 0;
+    const childLimit = parseInt(req.body.child_limit, 10) || 0;
+    db.prepare('UPDATE resellers SET allowed_types = ?, node_id = ?, is_subadmin = ?, child_limit = ? WHERE id = ?')
+      .run(JSON.stringify(allowedTypes), nodeId, isSubadmin, childLimit, id);
 
     db.prepare(`
       UPDATE resellers SET max_users = ?, data_quota_gb = ?, max_surfeo_users = ?, surfeo_quota_gb = ?, protocols = ?, expiry_date = ?, notes = ?
@@ -267,6 +274,22 @@ router.post('/resellers/:id/impersonate', (req, res) => {
     Object.assign(req.session, { role: 'reseller', userId: reseller.id, username: reseller.username, impersonator: admin, lang });
     req.session.save(() => res.redirect('/reseller'));
   });
+});
+
+// Bulk-assign a server (and therefore its types) to many resellers at once
+router.post('/resellers/bulk-assign', (req, res) => {
+  try {
+    const ids = [].concat(req.body.reseller_ids || []).map((x) => parseInt(x, 10)).filter(Boolean);
+    const nodeId = req.body.node_id ? (parseInt(req.body.node_id, 10) || null) : null;
+    if (!ids.length) throw new Error('Sélectionnez au moins un revendeur.');
+    if (!nodeId) throw new Error('Choisissez un serveur.');
+    if (!db.prepare('SELECT 1 FROM nodes WHERE id = ?').get(nodeId)) throw new Error('Serveur introuvable.');
+    const upd = db.prepare('UPDATE resellers SET node_id = ? WHERE id = ? AND is_subadmin = 0');
+    let n = 0;
+    db.transaction(() => { for (const id of ids) n += upd.run(nodeId, id).changes; })();
+    audit.log('admin', req.session.username, 'reseller_bulk_assign', `Serveur attribué à ${n} revendeur(s)`, null);
+    res.redirect('/admin?success=' + encodeURIComponent(`${n} revendeur(s) rattaché(s) au serveur.`));
+  } catch (e) { res.redirect('/admin?error=' + encodeURIComponent(e.message)); }
 });
 
 router.post('/resellers/:id/toggle-lock', (req, res) => {
