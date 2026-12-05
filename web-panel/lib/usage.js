@@ -8,6 +8,19 @@ const path = require('path');
 const config = require('../config');
 const db = require('../db/database');
 
+let _localId; let _localAt = 0;
+/** id of this master's own node (is_local); its accounts read the live .usage files. */
+function localNodeId() {
+  if (_localId !== undefined && Date.now() - _localAt < 30000) return _localId;
+  try { const r = db.prepare('SELECT id FROM nodes WHERE is_local = 1').get(); _localId = r ? r.id : null; }
+  catch { _localId = null; }
+  _localAt = Date.now();
+  return _localId;
+}
+
+/** An account is "local" (live files) when it has no node, or sits on this master's node. */
+function isLocal(nodeId) { return !nodeId || nodeId === localNodeId(); }
+
 function localTotal(username) {
   try {
     const n = parseInt(fs.readFileSync(path.join(config.BANDWIDTH_DIR, `${username}.usage`), 'utf8').trim(), 10);
@@ -24,12 +37,12 @@ function localDay(username, dateStr) {
 
 /** Cumulative bytes used by a `clients` row. */
 function clientBytes(client) {
-  return client.node_id ? (client.usage_bytes || 0) : localTotal(client.identifier);
+  return isLocal(client.node_id) ? localTotal(client.identifier) : (client.usage_bytes || 0);
 }
 
 /** Cumulative bytes used by an `app_accounts` row (Surfeo). */
 function appBytes(acc) {
-  return acc.node_id ? (acc.usage_bytes || 0) : localTotal(acc.username);
+  return isLocal(acc.node_id) ? localTotal(acc.username) : (acc.usage_bytes || 0);
 }
 
 function dailyFromDb(ownerKind, ownerId, dateStr) {
@@ -42,7 +55,7 @@ function dailyFromDb(ownerKind, ownerId, dateStr) {
 function last14(ownerKind, row) {
   const days = [];
   const now = new Date();
-  const onNode = !!row.node_id;
+  const onNode = !isLocal(row.node_id);
   const username = row.identifier || row.username;
   for (let i = 13; i >= 0; i--) {
     const d = new Date(now);
@@ -53,4 +66,4 @@ function last14(ownerKind, row) {
   return days;
 }
 
-module.exports = { clientBytes, appBytes, last14 };
+module.exports = { clientBytes, appBytes, last14, isLocal, localNodeId };

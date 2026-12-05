@@ -399,8 +399,7 @@ function healShadowExpiry() {
 /** Surfeo account usage: from the database for accounts living on another server. */
 function appAccountUsageBytes(acc) {
   if (!acc) return 0;
-  if (acc.node_id) return acc.usage_bytes || 0;
-  return readSshUsageBytes(acc.username);
+  return require('./usage').isLocal(acc.node_id) ? readSshUsageBytes(acc.username) : (acc.usage_bytes || 0);
 }
 
 function resetAppAccountUsage(acc) {

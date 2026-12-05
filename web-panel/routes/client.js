@@ -12,7 +12,7 @@ const expiry = require('../lib/expiry');
 const router = express.Router();
 
 function onlineOf(row, username) {
-  if (row.node_id) return row.online || 0;      // reported by the server's agent
+  if (!require('../lib/usage').isLocal(row.node_id)) return row.online || 0; // remote node: agent
   try { return system.getOnlineSshCounts().get(username) || 0; } catch { return 0; }
 }
 
@@ -44,7 +44,10 @@ function view(row, kind) {
   const usedBytes = isApp ? usage.appBytes(row) : usage.clientBytes(row);
   const quotaBytes = row.quota_gb > 0 ? Math.round(row.quota_gb * 1024 ** 3) : 0;
   const history14 = usage.last14(isApp ? 'app' : 'client', row);
+  const protocols = isApp ? 'SSH · V2RAY' : (row.type === 'xray' ? 'V2RAY' : (row.type === 'zivpn' ? 'ZiVPN' : 'SSH'));
   return {
+    protocols,
+    brand: (require('../config').DOMAIN || 'SEN PANEL').replace(/^https?:\/\//, ''),
     error: null,
     token: row.status_token,
     username,

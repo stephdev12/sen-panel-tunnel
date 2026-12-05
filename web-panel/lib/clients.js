@@ -277,10 +277,7 @@ function changeClientPassword(clientId, newPassword, actor) {
 }
 
 function clientUsageGb(client) {
-  if (NODE_TYPES.has(client.type)) {
-    if (client.node_id) return (client.usage_bytes || 0) / GB;
-    return system.readSshUsageBytes(client.identifier) / GB;
-  }
+  if (NODE_TYPES.has(client.type)) return require('./usage').clientBytes(client) / GB;
   return null;
 }
 
