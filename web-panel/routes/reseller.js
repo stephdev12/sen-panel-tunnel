@@ -39,15 +39,11 @@ const bcryptSa = require('bcryptjs');
 router.get('/', (req, res, next) => {
   const reseller = loadSelf(req);
   if (!reseller) return res.redirect('/login');
-  if (!reseller.is_subadmin) return next();
-  const st = subadmin.stats(reseller);
-  res.render('reseller/subadmin', {
-    sub: reseller,
-    st,
-    nodes: nodesLib.listWithStats(),
-    error: req.query.error,
-    success: req.query.success
-  });
+  // A sub-admin is also a reseller: same page (its own clients), plus a "Revendeurs" tab.
+  if (reseller.is_subadmin) {
+    req.subData = { sub: reseller, st: subadmin.stats(reseller), nodes: nodesLib.listWithStats() };
+  }
+  next();
 });
 
 function subGuard(req, res, next) {
@@ -237,7 +233,7 @@ router.get('/', (req, res) => {
     server: typesLib.resellerServerTypes(reseller),
     profiles: db.prepare('SELECT id, name, type FROM connection_profiles WHERE is_active = 1 ORDER BY name ASC').all(),
     accountEnd: fmtDate(reseller.expiry_date),
-    createdKey, autoSheetId,
+    createdKey, autoSheetId, subData: req.subData || null,
     error: req.query.error, success: req.query.success
   });
 });

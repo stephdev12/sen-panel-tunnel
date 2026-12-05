@@ -1,4 +1,4 @@
-<%- include('../partials/head', { title: 'SEN PANEL', extraCss: '/css/reseller.css?v=2' }) %>
+<%- include('../partials/head', { title: 'SEN PANEL', extraCss: '/css/reseller.css?v=3' }) %>
 <%
   const gb = (v) => { v = Number(v) || 0; return v >= 1 ? v.toFixed(3) + ' Go' : Math.round(v * 1024) + ' Mo'; };
   const lvl = (p) => p >= 90 ? 'crit' : (p >= 75 ? 'warn' : '');
@@ -10,6 +10,7 @@
   const nExpired = accounts.filter((a) => a.status === 'expired').length;
   const nLocked = accounts.filter((a) => a.status === 'locked').length;
   const connPct = reseller.max_users ? Math.min(100, Math.round(stats.allocatedConnections / reseller.max_users * 100)) : 0;
+  const isSub = typeof subData !== 'undefined' && !!subData;
   const dataPct = reseller.data_quota_gb ? Math.min(100, Math.round(stats.consumedTotalGb / reseller.data_quota_gb * 100)) : null;
 %>
 <div class="rs">
@@ -39,7 +40,7 @@ Installez l'application Surfeo, puis collez cette clé à l'écran d'activation.
   <!-- ============================== TABLEAU ============================== -->
   <section class="rs-view" id="v-home">
     <div class="rs-hero">
-      <div><h1>Tableau de bord</h1><p>Revendeur · <%= reseller.username %></p></div>
+      <div><h1>Tableau de bord</h1><p><%= isSub ? 'Sous-admin' : 'Revendeur' %> · <%= reseller.username %></p></div>
       <% if (canCreate) { %><button class="rs-btn" type="button" data-open="dlg-new"><i data-lucide="plus"></i> Nouveau compte</button><% } %>
     </div>
 
@@ -74,6 +75,7 @@ Installez l'application Surfeo, puis collez cette clé à l'écran d'activation.
       <div class="rs-row"><span class="k">Serveur</span><span class="v"><%= server.node ? server.node.name : '—' %></span></div>
       <div class="rs-row"><span class="k">Fin de mon accès</span><span class="v"><%= accountEnd %></span></div>
     </div>
+    <% if (isSub) { %><%- include('_sub', { part: 'home' }) %><% } %>
   </section>
 
   <!-- ============================== COMPTES ============================== -->
@@ -164,12 +166,14 @@ Installez l'application Surfeo, puis collez cette clé à l'écran d'activation.
     <% } %>
   </section>
 
+  <% if (isSub) { %><%- include('_sub', { part: 'view' }) %><% } %>
+
   <!-- ============================== MON COMPTE ============================== -->
   <section class="rs-view" id="v-me">
     <div class="rs-hero"><div><h1>Mon compte</h1></div></div>
     <div class="rs-card rs-me">
       <div class="rs-avatar"><%= reseller.username.charAt(0).toUpperCase() %></div>
-      <div><b><%= reseller.username %></b><span>Revendeur · accès jusqu'au <%= accountEnd %></span></div>
+      <div><b><%= reseller.username %></b><span><%= isSub ? 'Sous-admin' : 'Revendeur' %> · accès jusqu'au <%= accountEnd %></span></div>
     </div>
     <div class="rs-card">
       <h2>Changer mon mot de passe</h2>
@@ -186,6 +190,7 @@ Installez l'application Surfeo, puis collez cette clé à l'écran d'activation.
   <nav class="rs-nav">
     <button type="button" data-view="v-home"><i data-lucide="layout-dashboard"></i>Tableau</button>
     <button type="button" data-view="v-accounts"><i data-lucide="users"></i>Comptes</button>
+    <% if (isSub) { %><button type="button" data-view="v-resellers"><i data-lucide="briefcase"></i>Revendeurs</button><% } %>
     <button type="button" data-view="v-me"><i data-lucide="user"></i>Mon</button>
   </nav>
 </div>
@@ -321,6 +326,8 @@ Installez l'application Surfeo, puis collez cette clé à l'écran d'activation.
   </div>
 </dialog>
 <% } %>
+
+<% if (isSub) { %><%- include('_sub', { part: 'dialogs' }) %><% } %>
 
 <script>
 (function () {
