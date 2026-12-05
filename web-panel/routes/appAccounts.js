@@ -62,6 +62,7 @@ router.get('/', (req, res) => {
   res.render('admin/app_accounts', {
     accounts: accountsWithUsage,
     profiles,
+    nodes: require('../lib/nodes').listWithStats(),
     createdKey,
     // Build the base URL dynamically from the incoming request so this works on any
     // server without any hardcoded domain: req.hostname is whatever domain/IP the
@@ -98,29 +99,30 @@ router.post('/create', (req, res) => {
     const profile = db.prepare('SELECT * FROM connection_profiles WHERE id = ?').get(profile_id);
     if (!profile) throw new Error('Profil de connexion sélectionné introuvable.');
 
-    // Check if account with same username already exists
-    if (system.sshUserExistsOnSystem(username)) {
-      throw new Error(`L'utilisateur système "${username}" existe déjà.`);
-    }
+    // Server of the account: its agent creates the SSH user there (empty = this machine, legacy)
+    const surfeo = require('../lib/surfeo');
+    const nodeId = req.body.node_id ? parseInt(req.body.node_id, 10) || null : null;
+    surfeo.assertNameFree(username, nodeId);
 
-    // Create system / users.db entry for SSH
     const finalPassword = password && password.trim() ? password.trim() : system.randomPassword(16);
-    system.createSshUser({
-      username,
-      password: finalPassword,
-      expiryDate: expiry_date || '',
-      maxConnections: parseInt(max_connections, 10) || maxDev,
-      quotaGb: quota_gb === '' ? null : parseFloat(quota_gb)
-    });
+    if (!nodeId) {
+      system.createSshUser({
+        username,
+        password: finalPassword,
+        expiryDate: expiry_date || '',
+        maxConnections: parseInt(max_connections, 10) || maxDev,
+        quotaGb: quota_gb === '' ? null : parseFloat(quota_gb)
+      });
+    }
 
     // Generate a unique status_token for the public client status page
     const statusToken = crypto.randomBytes(16).toString('hex');
 
     // Insert into app_accounts
     const insertAccount = db.prepare(`
-      INSERT INTO app_accounts (username, type, profile_id, device_id, state, quota_gb, expiry_date, password, max_devices, status_token)
-      VALUES (?, ?, ?, ?, 'pending', ?, ?, ?, ?, ?)
-    `).run(username, type || 'ssh', profile_id, formattedDeviceId, parseFloat(quota_gb) || 0, expiry_date || '', finalPassword, maxDev, statusToken);
+      INSERT INTO app_accounts (username, type, profile_id, device_id, state, quota_gb, expiry_date, password, max_devices, status_token, node_id)
+      VALUES (?, ?, ?, ?, 'pending', ?, ?, ?, ?, ?, ?)
+    `).run(username, type || 'ssh', profile_id, formattedDeviceId, parseFloat(quota_gb) || 0, expiry_date || '', finalPassword, maxDev, statusToken, nodeId);
 
     const accountId = insertAccount.lastInsertRowid;
 
@@ -181,7 +183,7 @@ router.post('/:id/reset-traffic', (req, res) => {
     if (!account) throw new Error('Compte introuvable.');
 
     system.resetAppAccountUsage(account);
-    try { system.unlockSshUser(account.username); } catch {}
+    require('../lib/surfeo').local(account, () => system.unlockSshUser(account.username));
 
     const isDateExpired = expiry.isExpired(account.expiry_date);
     if ((account.state === 'expired' || account.state === 'quota_exceeded') && !isDateExpired) {
@@ -285,7 +287,7 @@ router.post('/:id/edit', (req, res) => {
     const expiryDate = req.body.expiry_date || '';
     const maxDev = Math.max(1, parseInt(req.body.max_devices, 10) || acc.max_devices || 2);
 
-    system.renewSshUser(acc.username, expiryDate, maxDev, quotaGb > 0 ? quotaGb : 0);
+    require('../lib/surfeo').local(acc, () => system.renewSshUser(acc.username, expiryDate, maxDev, quotaGb > 0 ? quotaGb : 0));
     db.prepare('UPDATE app_accounts SET quota_gb = ?, expiry_date = ?, max_devices = ? WHERE id = ?')
       .run(quotaGb, expiryDate, maxDev, id);
 
@@ -293,7 +295,7 @@ router.post('/:id/edit', (req, res) => {
     const stillOver = quotaGb > 0 && usedGb >= quotaGb;
     if (['expired', 'quota_exhausted', 'quota_exceeded'].includes(acc.state) && !expiry.isExpired(expiryDate) && !stillOver) {
       db.prepare("UPDATE app_accounts SET state = 'active' WHERE id = ?").run(id);
-      try { system.unlockSshUser(acc.username); } catch {}
+      require('../lib/surfeo').local(acc, () => system.unlockSshUser(acc.username));
     }
     audit.log('admin', req.session.username, 'app_account_edit',
       `Compte Surfeo "${acc.username}" modifié (expiration ${expiryDate || 'jamais'}, quota ${quotaGb || 'illimité'} Go, ${maxDev} appareils)`, acc.reseller_id || null);
@@ -327,7 +329,7 @@ router.post('/:id/delete', (req, res) => {
     if (!account) throw new Error('Compte introuvable.');
 
     // Delete system user
-    try { system.deleteSshUser(account.username); } catch {}
+    require('../lib/surfeo').local(account, () => system.deleteSshUser(account.username));
 
     db.prepare('DELETE FROM app_accounts WHERE id = ?').run(id);
 

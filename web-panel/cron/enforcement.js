@@ -97,7 +97,7 @@ function runEnforcement() {
         const activeSurfeo = db.prepare(`SELECT * FROM app_accounts WHERE reseller_id = ? AND state = 'active'`).all(reseller.id);
         for (const a of activeSurfeo) {
           try {
-            system.lockSshUser(a.username);
+            if (!a.node_id) system.lockSshUser(a.username);
             db.prepare(`UPDATE app_accounts SET state = 'quota_exhausted' WHERE id = ?`).run(a.id);
           } catch (e) { console.error('Erreur verrouillage Surfeo', a.id, e.message); }
         }
@@ -109,7 +109,7 @@ function runEnforcement() {
           const ownOver = ownQuota > 0 && ownUsedGb >= ownQuota;
           if (!ownOver && !expiry.isExpired(a.expiry_date)) {
             try {
-              system.unlockSshUser(a.username);
+              if (!a.node_id) system.unlockSshUser(a.username);
               db.prepare(`UPDATE app_accounts SET state = 'active' WHERE id = ?`).run(a.id);
             } catch (e) { console.error('Erreur déverrouillage Surfeo', a.id, e.message); }
           }

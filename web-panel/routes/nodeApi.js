@@ -25,14 +25,18 @@ router.get('/state', (req, res) => {
   // Surfeo accounts imported from this server (SSH users managed by its agent)
   const names = new Set(rows.map((r) => r.identifier));
   const surfeo = db.prepare(`
-    SELECT username, password, max_devices, state FROM app_accounts
+    SELECT id, username, password, max_devices, state, expiry_date, quota_gb, node_id, usage_bytes FROM app_accounts
     WHERE node_id = ? AND password IS NOT NULL AND password != ''
   `).all(req.node.id).filter((a) => !names.has(a.username));
+  const expiry = require('../lib/expiry');
+  const usable = (a) => (a.state === 'active' || a.state === 'pending')
+    && !expiry.isExpired(a.expiry_date)
+    && !(a.quota_gb > 0 && (a.usage_bytes || 0) >= a.quota_gb * 1024 ** 3);
   res.json({
     node: { id: req.node.id, name: req.node.name, wsPath: req.node.ws_path },
     accounts: surfeo.map((a) => ({
       user: a.username, kind: 'ssh', secret: a.password, maxConn: a.max_devices || 2,
-      active: a.state === 'active' || a.state === 'pending'
+      active: usable(a)
     })).concat(rows.map((r) => ({
       user: r.identifier,
       kind: r.type,                 // ssh | xray

@@ -53,7 +53,7 @@ function getUserUsedBytes(username) {
 function buildSubscriptionInfo(appAccount) {
   try {
     let userEntry = {};
-    try {
+    if (!appAccount.node_id) try {
       const usersDb = system.readUsersDb();
       userEntry = usersDb.find((u) => u.username && u.username.toLowerCase() === (appAccount.username || '').toLowerCase()) || {};
     } catch (dbErr) {
@@ -82,7 +82,9 @@ function buildSubscriptionInfo(appAccount) {
     // Count active sessions safely
     let activeSessions = 0;
     try {
-      activeSessions = system.getOnlineSshCounts().get(appAccount.username) || 0;
+      activeSessions = appAccount.node_id
+        ? (appAccount.online || 0) // reported by its server's agent
+        : (system.getOnlineSshCounts().get(appAccount.username) || 0);
     } catch {
       activeSessions = 0;
     }
@@ -113,7 +115,7 @@ function buildSubscriptionInfo(appAccount) {
  */
 function buildConfigPayload(profile, appAccount) {
   let userEntry = {};
-  try {
+  if (!appAccount.node_id) try {
     const usersDb = system.readUsersDb();
     userEntry = usersDb.find((u) => u.username && u.username.toLowerCase() === (appAccount.username || '').toLowerCase()) || {};
   } catch (dbErr) {

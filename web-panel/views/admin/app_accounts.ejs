@@ -210,6 +210,13 @@ Installez l'application Surfeo, puis collez cette clé à l'écran d'activation.
         <div class="field"><label for="password">Mot de passe (vide = automatique)</label><input type="password" id="password" name="password" autocomplete="new-password"></div>
       </div>
       <div class="field" style="margin-top:12px;">
+        <label for="node_id">Serveur du compte</label>
+        <select id="node_id" name="node_id">
+          <% (typeof nodes !== 'undefined' ? nodes : []).forEach(n => { %><option value="<%= n.id %>" <%= n.is_local ? 'selected' : '' %> <%= n.status !== 'active' ? 'disabled' : '' %>><%= n.name %></option><% }) %>
+        </select>
+        <div class="hint">Le compte SSH est créé sur ce serveur (sous 30 s). Choisissez un profil qui pointe vers ce même serveur.</div>
+      </div>
+      <div class="field" style="margin-top:12px;">
         <label for="profile_id">Profil de connexion</label>
         <select id="profile_id" name="profile_id" required>
           <% profiles.forEach(p => { %><option value="<%= p.id %>"><%= p.name %> (<%= p.type.toUpperCase() %>)</option><% }) %>

@@ -151,6 +151,20 @@ function toInput(v) {
   return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}T${p(d.getHours())}:${p(d.getMinutes())}`;
 }
 
+/** Surfeo profiles that point to this server (by host or by "(server name)" suffix); all if none match. */
+function profilesForNode(nodeId) {
+  const all = db.prepare('SELECT id, name, type, params FROM connection_profiles WHERE is_active = 1 ORDER BY name ASC').all();
+  const node = nodeId ? db.prepare('SELECT * FROM nodes WHERE id = ?').get(nodeId) : null;
+  if (!node) return all;
+  const hosts = [node.cdn_host, node.domain, node.ip].filter(Boolean).map((h) => String(h).toLowerCase());
+  const mine = all.filter((p) => {
+    let host = '';
+    try { const o = JSON.parse(p.params || '{}'); host = String(o.host || o.server || '').toLowerCase(); } catch {}
+    return (host && hosts.includes(host)) || p.name.toLowerCase().endsWith(`(${node.name.toLowerCase()})`);
+  });
+  return mine.length ? mine : all;
+}
+
 router.get('/', (req, res) => {
   const reseller = loadSelf(req);
   if (!reseller) return res.redirect('/login');
@@ -231,7 +245,7 @@ router.get('/', (req, res) => {
   res.render('reseller/home', {
     reseller, stats, accounts, surfeo, maxSurfeo, expiringSoon,
     server: typesLib.resellerServerTypes(reseller),
-    profiles: db.prepare('SELECT id, name, type FROM connection_profiles WHERE is_active = 1 ORDER BY name ASC').all(),
+    profiles: profilesForNode(reseller.node_id),
     accountEnd: fmtDate(reseller.expiry_date),
     createdKey, autoSheetId, subData: req.subData || null,
     error: req.query.error, success: req.query.success
@@ -398,27 +412,30 @@ router.post('/surfeo/create', (req, res) => {
     const profile = db.prepare('SELECT * FROM connection_profiles WHERE id = ?').get(profile_id);
     if (!profile) throw new Error('Profil de connexion sélectionné introuvable.');
 
-    if (system.sshUserExistsOnSystem(username)) {
-      throw new Error(`L'utilisateur système "${username}" existe déjà.`);
-    }
+    // The account lives on the reseller's server: its agent creates the SSH user (<= 30 s).
+    const surfeo = require('../lib/surfeo');
+    const nodeId = reseller.node_id || null;
+    surfeo.assertNameFree(username, nodeId);
 
     const finalPassword = password && password.trim() ? password.trim() : system.randomPassword(16);
-    system.createSshUser({
-      username,
-      password: finalPassword,
-      expiryDate: expiry_date || '',
-      maxConnections: maxDev,
-      quotaGb: quota_gb === '' ? null : parseFloat(quota_gb)
-    });
+    if (!nodeId) {
+      system.createSshUser({
+        username,
+        password: finalPassword,
+        expiryDate: expiry_date || '',
+        maxConnections: maxDev,
+        quotaGb: quota_gb === '' ? null : parseFloat(quota_gb)
+      });
+    }
 
     // Generate a unique status_token for the public client status page
     const crypto = require('crypto');
     const statusToken = crypto.randomBytes(16).toString('hex');
 
     const insertAccount = db.prepare(`
-      INSERT INTO app_accounts (username, type, profile_id, device_id, state, quota_gb, expiry_date, password, reseller_id, max_devices, status_token)
-      VALUES (?, ?, ?, ?, 'pending', ?, ?, ?, ?, ?, ?)
-    `).run(username, type || 'ssh', profile_id, formattedDeviceId, parseFloat(quota_gb) || 0, expiry_date || '', finalPassword, reseller.id, maxDev, statusToken);
+      INSERT INTO app_accounts (username, type, profile_id, device_id, state, quota_gb, expiry_date, password, reseller_id, max_devices, status_token, node_id)
+      VALUES (?, ?, ?, ?, 'pending', ?, ?, ?, ?, ?, ?, ?)
+    `).run(username, type || 'ssh', profile_id, formattedDeviceId, parseFloat(quota_gb) || 0, expiry_date || '', finalPassword, reseller.id, maxDev, statusToken, nodeId);
 
     const accountId = insertAccount.lastInsertRowid;
 
@@ -489,7 +506,7 @@ router.post('/surfeo/:id/reset-traffic', (req, res) => {
     }
 
     system.resetAppAccountUsage(acc);
-    try { system.unlockSshUser(acc.username); } catch {}
+    require('../lib/surfeo').local(acc, () => system.unlockSshUser(acc.username));
 
     const isDateExpired = expiry.isExpired(acc.expiry_date);
     if ((acc.state === 'expired' || acc.state === 'quota_exceeded') && !isDateExpired) {
@@ -538,7 +555,9 @@ router.post('/surfeo/:id/delete', (req, res) => {
       .run(usedGb, reseller.id);
   }
 
-  system.deleteSshUser(acc.username);
+  require('../lib/surfeo').local(acc, () => system.deleteSshUser(acc.username)); // node: removed by its agent
+  db.prepare('DELETE FROM activation_keys WHERE app_account_id = ?').run(id);
+  db.prepare('DELETE FROM app_account_devices WHERE app_account_id = ?').run(id);
   db.prepare('DELETE FROM app_accounts WHERE id = ?').run(id);
   res.redirect('/reseller?success=' + encodeURIComponent(`Compte Surfeo ${acc.username} supprimé.`));
 });
