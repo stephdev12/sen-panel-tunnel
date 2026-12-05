@@ -85,15 +85,55 @@ function save({ id, nodeId, name, kind, lines, v2, note, isActive }) {
 }
 
 /** Type names a reseller may use (allowed_types = list of names). */
+function allowedNames(reseller) {
+  try { return JSON.parse(reseller.allowed_types || '[]'); } catch { return []; }
+}
+
 function namesForReseller(reseller) {
-  let allowed = [];
-  try { allowed = JSON.parse(reseller.allowed_types || '[]'); } catch { /* ignore */ }
+  const allowed = allowedNames(reseller);
   const active = db.prepare(`
     SELECT t.name, t.kind FROM client_types t JOIN nodes n ON n.id = t.node_id
     WHERE t.is_active = 1 AND n.status != 'disabled'
     GROUP BY t.name ORDER BY t.name COLLATE NOCASE
   `).all();
   return active.filter((t) => allowed.includes(t.name)).map((t) => ({ name: t.name, kind: t.kind, kindLabel: KINDS[t.kind] ? KINDS[t.kind].label : t.kind }));
+}
+
+/**
+ * Servers offered to a reseller when creating an account, with the types available on each.
+ * A server is listed only if it has at least one type this reseller is allowed to use.
+ * `full` = closed or no room left (shown greyed in the UI, not selectable).
+ */
+function serversForReseller(reseller) {
+  const allowed = allowedNames(reseller);
+  if (!allowed.length) return [];
+  const stats = new Map(nodes.listWithStats().map((n) => [n.id, n]));
+  const rows = db.prepare('SELECT * FROM client_types WHERE is_active = 1').all()
+    .filter((t) => allowed.includes(t.name));
+  const byNode = new Map();
+  for (const t of rows) {
+    const n = stats.get(t.node_id);
+    if (!n || n.status === 'disabled') continue;
+    if (!byNode.has(n.id)) byNode.set(n.id, []);
+    byNode.get(n.id).push({ id: t.id, name: t.name, kind: t.kind, kindLabel: KINDS[t.kind] ? KINDS[t.kind].label : t.kind });
+  }
+  const out = [];
+  for (const [nodeId, list] of byNode) {
+    const n = stats.get(nodeId);
+    const full = n.status !== 'active' || n.accounts >= n.max_accounts;
+    out.push({
+      id: n.id,
+      name: n.name,
+      full,
+      reason: n.status === 'closed' ? 'fermé' : (n.status !== 'active' ? 'indisponible' : (n.accounts >= n.max_accounts ? 'plein' : '')),
+      accounts: n.accounts,
+      maxAccounts: n.max_accounts,
+      fillPct: n.fillPct,
+      types: list.sort((a, b) => a.name.localeCompare(b.name))
+    });
+  }
+  // Available servers first, then by fill level
+  return out.sort((a, b) => (Number(a.full) - Number(b.full)) || (a.fillPct - b.fillPct) || a.name.localeCompare(b.name));
 }
 
 function allNames() {
@@ -167,4 +207,4 @@ function buildSheet(client) {
   return { title, typeName: type ? type.name : null, server: node ? node.name : null, lines, copyAll };
 }
 
-module.exports = { KINDS, DEFAULT_LINES, DEFAULT_V2, list, get, save, namesForReseller, allNames, pickForCreation, resolveForClient, buildSheet };
+module.exports = { KINDS, DEFAULT_LINES, DEFAULT_V2, list, get, save, namesForReseller, serversForReseller, allNames, pickForCreation, resolveForClient, buildSheet };

@@ -190,7 +190,7 @@ router.get('/resellers/:id', (req, res) => {
   req.session.sheetClientId = null;
   res.render('admin/reseller_detail', {
     reseller, stats, clients: clientsWithUsage, deletedClients, activity, protocols: config.PROTOCOLS,
-    resellerTypes: typesLib.namesForReseller(reseller), allTypeNames: typesLib.allNames(), autoSheetId,
+    resellerTypes: typesLib.namesForReseller(reseller), serverTypes: typesLib.serversForReseller(reseller), allTypeNames: typesLib.allNames(), autoSheetId,
     error: req.query.error, success: req.query.success
   });
 });
@@ -318,7 +318,7 @@ router.get('/clients/:clientId/sheet', (req, res) => {
 router.post('/resellers/:id/clients', (req, res) => {
   const resellerId = req.params.id;
   try {
-    if (req.body.type_name) {
+    if (req.body.type_id) {
       const created = clientsLib.createFromType(resellerId, req.body, actorFrom(req));
       req.session.sheetClientId = created.id;
       return res.redirect(`/admin/resellers/${resellerId}?success=` + encodeURIComponent(`Compte « ${created.identifier} » créé.`));

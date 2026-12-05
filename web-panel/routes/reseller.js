@@ -102,11 +102,13 @@ router.get('/', (req, res) => {
   const rIsStdPort = !rPublicPort || rPublicPort === '80' || rPublicPort === '443';
   const panelBaseUrl = req.protocol + '://' + req.hostname + (rIsStdPort ? '' : ':' + rPublicPort);
 
-  const resellerTypes = require('../lib/types').namesForReseller(reseller);
+  const typesLib = require('../lib/types');
+  const resellerTypes = typesLib.namesForReseller(reseller);
+  const serverTypes = typesLib.serversForReseller(reseller);
   const autoSheetId = req.session.sheetClientId || null;
   req.session.sheetClientId = null;
   res.render('reseller/dashboard', {
-    reseller, stats, clients, deletedClients, activity, allowedProtocols, resellerTypes, autoSheetId,
+    reseller, stats, clients, deletedClients, activity, allowedProtocols, resellerTypes, serverTypes, autoSheetId,
     surfeoAccounts: surfeoAccountsWithUsage, profiles, createdKey, panelBaseUrl,
     error: req.query.error, success: req.query.success
   });
@@ -122,7 +124,7 @@ router.get('/activity', (req, res) => {
 router.post('/clients', (req, res) => {
   const reseller = loadSelf(req);
   try {
-    if (req.body.type_name) {
+    if (req.body.type_id) {
       const created = clientsLib.createFromType(reseller.id, req.body, actorFrom(req));
       req.session.sheetClientId = created.id;
       return res.redirect('/reseller?success=' + encodeURIComponent(`Compte « ${created.identifier} » créé.`));
