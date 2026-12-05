@@ -105,10 +105,11 @@ router.get('/', (req, res) => {
   const typesLib = require('../lib/types');
   const resellerTypes = typesLib.namesForReseller(reseller);
   const serverTypes = typesLib.serversForReseller(reseller);
+  const resellerServer = typesLib.resellerServerTypes(reseller);
   const autoSheetId = req.session.sheetClientId || null;
   req.session.sheetClientId = null;
   res.render('reseller/dashboard', {
-    reseller, stats, clients, deletedClients, activity, allowedProtocols, resellerTypes, serverTypes, autoSheetId,
+    reseller, stats, clients, deletedClients, activity, allowedProtocols, resellerTypes, serverTypes, resellerServer, autoSheetId,
     surfeoAccounts: surfeoAccountsWithUsage, profiles, createdKey, panelBaseUrl,
     error: req.query.error, success: req.query.success
   });

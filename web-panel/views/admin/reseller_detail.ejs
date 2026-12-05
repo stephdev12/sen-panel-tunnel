@@ -81,7 +81,17 @@
       <div class="panel">
         <div class="card-head"><h2><i data-lucide="sliders-horizontal"></i> <%= t('detail.settings_title') %></h2></div>
         <form method="POST" action="/admin/resellers/<%= reseller.id %>/edit">
-          <div class="fieldset">
+          <div class="field">
+            <label>Serveur du revendeur</label>
+            <select name="node_id">
+              <option value="">— aucun (le revendeur ne peut pas créer de compte) —</option>
+              <% (typeof nodes !== 'undefined' ? nodes : []).forEach(n => { %>
+                <option value="<%= n.id %>" <%= reseller.node_id === n.id ? 'selected' : '' %> <%= (n.status !== 'active' && reseller.node_id !== n.id) ? 'disabled' : '' %>><%= n.name %> (<%= n.accounts %>/<%= n.max_accounts %>)<%= n.status !== 'active' ? ' — ' + n.status : '' %></option>
+              <% }) %>
+            </select>
+            <div class="hint">Les clients de ce revendeur sont créés sur ce serveur, avec les types définis pour lui (onglet Types).</div>
+          </div>
+          <div class="fieldset" style="margin-top:12px;">
             <div class="fieldset-title"><i data-lucide="contact"></i> Clients SSH / ZiVPN</div>
             <div class="form-grid three">
               <div class="field"><label><%= t('form.max_users') %></label><input type="number" name="max_users" value="<%= reseller.max_users %>" min="1" required></div>
@@ -103,20 +113,6 @@
                 <label class="checkbox-pill"><input type="checkbox" name="protocols" value="<%= p.key %>" <%= allowed.includes(p.key) ? 'checked' : '' %>> <%= p.label %></label>
               <% }) %>
             </div>
-          </div>
-          <div class="field" style="margin-top:12px;">
-            <label>Types autorisés (création de comptes)</label>
-            <% const allowedTypes = (() => { try { return JSON.parse(reseller.allowed_types || '[]'); } catch (e) { return []; } })(); %>
-            <% if (!allTypeNames.length) { %>
-              <div class="hint">Aucun type : créez-en dans <a href="/admin/types">Types</a>.</div>
-            <% } else { %>
-              <div class="checkbox-row">
-                <% allTypeNames.forEach(tn => { %>
-                  <label class="checkbox-pill"><input type="checkbox" name="allowed_types" value="<%= tn.name %>" <%= allowedTypes.includes(tn.name) ? 'checked' : '' %>> <%= tn.name %></label>
-                <% }) %>
-              </div>
-              <div class="hint">Si au moins un type est coché, le revendeur crée ses comptes en choisissant un type (nom, mot de passe, durée, connexions).</div>
-            <% } %>
           </div>
           <div class="field" style="margin-top:12px;"><label><%= t('common.notes') %></label><textarea name="notes" rows="2"><%= reseller.notes || '' %></textarea></div>
           <div class="details-actions"><button class="btn" type="submit"><i data-lucide="save"></i> <%= t('common.save') %></button></div>

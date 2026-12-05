@@ -65,6 +65,7 @@ router.get('/', (req, res) => {
 
   res.render('admin/dashboard', {
     resellers: enriched,
+    nodes: require('../lib/nodes').listWithStats(),
     protocols: config.PROTOCOLS,
     activity: audit.recent(null, 8),
     alerts,
@@ -144,14 +145,15 @@ router.get('/activity', (req, res) => {
 
 router.post('/resellers', (req, res) => {
   try {
-    const { username, password, max_users, data_quota_gb, max_surfeo_users, surfeo_quota_gb, expiry_date, notes } = req.body;
+    const { username, password, max_users, data_quota_gb, max_surfeo_users, surfeo_quota_gb, expiry_date, notes, node_id } = req.body;
     const protocols = [].concat(req.body.protocols || []);
     if (!username || !password) throw new Error('Nom d\'utilisateur et mot de passe requis.');
+    const nodeId = node_id ? (parseInt(node_id, 10) || null) : null;
 
     const hash = bcrypt.hashSync(password, 10);
     const info = db.prepare(`
-      INSERT INTO resellers (username, password_hash, data_quota_gb, max_users, max_surfeo_users, surfeo_quota_gb, protocols, expiry_date, notes)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+      INSERT INTO resellers (username, password_hash, data_quota_gb, max_users, max_surfeo_users, surfeo_quota_gb, protocols, expiry_date, notes, node_id)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `).run(
       username,
       hash,
@@ -161,7 +163,8 @@ router.post('/resellers', (req, res) => {
       surfeo_quota_gb === '' ? null : (parseFloat(surfeo_quota_gb) || null),
       JSON.stringify(protocols),
       expiry_date || null,
-      notes || ''
+      notes || '',
+      nodeId
     );
 
     audit.log('admin', req.session.username, 'reseller_create', `Création du reseller "${username}"`, info.lastInsertRowid);
@@ -190,7 +193,9 @@ router.get('/resellers/:id', (req, res) => {
   req.session.sheetClientId = null;
   res.render('admin/reseller_detail', {
     reseller, stats, clients: clientsWithUsage, deletedClients, activity, protocols: config.PROTOCOLS,
-    resellerTypes: typesLib.namesForReseller(reseller), serverTypes: typesLib.serversForReseller(reseller), allTypeNames: typesLib.allNames(), autoSheetId,
+    resellerTypes: typesLib.namesForReseller(reseller), serverTypes: typesLib.serversForReseller(reseller),
+    resellerServer: typesLib.resellerServerTypes(reseller), nodes: require('../lib/nodes').listWithStats(),
+    allTypeNames: typesLib.allNames(), autoSheetId,
     error: req.query.error, success: req.query.success
   });
 });
@@ -201,7 +206,8 @@ router.post('/resellers/:id/edit', (req, res) => {
     const { max_users, data_quota_gb, max_surfeo_users, surfeo_quota_gb, expiry_date, notes, new_password } = req.body;
     const protocols = [].concat(req.body.protocols || []);
     const allowedTypes = [].concat(req.body.allowed_types || []).filter(Boolean);
-    db.prepare('UPDATE resellers SET allowed_types = ? WHERE id = ?').run(JSON.stringify(allowedTypes), id);
+    const nodeId = req.body.node_id ? (parseInt(req.body.node_id, 10) || null) : null;
+    db.prepare('UPDATE resellers SET allowed_types = ?, node_id = ? WHERE id = ?').run(JSON.stringify(allowedTypes), nodeId, id);
 
     db.prepare(`
       UPDATE resellers SET max_users = ?, data_quota_gb = ?, max_surfeo_users = ?, surfeo_quota_gb = ?, protocols = ?, expiry_date = ?, notes = ?

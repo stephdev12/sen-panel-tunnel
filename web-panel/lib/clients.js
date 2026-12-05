@@ -105,19 +105,17 @@ function createClient(resellerId, input, actor) {
  */
 function createFromType(resellerId, body, actor) {
   const types = require('./types');
-  const typesDb = require('../db/database');
   const nodesLib = require('./nodes');
   const reseller = getReseller(resellerId);
+  if (!reseller.node_id) throw new Error('Aucun serveur attribué à ce revendeur. L\'administrateur doit en définir un.');
 
-  // The reseller picked a server, then one of its types.
+  // The server is the reseller's assigned one; he only chose a type on it.
   const typeId = parseInt(body.type_id, 10);
   const type = typeId ? types.get(typeId) : null;
-  if (!type || !type.is_active) throw new Error('Type indisponible. Rechargez la page.');
-  const allowed = (() => { try { return JSON.parse(reseller.allowed_types || '[]'); } catch { return []; } })();
-  if (!allowed.includes(type.name)) throw new Error('Ce type n\'est pas autorisé pour ce revendeur.');
-  const node = nodesLib.listWithStats().find((n) => n.id === type.node_id);
-  if (!node || node.status !== 'active') throw new Error('Ce serveur n\'accepte plus de nouveaux comptes.');
-  if (node.accounts >= node.max_accounts) throw new Error(`Le serveur « ${node.name} » est plein. Choisissez-en un autre.`);
+  if (!type || !type.is_active || type.node_id !== reseller.node_id) throw new Error('Type indisponible. Rechargez la page.');
+  const node = nodesLib.listWithStats().find((n) => n.id === reseller.node_id);
+  if (!node || node.status !== 'active') throw new Error('Votre serveur n\'accepte plus de nouveaux comptes. Contactez l\'administrateur.');
+  if (node.accounts >= node.max_accounts) throw new Error('Votre serveur est plein. Contactez l\'administrateur.');
 
   let expiryDate = body.expiryDate || null;
   const days = parseInt(body.duration_days, 10);

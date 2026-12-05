@@ -1,0 +1,56 @@
+// One place to read consumption, whichever server an account lives on.
+//
+// Accounts on a tunnel node (clients.node_id / app_accounts.node_id set) have their usage
+// in the database (usage_bytes, and usage_daily filled by the agents' reports).
+// Legacy accounts still on the master read the local /etc/novaxtunnel/bandwidth/*.usage files.
+const fs = require('fs');
+const path = require('path');
+const config = require('../config');
+const db = require('../db/database');
+
+function localTotal(username) {
+  try {
+    const n = parseInt(fs.readFileSync(path.join(config.BANDWIDTH_DIR, `${username}.usage`), 'utf8').trim(), 10);
+    return Number.isFinite(n) ? n : 0;
+  } catch { return 0; }
+}
+
+function localDay(username, dateStr) {
+  try {
+    const n = parseInt(fs.readFileSync(path.join(config.BANDWIDTH_DIR, `${username}-${dateStr}.usage`), 'utf8').trim(), 10);
+    return Number.isFinite(n) ? n : 0;
+  } catch { return 0; }
+}
+
+/** Cumulative bytes used by a `clients` row. */
+function clientBytes(client) {
+  return client.node_id ? (client.usage_bytes || 0) : localTotal(client.identifier);
+}
+
+/** Cumulative bytes used by an `app_accounts` row (Surfeo). */
+function appBytes(acc) {
+  return acc.node_id ? (acc.usage_bytes || 0) : localTotal(acc.username);
+}
+
+function dailyFromDb(ownerKind, ownerId, dateStr) {
+  const row = db.prepare('SELECT bytes FROM usage_daily WHERE owner_kind = ? AND owner_id = ? AND day = ?')
+    .get(ownerKind, ownerId, dateStr);
+  return row ? row.bytes : 0;
+}
+
+/** Last N days as [{ date, bytes }], most-recent last. */
+function last14(ownerKind, row) {
+  const days = [];
+  const now = new Date();
+  const onNode = !!row.node_id;
+  const username = row.identifier || row.username;
+  for (let i = 13; i >= 0; i--) {
+    const d = new Date(now);
+    d.setDate(d.getDate() - i);
+    const dateStr = d.toISOString().slice(0, 10);
+    days.push({ date: dateStr, bytes: onNode ? dailyFromDb(ownerKind, row.id, dateStr) : localDay(username, dateStr) });
+  }
+  return days;
+}
+
+module.exports = { clientBytes, appBytes, last14 };

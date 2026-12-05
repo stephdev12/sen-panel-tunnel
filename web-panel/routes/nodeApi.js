@@ -54,17 +54,32 @@ router.post('/report', (req, res) => {
   const resetOnline = db.prepare('UPDATE clients SET online = 0 WHERE node_id = ?');
   const setOnline = db.prepare('UPDATE clients SET online = ? WHERE node_id = ? AND identifier = ? AND deleted = 0');
 
+  const findClient = db.prepare('SELECT id FROM clients WHERE node_id = ? AND identifier = ? AND deleted = 0');
+  const findApp = db.prepare('SELECT id FROM app_accounts WHERE node_id = ? AND username = ?');
+  const bumpDaily = db.prepare(`INSERT INTO usage_daily (owner_kind, owner_id, day, bytes) VALUES (?, ?, ?, ?)
+    ON CONFLICT(owner_kind, owner_id, day) DO UPDATE SET bytes = bytes + excluded.bytes`);
+  const resetAppOnline = db.prepare('UPDATE app_accounts SET online = 0 WHERE node_id = ?');
+  const setAppOnline = db.prepare('UPDATE app_accounts SET online = ? WHERE node_id = ? AND username = ?');
+  const d = new Date();
+  const today = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+
   db.transaction(() => {
     for (const [user, bytes] of Object.entries(usage)) {
       const n = Math.floor(Number(bytes));
-      if (Number.isFinite(n) && n > 0 && n < 1e13) {
-        if (addUsage.run(n, req.node.id, user).changes === 0) addAppUsage.run(n, req.node.id, user);
+      if (!Number.isFinite(n) || n <= 0 || n >= 1e13) continue;
+      if (addUsage.run(n, req.node.id, user).changes > 0) {
+        const c = findClient.get(req.node.id, user);
+        if (c) bumpDaily.run('client', c.id, today, n);
+      } else if (addAppUsage.run(n, req.node.id, user).changes > 0) {
+        const a = findApp.get(req.node.id, user);
+        if (a) bumpDaily.run('app', a.id, today, n);
       }
     }
     resetOnline.run(req.node.id);
+    resetAppOnline.run(req.node.id);
     for (const [user, count] of Object.entries(online)) {
       const n = Math.max(0, Math.floor(Number(count)) || 0);
-      if (n > 0) setOnline.run(n, req.node.id, user);
+      if (n > 0) { if (setOnline.run(n, req.node.id, user).changes === 0) setAppOnline.run(n, req.node.id, user); }
     }
     const metrics = body.metrics && typeof body.metrics === 'object' ? body.metrics : {};
     db.prepare("UPDATE nodes SET last_seen = datetime('now'), metrics = ?, ip = COALESCE(ip, ?) WHERE id = ?")

@@ -153,6 +153,18 @@ function pickForCreation(name) {
   return { type: { ...candidates[0].type, ...parseFields(candidates[0].type) }, node: candidates[0].node };
 }
 
+/** The reseller's assigned server and the active types defined on it (what he can create). */
+function resellerServerTypes(reseller) {
+  if (!reseller || !reseller.node_id) return { node: null, types: [], full: false };
+  const node = nodes.listWithStats().find((n) => n.id === reseller.node_id);
+  if (!node) return { node: null, types: [], full: false };
+  const types = db.prepare('SELECT * FROM client_types WHERE node_id = ? AND is_active = 1 ORDER BY name COLLATE NOCASE')
+    .all(node.id)
+    .map((t) => ({ id: t.id, name: t.name, kind: t.kind, kindLabel: KINDS[t.kind] ? KINDS[t.kind].label : t.kind }));
+  const full = node.status !== 'active' || node.accounts >= node.max_accounts;
+  return { node, types, full };
+}
+
 /** The type settings to show for a client: same type name, on the client's CURRENT server. */
 function resolveForClient(client) {
   if (!client.type_id) return null;
@@ -207,4 +219,4 @@ function buildSheet(client) {
   return { title, typeName: type ? type.name : null, server: node ? node.name : null, lines, copyAll };
 }
 
-module.exports = { KINDS, DEFAULT_LINES, DEFAULT_V2, list, get, save, namesForReseller, serversForReseller, allNames, pickForCreation, resolveForClient, buildSheet };
+module.exports = { KINDS, DEFAULT_LINES, DEFAULT_V2, list, get, save, namesForReseller, serversForReseller, resellerServerTypes, allNames, pickForCreation, resolveForClient, buildSheet };

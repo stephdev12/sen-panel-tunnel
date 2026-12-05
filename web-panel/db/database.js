@@ -312,6 +312,19 @@ try { db.exec('ALTER TABLE app_accounts ADD COLUMN usage_bytes INTEGER NOT NULL 
 try { db.exec('ALTER TABLE nodes ADD COLUMN key_secret TEXT'); } catch {}
 try { db.exec('ALTER TABLE nodes ADD COLUMN server_code TEXT'); } catch {}
 try { db.exec('ALTER TABLE nodes ADD COLUMN import_done INTEGER NOT NULL DEFAULT 0'); } catch {}
+try { db.exec('ALTER TABLE app_accounts ADD COLUMN online INTEGER NOT NULL DEFAULT 0'); } catch {}
+// Default server assigned to a reseller: all its clients are created there
+try { db.exec('ALTER TABLE resellers ADD COLUMN node_id INTEGER'); } catch {}
+// Per-day consumption, filled by the agents' reports (for the client status graph)
+db.exec(`
+CREATE TABLE IF NOT EXISTS usage_daily (
+  owner_kind TEXT NOT NULL,          -- 'client' | 'app'
+  owner_id INTEGER NOT NULL,
+  day TEXT NOT NULL,                 -- YYYY-MM-DD (server local date)
+  bytes INTEGER NOT NULL DEFAULT 0,
+  PRIMARY KEY (owner_kind, owner_id, day)
+);
+`);
 // Passwords a merged reseller had on the other old panels (all accepted until it changes its password)
 db.exec(`
 CREATE TABLE IF NOT EXISTS reseller_alt_passwords (

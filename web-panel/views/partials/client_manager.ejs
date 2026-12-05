@@ -11,9 +11,9 @@
   const onlineNow = clients.filter((c) => (c.onlineCount || 0) > 0).length;
   const typeLabel = (t) => t === 'ssh' ? 'SSH' : (t === 'xray' ? 'V2Ray' : 'ZiVPN');
   const hasUsage = (t) => t === 'ssh' || t === 'xray';
-  const tTypes = (typeof resellerTypes !== 'undefined' && resellerTypes) ? resellerTypes : [];
-  const sTypes = (typeof serverTypes !== 'undefined' && serverTypes) ? serverTypes : [];
-  const canCreate = tTypes.length > 0 || allowedProtocols.length > 0;
+  const rSrv = (typeof resellerServer !== 'undefined' && resellerServer) ? resellerServer : { node: null, types: [], full: false };
+  const createReady = !!(rSrv.node && !rSrv.full && rSrv.types.length);
+  const canCreate = createReady || allowedProtocols.length > 0;
   const sheetAuto = (typeof autoSheetId !== 'undefined' && autoSheetId) ? autoSheetId : '';
 %>
 <section>
@@ -175,7 +175,7 @@
   <% } %>
 </section>
 
-<% if (tTypes.length) { %>
+<% if (createReady) { %>
 <button class="fab" type="button" data-open="dlg-new-client" aria-label="Nouveau compte"><i data-lucide="user-plus"></i></button>
 
 <dialog class="sheet" id="dlg-new-client">
@@ -185,27 +185,22 @@
       <h3><i data-lucide="user-plus"></i> Nouveau compte</h3>
       <button type="button" class="icon-btn" data-close aria-label="Fermer"><i data-lucide="x"></i></button>
     </div>
-    <% if (!sTypes.length) { %>
-      <p class="dim">Aucun serveur disponible pour vos types autorisés. Tous les serveurs sont peut-être pleins ou fermés : contactez l'administrateur.</p>
-      <div class="sheet-foot"><button type="button" class="btn subtle" data-close>Fermer</button></div>
-    <% } else { %>
     <form method="POST" action="<%= createAction %>" id="type-client-form">
+      <% if (rSrv.types.length > 1) { %>
       <div class="field">
-        <label>Serveur</label>
-        <select name="server_select" id="tc-server">
-          <% sTypes.forEach((srv, i) => { %>
-            <option value="<%= srv.id %>" <%= srv.full ? 'disabled' : '' %> <%= (!srv.full && !sTypes.slice(0, i).some(x => !x.full)) ? 'selected' : '' %>>
-              <%= srv.name %><% if (srv.full) { %> — <%= srv.reason %><% } else { %> (<%= srv.accounts %>/<%= srv.maxAccounts %>)<% } %>
-            </option>
-          <% }) %>
-        </select>
-        <div class="hint">Les serveurs pleins ou fermés sont grisés.</div>
-      </div>
-
-      <div class="field" style="margin-top:14px;">
         <label>Type</label>
-        <div class="type-grid" id="tc-types"></div>
+        <div class="type-grid">
+          <% rSrv.types.forEach((ty, i) => { %>
+            <label class="type-card">
+              <input type="radio" name="type_pick" value="<%= ty.id %>" data-kind="<%= ty.kind %>" <%= i === 0 ? 'checked' : '' %> required>
+              <span class="type-card-body"><b><%= ty.name %></b><small><%= ty.kindLabel %></small></span>
+            </label>
+          <% }) %>
+        </div>
       </div>
+      <% } else { %>
+        <input type="radio" name="type_pick" value="<%= rSrv.types[0].id %>" data-kind="<%= rSrv.types[0].kind %>" checked hidden>
+      <% } %>
       <input type="hidden" name="type_id" id="tc-type-id">
 
       <div class="form-grid two" style="margin-top:14px;">
@@ -224,41 +219,17 @@
       <div class="field" style="margin-top:12px;"><label>Limite de data (Go)</label><input type="number" step="0.1" min="0" name="quotaGb" placeholder="Vide = illimité"></div>
       <div class="sheet-foot">
         <button type="button" class="btn subtle" data-close>Annuler</button>
-        <button class="btn" type="submit" id="tc-submit"><i data-lucide="check"></i> Créer et afficher la fiche</button>
+        <button class="btn" type="submit"><i data-lucide="check"></i> Créer et afficher la fiche</button>
       </div>
     </form>
-    <% } %>
   </div>
 </dialog>
 <script>
   (function () {
     var form = document.getElementById('type-client-form');
     if (!form) return;
-    var servers = <%- JSON.stringify(sTypes) %>;
-    var byId = {}; servers.forEach(function (s) { byId[s.id] = s; });
-    var serverSel = document.getElementById('tc-server');
-    var typesBox = document.getElementById('tc-types');
     var typeIdInput = document.getElementById('tc-type-id');
-    var submit = document.getElementById('tc-submit');
-
-    function esc(t) { var d = document.createElement('div'); d.textContent = t; return d.innerHTML; }
-
-    function renderTypes() {
-      var srv = byId[serverSel.value];
-      typesBox.innerHTML = '';
-      if (!srv || !srv.types.length) { typeIdInput.value = ''; if (submit) submit.disabled = true; return; }
-      srv.types.forEach(function (ty, i) {
-        var lbl = document.createElement('label');
-        lbl.className = 'type-card';
-        lbl.innerHTML = '<input type="radio" name="type_pick" value="' + ty.id + '" data-kind="' + esc(ty.kind) + '"' + (i === 0 ? ' checked' : '') + '>' +
-          '<span class="type-card-body"><b>' + esc(ty.name) + '</b><small>' + esc(ty.kindLabel) + '</small></span>';
-        typesBox.appendChild(lbl);
-      });
-      if (submit) submit.disabled = false;
-      syncFields();
-    }
-
-    function syncFields() {
+    function sync() {
       var r = form.querySelector('input[name="type_pick"]:checked');
       typeIdInput.value = r ? r.value : '';
       var isSsh = !r || r.dataset.kind.indexOf('v2ray') !== 0;
@@ -266,18 +237,13 @@
         el.style.display = isSsh ? '' : 'none';
         el.querySelectorAll('input').forEach(function (i) { i.disabled = !isSsh; });
       });
-      var custom = document.getElementById('tc-duration').value === '0';
-      document.getElementById('tc-date').style.display = custom ? '' : 'none';
+      document.getElementById('tc-date').style.display = document.getElementById('tc-duration').value === '0' ? '' : 'none';
     }
-
-    serverSel.addEventListener('change', renderTypes);
-    form.addEventListener('change', function (e) {
-      if (e.target.name === 'type_pick' || e.target.id === 'tc-duration') syncFields();
-    });
-    renderTypes();
+    form.addEventListener('change', sync);
+    sync();
   })();
 </script>
-<% } else if (allowedProtocols.length > 0) { %>
+<% } else if (allowedProtocols.length > 0) { %><% } else if (allowedProtocols.length > 0) { %>
 <button class="fab" type="button" data-open="dlg-new-client" aria-label="<%= t('clients.create_title') %>"><i data-lucide="user-plus"></i></button>
 
 <dialog class="sheet" id="dlg-new-client">

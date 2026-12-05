@@ -184,6 +184,16 @@
         <div class="field"><label><%= t('form.username') %></label><input type="text" name="username" required autocomplete="off" placeholder="ex: revendeur01"></div>
         <div class="field"><label><%= t('form.password') %></label><input type="password" name="password" required autocomplete="new-password"></div>
       </div>
+      <div class="field" style="margin-top:12px;">
+        <label>Serveur du revendeur</label>
+        <select name="node_id" required>
+          <option value="">— choisir un serveur —</option>
+          <% (typeof nodes !== 'undefined' ? nodes : []).forEach(n => { %>
+            <option value="<%= n.id %>" <%= n.status !== 'active' ? 'disabled' : '' %>><%= n.name %><%= n.status !== 'active' ? ' (indisponible)' : ` (${n.accounts}/${n.max_accounts})` %></option>
+          <% }) %>
+        </select>
+        <div class="hint">Tous ses clients seront créés sur ce serveur, avec les types définis pour ce serveur.</div>
+      </div>
       <div class="fieldset" style="margin-top:12px;">
         <div class="fieldset-title"><i data-lucide="contact"></i> Clients SSH / ZiVPN</div>
         <div class="form-grid three">
