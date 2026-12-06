@@ -64,20 +64,37 @@ done
 load_conf() { [[ -f "$CONF" ]] && . "$CONF"; }
 
 find_bin() {
-    local b=""
+    local b="" t
     if [[ -f "$BADVPN_UNIT" ]]; then
-        b=$(grep -m1 '^ExecStart=' "$BADVPN_UNIT" | sed -E 's/^ExecStart=([^ ]+).*/\1/')
+        # the word of ExecStart that is the badvpn-udpgw binary (ExecStart may start with screen, bash -c...)
+        for t in $(grep -m1 '^ExecStart=' "$BADVPN_UNIT" | sed -E 's/^ExecStart=[-@+!]*//' | tr -d "\"'"); do
+            [[ "$t" == *badvpn-udpgw && -x "$t" ]] && { b="$t"; break; }
+        done
     fi
     [[ -x "$b" ]] || b=$(command -v badvpn-udpgw 2>/dev/null || true)
     [[ -x "$b" ]] || b=/usr/local/bin/badvpn-udpgw
-    [[ -x "$b" ]] && echo "$b"
+    [[ -x "$b" ]] || b=$(find /usr/local /usr/bin /root -name badvpn-udpgw -type f -perm -u+x 2>/dev/null | head -1)
+    [[ -n "$b" && -x "$b" ]] && echo "$b"
 }
 
 # Port n°k (1-based): 7300, 7301, ...
 port_of() { echo $(( FRONT_PORT + $1 - 1 )); }
 
-# Core for instance k: from the last core downwards (core 0 keeps the network interrupts)
-core_of() { local c; c=$(nproc); echo $(( (c - 1 - ($1 - 1) % c + c) % c )); }
+# CPUs this server may use (a container can be limited to e.g. 8-11): "0-3,6" -> 0 1 2 3 6
+allowed_cpus() {
+    local list part a b i
+    list=$(awk '/^Cpus_allowed_list:/ {print $2}' /proc/self/status 2>/dev/null)
+    [[ -n "$list" ]] || list="0-$(( $(nproc) - 1 ))"
+    for part in ${list//,/ }; do
+        if [[ "$part" == *-* ]]; then a=${part%-*}; b=${part#*-}; for (( i = a; i <= b; i++ )); do echo -n "$i "; done
+        else echo -n "$part "; fi
+    done
+}
+# Core for instance k: from the last allowed core downwards (the first ones keep the network interrupts)
+core_of() {
+    local cpus=($(allowed_cpus)); local c=${#cpus[@]}
+    echo "${cpus[$(( c - 1 - ($1 - 1) % c ))]}"
+}
 
 port_used_by_other() { # $1 port -> 0 if something that is NOT badvpn listens there
     local line
@@ -238,7 +255,23 @@ EOF
     for (( k = 2; k <= n; k++ )); do
         systemctl is-active --quiet "sen-udpgw@$(port_of $k).service" || { err "instance $(port_of $k) ne démarre pas"; bad=1; }
     done
+    if (( bad )) && (( PIN )); then
+        warn "Échec avec cœurs fixés : nouvel essai sans fixer les cœurs."
+        rm -rf /etc/systemd/system/sen-udpgw@*.service.d
+        sed -i '/^CPUAffinity=/d' "$BADVPN_DROPIN"
+        sed -i 's/^UDPGW_PIN=.*/UDPGW_PIN="0"/' "$CONF"
+        systemctl daemon-reload
+        systemctl restart badvpn.service
+        for (( k = 2; k <= n; k++ )); do systemctl restart "sen-udpgw@$(port_of $k).service"; done
+        sleep 1; bad=0
+        systemctl is-active --quiet badvpn.service || bad=1
+        for (( k = 2; k <= n; k++ )); do systemctl is-active --quiet "sen-udpgw@$(port_of $k).service" || bad=1; done
+        (( bad )) || warn "Instances lancées sans cœur fixé (le système les répartit lui-même)."
+    fi
     if (( bad )); then
+        err "Cause (journal de badvpn) :"
+        journalctl -u badvpn.service -n 6 --no-pager 2>/dev/null | sed 's/^/     /'
+        err "Binaire utilisé : $bin"
         err "Annulation : retour à un seul badvpn."
         cmd_remove quiet; exit 1
     fi
