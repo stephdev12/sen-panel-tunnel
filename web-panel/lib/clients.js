@@ -170,7 +170,7 @@ function deleteClient(clientId, actor) {
 
   audit.log(actor.type, actor.name, 'client_delete',
     `Suppression du compte ${labelOf(client.type)} "${client.identifier}"` +
-    (usageGb > 0 ? ` (${usageGb.toFixed(3)} Go consommés conservés dans le total du reseller)` : ''),
+    (usageGb > 0 ? ` (${usageGb.toFixed(1)} Go consommés conservés dans le total du reseller)` : ''),
     client.reseller_id);
 }
 
@@ -187,7 +187,7 @@ function resetClientUsage(clientId, actor) {
   }
   audit.log(actor.type, actor.name, 'client_reset_usage',
     `Consommation remise à zéro pour "${client.identifier}"` +
-    (usageGb > 0 ? ` (${usageGb.toFixed(3)} Go conservés dans le total du reseller)` : ''),
+    (usageGb > 0 ? ` (${usageGb.toFixed(1)} Go conservés dans le total du reseller)` : ''),
     client.reseller_id);
 }
 

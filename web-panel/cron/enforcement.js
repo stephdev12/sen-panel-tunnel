@@ -62,7 +62,7 @@ function runEnforcement() {
     if (shouldLock && reseller.status === 'active') {
       const reason = isExpired 
         ? `compte expiré le ${reseller.expiry_date}` 
-        : `quota de données simple atteint (${stats.consumedTotalGb.toFixed(2)} / ${reseller.data_quota_gb} Go)`;
+        : `quota de données simple atteint (${stats.consumedTotalGb.toFixed(1)} / ${reseller.data_quota_gb} Go)`;
 
       db.prepare(`UPDATE resellers SET status = 'locked_expired' WHERE id = ?`).run(reseller.id);
       audit.log('system', 'système (enforcement)', 'reseller_lock_expired',
@@ -170,7 +170,7 @@ function runEnforcement() {
         clientsLib.lockClient(c.id, QUOTA_ACTOR);
         db.prepare(`UPDATE clients SET status = 'locked_expired' WHERE id = ?`).run(c.id);
         audit.log('system', 'système (quota)', 'client_lock_quota',
-          `Compte ${c.type.toUpperCase()} "${c.identifier}" verrouillé automatiquement (quota de données atteint : ${usageGb.toFixed(2)} / ${c.quota_gb} Go)`, c.reseller_id);
+          `Compte ${c.type.toUpperCase()} "${c.identifier}" verrouillé automatiquement (quota de données atteint : ${usageGb.toFixed(1)} / ${c.quota_gb} Go)`, c.reseller_id);
       } catch (e) { console.error('Erreur verrouillage (quota) client', c.id, e.message); }
     }
   }

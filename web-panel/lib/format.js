@@ -22,8 +22,8 @@ function formatDataSize(gb, lang) {
     idx += 1;
   }
 
-  // Go and above: 3 decimals (1 Mo steps) so live consumption visibly moves
-  const rounded = idx === 0 ? Math.round(bytes) : (idx >= 3 ? bytes.toFixed(3) : parseFloat(bytes.toFixed(bytes < 10 ? 2 : 1)));
+  // One decimal everywhere (e.g. 151.4 Go, 512.3 Mo)
+  const rounded = idx === 0 ? Math.round(bytes) : bytes.toFixed(1);
   return `${sign}${rounded} ${units[idx]}`;
 }
 

@@ -139,15 +139,15 @@
       if (bps == null || isNaN(bps)) return '—';
       if (bps < 1024) return bps + ' B/s';
       if (bps < 1024 * 1024) return (bps / 1024).toFixed(1) + ' KB/s';
-      if (bps < 1024 * 1024 * 1024) return (bps / 1024 / 1024).toFixed(2) + ' MB/s';
-      return (bps / 1024 / 1024 / 1024).toFixed(2) + ' GB/s';
+      if (bps < 1024 * 1024 * 1024) return (bps / 1024 / 1024).toFixed(1) + ' MB/s';
+      return (bps / 1024 / 1024 / 1024).toFixed(1) + ' GB/s';
     }
 
     function fmtTotal(bytes) {
       if (bytes == null || isNaN(bytes)) return '—';
       const mb = Math.round(bytes / 1024 / 1024);
       if (mb < 1024) return mb + ' MB';
-      return (mb / 1024).toFixed(2) + ' GB';
+      return (mb / 1024).toFixed(1) + ' GB';
     }
 
     async function poll() {

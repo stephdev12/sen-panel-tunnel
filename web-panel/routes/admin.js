@@ -440,7 +440,7 @@ router.post('/resellers/:id/reset-quota', (req, res) => {
     }
 
     audit.log('admin', req.session.username, 'reseller_reset_quota',
-      `Quota simple consommé remis à zéro pour "${reseller.username}" (consommation précédente : ${statsBefore.consumedTotalGb.toFixed(2)} Go)`, id);
+      `Quota simple consommé remis à zéro pour "${reseller.username}" (consommation précédente : ${statsBefore.consumedTotalGb.toFixed(1)} Go)`, id);
     res.redirect(`/admin/resellers/${id}?success=` + encodeURIComponent('Quota de consommation simple du revendeur réinitialisé avec succès.'));
   } catch (e) {
     res.redirect(`/admin/resellers/${id}?error=` + encodeURIComponent(e.message));
@@ -458,7 +458,7 @@ router.post('/resellers/:id/reset-surfeo-quota', (req, res) => {
     db.prepare('UPDATE resellers SET surfeo_quota_reset_offset_gb = ? WHERE id = ?').run(rawSurfeoTotalGb, id);
 
     audit.log('admin', req.session.username, 'reseller_reset_surfeo_quota',
-      `Quota Surfeo consommé remis à zéro pour "${reseller.username}" (consommation précédente : ${statsBefore.surfeoConsumedTotalGb.toFixed(2)} Go)`, id);
+      `Quota Surfeo consommé remis à zéro pour "${reseller.username}" (consommation précédente : ${statsBefore.surfeoConsumedTotalGb.toFixed(1)} Go)`, id);
     res.redirect(`/admin/resellers/${id}?success=` + encodeURIComponent('Quota de consommation Surfeo du revendeur réinitialisé avec succès.'));
   } catch (e) {
     res.redirect(`/admin/resellers/${id}?error=` + encodeURIComponent(e.message));

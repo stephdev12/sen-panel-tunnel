@@ -18,8 +18,8 @@ function onlineOf(row, username) {
 
 function fmtBytes(b) {
   if (b == null || b <= 0) return '0 Mo';
-  if (b >= 1024 ** 3) return (b / 1024 ** 3).toFixed(3) + ' Go';
-  if (b >= 1024 ** 2) return (b / 1024 ** 2).toFixed(2) + ' Mo';
+  if (b >= 1024 ** 3) return (b / 1024 ** 3).toFixed(1) + ' Go';
+  if (b >= 1024 ** 2) return (b / 1024 ** 2).toFixed(1) + ' Mo';
   if (b >= 1024) return (b / 1024).toFixed(1) + ' Ko';
   return b + ' o';
 }

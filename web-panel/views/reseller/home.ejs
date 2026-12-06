@@ -1,6 +1,6 @@
 <%- include('../partials/head', { title: 'SEN PANEL', extraCss: '/css/reseller.css?v=3' }) %>
 <%
-  const gb = (v) => { v = Number(v) || 0; return v >= 1 ? v.toFixed(3) + ' Go' : Math.round(v * 1024) + ' Mo'; };
+  const gb = (v) => { v = Number(v) || 0; return v >= 1 ? v.toFixed(1) + ' Go' : Math.round(v * 1024) + ' Mo'; };
   const lvl = (p) => p >= 90 ? 'crit' : (p >= 75 ? 'warn' : '');
   const statusText = { active: 'Actif', expired: 'Expiré', locked: 'Bloqué', pending: 'En attente' };
   const canCreate = !!(server.node && !server.full && server.types.length) && reseller.status === 'active';
@@ -452,7 +452,7 @@ Installez l'application Surfeo, puis collez cette clé à l'écran d'activation.
   }
   document.querySelectorAll('[data-sheet]').forEach(function (b) { b.addEventListener('click', function () { openSheet(b.dataset.sheet); }); });
   // ---- Live numbers: refreshed every 20 s without reloading (agents report every 30 s)
-  function gbf(v) { v = Number(v) || 0; return v >= 1 ? v.toFixed(3) + ' Go' : Math.round(v * 1024) + ' Mo'; }
+  function gbf(v) { v = Number(v) || 0; return v >= 1 ? v.toFixed(1) + ' Go' : Math.round(v * 1024) + ' Mo'; }
   function setBar(el, p) { if (!el) return; el.classList.toggle('warn', p >= 75 && p < 90); el.classList.toggle('crit', p >= 90); el.firstElementChild.style.width = p + '%'; }
   var last = Date.now();
   function poll() {

@@ -41,7 +41,7 @@ function assertCanCreate(sub, { quotaGb }) {
   if (sub.data_quota_gb != null) {
     if (st.remainingGb <= 0) throw new Error('Votre enveloppe de données est épuisée.');
     if (quotaGb != null && quotaGb > 0 && quotaGb > st.remainingGb) {
-      throw new Error(`Quota demandé (${quotaGb} Go) supérieur à votre enveloppe restante (${st.remainingGb.toFixed(2)} Go).`);
+      throw new Error(`Quota demandé (${quotaGb} Go) supérieur à votre enveloppe restante (${st.remainingGb.toFixed(1)} Go).`);
     }
     // A reseller with an unlimited quota would uncap the sub-admin's envelope.
     if (quotaGb == null) throw new Error('Vous devez fixer un quota de données (pas d\'illimité).');
