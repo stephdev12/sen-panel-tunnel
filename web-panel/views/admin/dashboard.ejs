@@ -97,6 +97,9 @@
         <div class="rs-row"><span class="k">CPU · <%= health.cpus %> cœur<%= health.cpus > 1 ? 's' : '' %></span><span class="v"><%= health.cpuPct %>%</span></div>
         <div class="rs-bar <%= lvl(health.cpuPct) %>"><span style="width:<%= health.cpuPct %>%"></span></div>
       </div>
+      <% if (health.cpuMaxCore != null) { %>
+      <div class="rs-row"><span class="k">Cœur le plus chargé</span><span class="v" style="<%= health.cpuMaxCore >= 90 ? 'color:var(--danger)' : '' %>"><%= health.cpuMaxCore %>%</span></div>
+      <% } %>
       <div class="rs-limit">
         <div class="rs-row"><span class="k">Mémoire</span><span class="v"><%= health.memUsedPct %>%</span></div>
         <div class="rs-bar <%= lvl(health.memUsedPct) %>"><span style="width:<%= health.memUsedPct %>%"></span></div>

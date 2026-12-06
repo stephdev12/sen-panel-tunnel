@@ -274,6 +274,14 @@ bash "$INSTALL_DIR/sen-turbo.sh" >/dev/null 2>&1 || true
 bash "$INSTALL_DIR/sen-turbo.sh" --finish >/dev/null 2>&1 || true
 systemctl is-active --quiet senproxy-ws && ok "senproxy actif (2444 interne, 444 et 8888 publics)" || warn "senproxy inactif (bash sen-turbo.sh)"
 echo "     Contrôle de congestion : $(sysctl -n net.ipv4.tcp_congestion_control)"
+# badvpn-udpgw is single-threaded: spread it over several cores (port 7300 unchanged)
+if [[ -f /etc/systemd/system/badvpn.service ]] && [[ ! -f /etc/novaxtunnel/udpgw.conf ]]; then
+    if bash "$INSTALL_DIR/sen-udpgw.sh" install >>/var/log/sen-node-install.log 2>&1; then
+        ok "badvpn réparti sur plusieurs cœurs (détail : sen-udpgw status)"
+    else
+        warn "Répartition badvpn non appliquée (voir /var/log/sen-node-install.log)"
+    fi
+fi
 
 info "8/9 V2Ray (Xray)"
 if [[ ! -x /usr/local/bin/xray ]]; then

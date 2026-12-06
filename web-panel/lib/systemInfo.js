@@ -4,6 +4,28 @@
 // needless external-network latency to opening this page.
 const fs = require('fs');
 const os = require('os');
+
+// CPU sampler: average and busiest core over the last 5 s (os.cpus() deltas).
+const _cpu = { pct: null, maxCore: null, prev: null };
+function sampleCpu() {
+  try {
+    const now = require('os').cpus().map((c) => c.times);
+    if (_cpu.prev && _cpu.prev.length === now.length) {
+      let tot = 0; let idle = 0; let max = 0;
+      now.forEach((t, i) => {
+        const p = _cpu.prev[i];
+        const dt = (t.user + t.nice + t.sys + t.irq + t.idle) - (p.user + p.nice + p.sys + p.irq + p.idle);
+        const di = t.idle - p.idle;
+        tot += dt; idle += di;
+        if (dt > 0) max = Math.max(max, Math.round(100 * (dt - di) / dt));
+      });
+      if (tot > 0) { _cpu.pct = Math.max(0, Math.min(100, Math.round(100 * (tot - idle) / tot))); _cpu.maxCore = max; }
+    }
+    _cpu.prev = now;
+  } catch { /* no /proc */ }
+}
+sampleCpu();
+setInterval(sampleCpu, 5000).unref();
 const { execFileSync } = require('child_process');
 
 let cachedServerIp = null;
@@ -104,7 +126,9 @@ function getHealth() {
   return {
     cpus,
     load1: load[0],
-    cpuPct: Math.min(100, Math.round((load[0] / cpus) * 100)),
+    // Real CPU use (sampled every 5 s); the load average is only a fallback before the first sample
+    cpuPct: _cpu.pct != null ? _cpu.pct : Math.min(100, Math.round((load[0] / cpus) * 100)),
+    cpuMaxCore: _cpu.maxCore,
     memTotal,
     memUsedPct: Math.round(((memTotal - memAvail) / memTotal) * 100),
     diskPct,

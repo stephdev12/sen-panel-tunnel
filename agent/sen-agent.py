@@ -32,7 +32,7 @@ XRAY_CFG = '/usr/local/etc/xray/config.json'
 XRAY_SETTINGS = '/etc/novaxtunnel/xray.conf'
 GROUP = 'ffusers'
 INTERVAL = 30
-VERSION = '1.1.0'
+VERSION = '1.2.0'
 USER_RE = re.compile(r'^[a-zA-Z][a-zA-Z0-9_-]{2,31}$')
 TAG_VLESS, TAG_TROJAN = 'vless-ws', 'trojan-ws'
 
@@ -420,8 +420,40 @@ def metrics(state, sessions):
     out = {'agent': VERSION, 'cpus': os.cpu_count() or 1, 'sessions': sessions}
     try:
         out['load1'] = os.getloadavg()[0]
-        out['cpuPct'] = min(100, round(out['load1'] / out['cpus'] * 100))
     except OSError:
+        pass
+    # Real CPU use since the previous cycle (/proc/stat), average and busiest core.
+    # The load average is NOT a CPU %: a load of 6 on 6 cores can mean 50 % CPU.
+    try:
+        cur = {}
+        with open('/proc/stat') as f:
+            for line in f:
+                if line.startswith('cpu'):
+                    p = line.split()
+                    v = [int(x) for x in p[1:]]
+                    idle = v[3] + (v[4] if len(v) > 4 else 0)
+                    cur[p[0]] = [sum(v[:8]), idle]
+        prev = state.get('cpu') or {}
+        pcts = {}
+        for name, (tot, idle) in cur.items():
+            if name in prev:
+                dt, di = tot - prev[name][0], idle - prev[name][1]
+                if dt > 0:
+                    pcts[name] = max(0, min(100, round(100 * (dt - di) / dt)))
+        state['cpu'] = cur
+        if 'cpu' in pcts:
+            out['cpuPct'] = pcts['cpu']
+            cores = [v for k, v in pcts.items() if k != 'cpu']
+            if cores:
+                out['cpuMaxCore'] = max(cores)
+                out['coresSaturated'] = sum(1 for c in cores if c >= 90)
+    except (OSError, ValueError, IndexError):
+        pass
+    # badvpn instances (sen-udpgw): processes and their connections
+    try:
+        r = run(['pgrep', '-c', 'badvpn-udpgw'])
+        out['udpgw'] = int(r.stdout.strip()) if r and r.stdout.strip().isdigit() else 0
+    except Exception:  # noqa: BLE001
         pass
     try:
         mem = {}
