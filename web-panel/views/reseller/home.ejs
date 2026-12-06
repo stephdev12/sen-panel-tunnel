@@ -12,6 +12,8 @@
   const connPct = reseller.max_users ? Math.min(100, Math.round(stats.allocatedConnections / reseller.max_users * 100)) : 0;
   const isSub = typeof subData !== 'undefined' && !!subData;
   const dataPct = reseller.data_quota_gb ? Math.min(100, Math.round(stats.consumedTotalGb / reseller.data_quota_gb * 100)) : null;
+  const surfeoUsedGb = stats.surfeoConsumedTotalGb || 0;
+  const surfeoPct = reseller.surfeo_quota_gb ? Math.min(100, Math.round(surfeoUsedGb / reseller.surfeo_quota_gb * 100)) : null;
 %>
 <div class="rs">
   <header class="rs-top">
@@ -71,6 +73,10 @@ Installez l'application Surfeo, puis collez cette clé à l'écran d'activation.
       </div>
       <% if (surfeoOn) { %>
       <div class="rs-row"><span class="k">Comptes Surfeo</span><span class="v"><%= surfeo.length %> <small>/ <%= maxSurfeo %></small></span></div>
+      <div class="rs-limit">
+        <div class="rs-row"><span class="k">Data Surfeo</span><span class="v"><%= gb(surfeoUsedGb) %> <small>/ <%= reseller.surfeo_quota_gb != null ? gb(reseller.surfeo_quota_gb) : 'illimité' %></small></span></div>
+        <% if (surfeoPct != null) { %><div class="rs-bar <%= lvl(surfeoPct) %>"><span style="width:<%= surfeoPct %>%"></span></div><% } %>
+      </div>
       <% } %>
       <div class="rs-row"><span class="k">Serveur</span><span class="v"><%= server.node ? server.node.name : '—' %></span></div>
       <div class="rs-row"><span class="k">Fin de mon accès</span><span class="v"><%= accountEnd %></span></div>

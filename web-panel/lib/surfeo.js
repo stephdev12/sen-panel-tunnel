@@ -31,4 +31,19 @@ function local(acc, fn) {
   if (isLocal(acc)) { try { fn(); } catch (e) { console.error('Surfeo local', acc && acc.username, e.message); } }
 }
 
-module.exports = { isLocal, assertNameFree, local };
+
+/** Node whose host matches this profile's params (host/server); null = this master. */
+function nodeForProfile(profile) {
+  if (!profile) return null;
+  let host = '';
+  try { const o = JSON.parse(profile.params || '{}'); host = String(o.host || o.server || '').toLowerCase(); } catch {}
+  if (!host) return null;
+  const nodes = db.prepare('SELECT id, is_local, cdn_host, domain, ip FROM nodes').all();
+  for (const n of nodes) {
+    const hs = [n.cdn_host, n.domain, n.ip].filter(Boolean).map((h) => String(h).toLowerCase());
+    if (hs.includes(host)) return n.is_local ? null : n.id;
+  }
+  return null;
+}
+
+module.exports = { isLocal, assertNameFree, local, nodeForProfile };

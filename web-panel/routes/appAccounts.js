@@ -101,7 +101,7 @@ router.post('/create', (req, res) => {
 
     // Server of the account: its agent creates the SSH user there (empty = this machine, legacy)
     const surfeo = require('../lib/surfeo');
-    const nodeId = req.body.node_id ? parseInt(req.body.node_id, 10) || null : null;
+    const nodeId = surfeo.nodeForProfile(profile); // the profile points to a server; no manual choice
     surfeo.assertNameFree(username, nodeId);
 
     const finalPassword = password && password.trim() ? password.trim() : system.randomPassword(16);
