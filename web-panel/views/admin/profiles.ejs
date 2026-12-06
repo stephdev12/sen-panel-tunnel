@@ -92,6 +92,7 @@
             <tr>
               <th>Nom</th>
               <th>Type</th>
+              <th>Serveur</th>
               <th>Version OTA</th>
               <th>Hôte / Serveur</th>
               <th>Port</th>
@@ -106,6 +107,7 @@
             <tr>
               <td><b><%= p.name %></b></td>
               <td><span class="pill" style="color:var(--accent);"><%= p.type.toUpperCase() %></span></td>
+              <td><span class="dim"><%= p.nodeName %></span></td>
               <td><span class="pill" style="background:var(--surface-alt); border-color:var(--border);"><b class="mono">v<%= p.version %></b></span></td>
               <td class="mono"><%= p.type === 'ssh' ? (p.parsedParams.host || '-') : (p.parsedParams.server || '-') %></td>
               <td class="mono dim"><%= p.type === 'ssh' ? p.parsedParams.port : p.parsedParams.port %></td>
@@ -173,6 +175,14 @@
               <option value="ssh" selected>SSH + WebSocket / HTTP Payload</option>
               <option value="udp">UDP Custom</option>
             </select>
+          </div>
+          <div>
+            <label for="node_id">Serveur</label>
+            <select id="node_id" name="node_id">
+              <option value="">Serveur principal</option>
+              <% (typeof nodes !== 'undefined' ? nodes : []).forEach(n => { if (n.is_local) return; %><option value="<%= n.id %>"><%= n.name %></option><% }) %>
+            </select>
+            <div class="hint">Les comptes qui utilisent ce profil sont créés sur ce serveur.</div>
           </div>
         </div>
 
@@ -275,6 +285,13 @@
             <select id="edit_is_active" name="is_active">
               <option value="1">Actif</option>
               <option value="0">Inactif</option>
+            </select>
+          </div>
+          <div>
+            <label for="edit_node_id">Serveur</label>
+            <select id="edit_node_id" name="node_id">
+              <option value="">Serveur principal</option>
+              <% (typeof nodes !== 'undefined' ? nodes : []).forEach(n => { if (n.is_local) return; %><option value="<%= n.id %>"><%= n.name %></option><% }) %>
             </select>
           </div>
         </div>
@@ -451,6 +468,7 @@ function openEditModal(profile) {
 
   document.getElementById('edit_name').value = profile.name || '';
   document.getElementById('edit_is_active').value = profile.is_active ? '1' : '0';
+  document.getElementById('edit_node_id').value = profile.node_id ? String(profile.node_id) : '';
 
   var params = profile.parsedParams || {};
 

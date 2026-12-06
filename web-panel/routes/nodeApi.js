@@ -99,9 +99,9 @@ function importSurfeo(node, surfeo, resellerMap, result) {
   for (const p of (surfeo.profiles || [])) {
     const name = `${p.name} (${node.name})`;
     const existing = db.prepare('SELECT id FROM connection_profiles WHERE name = ?').get(name);
-    if (existing) { profileMap.set(p.id, existing.id); continue; }
-    const info = db.prepare('INSERT INTO connection_profiles (name, type, is_active, params, version) VALUES (?, ?, ?, ?, ?)')
-      .run(name, p.type || 'ssh', p.is_active ? 1 : 0, p.params || '{}', p.version || 1);
+    if (existing) { try { db.prepare('UPDATE connection_profiles SET node_id = COALESCE(node_id, ?) WHERE id = ?').run(node.id, existing.id); } catch {} profileMap.set(p.id, existing.id); continue; }
+    const info = db.prepare('INSERT INTO connection_profiles (name, type, is_active, params, version, node_id) VALUES (?, ?, ?, ?, ?, ?)')
+      .run(name, p.type || 'ssh', p.is_active ? 1 : 0, p.params || '{}', p.version || 1, node.id);
     profileMap.set(p.id, info.lastInsertRowid);
     result.surfeoProfiles += 1;
   }

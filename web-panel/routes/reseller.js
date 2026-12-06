@@ -152,17 +152,15 @@ function toInput(v) {
 }
 
 /** Surfeo profiles that point to this server (by host or by "(server name)" suffix); all if none match. */
+/** Only the Surfeo profiles that belong to the reseller's assigned server. */
 function profilesForNode(nodeId) {
-  const all = db.prepare('SELECT id, name, type, params FROM connection_profiles WHERE is_active = 1 ORDER BY name ASC').all();
-  const node = nodeId ? db.prepare('SELECT * FROM nodes WHERE id = ?').get(nodeId) : null;
-  if (!node) return all;
-  const hosts = [node.cdn_host, node.domain, node.ip].filter(Boolean).map((h) => String(h).toLowerCase());
-  const mine = all.filter((p) => {
-    let host = '';
-    try { const o = JSON.parse(p.params || '{}'); host = String(o.host || o.server || '').toLowerCase(); } catch {}
-    return (host && hosts.includes(host)) || p.name.toLowerCase().endsWith(`(${node.name.toLowerCase()})`);
-  });
-  return mine.length ? mine : all;
+  const node = nodeId ? db.prepare('SELECT id, is_local FROM nodes WHERE id = ?').get(nodeId) : null;
+  if (!node) return [];
+  // The master server ("Serveur principal", is_local) owns profiles with no node (node_id IS NULL).
+  if (node.is_local) {
+    return db.prepare('SELECT id, name, type, params FROM connection_profiles WHERE is_active = 1 AND (node_id IS NULL OR node_id = ?) ORDER BY name ASC').all(node.id);
+  }
+  return db.prepare('SELECT id, name, type, params FROM connection_profiles WHERE is_active = 1 AND node_id = ? ORDER BY name ASC').all(node.id);
 }
 
 router.get('/', (req, res) => {

@@ -343,6 +343,20 @@ CREATE TABLE IF NOT EXISTS reseller_alt_passwords (
 try { db.exec('ALTER TABLE clients ADD COLUMN type_id INTEGER'); } catch {}
 try { db.exec('ALTER TABLE clients ADD COLUMN usage_bytes INTEGER NOT NULL DEFAULT 0'); } catch {}
 try { db.exec('ALTER TABLE nodes ADD COLUMN usage_db INTEGER NOT NULL DEFAULT 0'); } catch {}
+try { db.exec('ALTER TABLE connection_profiles ADD COLUMN node_id INTEGER'); } catch {}
+// Backfill: profiles imported from a node are named "<name> (<node.name>)"; link them to it.
+try {
+  const unset = db.prepare('SELECT id, name FROM connection_profiles WHERE node_id IS NULL').all();
+  if (unset.length) {
+    const nodes = db.prepare('SELECT id, name FROM nodes WHERE is_local = 0').all();
+    const set = db.prepare('UPDATE connection_profiles SET node_id = ? WHERE id = ?');
+    for (const p of unset) {
+      const low = (p.name || '').toLowerCase();
+      const n = nodes.find((x) => low.endsWith('(' + String(x.name).toLowerCase() + ')'));
+      if (n) set.run(n.id, p.id);
+    }
+  }
+} catch {}
 try { db.exec('ALTER TABLE clients ADD COLUMN online INTEGER NOT NULL DEFAULT 0'); } catch {}
 try { db.exec("ALTER TABLE resellers ADD COLUMN allowed_types TEXT NOT NULL DEFAULT '[]'"); } catch {}
 try { db.exec('CREATE INDEX IF NOT EXISTS idx_clients_node ON clients(node_id)'); } catch {}

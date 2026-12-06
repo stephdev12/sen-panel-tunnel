@@ -17,11 +17,14 @@ router.get('/', (req, res) => {
   const totalUsers = db.prepare('SELECT COUNT(*) AS c FROM app_accounts').get().c;
   const currentWsPath = process.env.WS_PATH || '/sen';
 
+  const nodeList = require('../lib/nodes').listWithStats();
+  const nodeById = new Map(nodeList.map((n) => [n.id, n.name]));
   res.render('admin/profiles', {
+    nodes: nodeList,
     profiles: profiles.map((p) => {
       let params = {};
       try { params = JSON.parse(p.params); } catch {}
-      return { ...p, parsedParams: params };
+      return { ...p, parsedParams: params, nodeName: p.node_id ? (nodeById.get(p.node_id) || '—') : 'Serveur principal' };
     }),
     totalUsers,
     currentWsPath,
@@ -123,10 +126,11 @@ router.post('/create', (req, res) => {
       };
     }
 
+    const nodeId = req.body.node_id ? parseInt(req.body.node_id, 10) || null : null;
     db.prepare(`
-      INSERT INTO connection_profiles (name, type, is_active, params, version)
-      VALUES (?, ?, 1, ?, 1)
-    `).run(name, type, JSON.stringify(paramsObj));
+      INSERT INTO connection_profiles (name, type, is_active, params, version, node_id)
+      VALUES (?, ?, 1, ?, 1, ?)
+    `).run(name, type, JSON.stringify(paramsObj), nodeId);
 
     audit.log('admin', req.session.username, 'profile_create', `Création du profil "${name}" (${type})`);
     res.redirect('/admin/profiles?success=' + encodeURIComponent('Profil créé avec succès.'));
@@ -187,13 +191,14 @@ router.post('/:id/edit', (req, res) => {
 
     db.prepare(`
       UPDATE connection_profiles
-      SET name = ?, is_active = ?, params = ?, version = ?, updated_at = ?
+      SET name = ?, is_active = ?, params = ?, version = ?, node_id = ?, updated_at = ?
       WHERE id = ?
     `).run(
       name || existing.name,
       is_active === 'on' || is_active === '1' ? 1 : 0,
       JSON.stringify(paramsObj),
       nextVersion,
+      req.body.node_id !== undefined ? (req.body.node_id ? parseInt(req.body.node_id, 10) || null : null) : existing.node_id,
       now,
       id
     );
