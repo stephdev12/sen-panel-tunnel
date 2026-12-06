@@ -59,13 +59,39 @@ router.get('/', (req, res) => {
     surfeoAccounts: db.prepare('SELECT COUNT(*) AS n FROM app_accounts').get().n,
     surfeoActive: db.prepare("SELECT COUNT(*) AS n FROM app_accounts WHERE state = 'active'").get().n
   };
+  // Grand total of all consumption: resellers' clients and Surfeo, plus Surfeo accounts
+  // created by the admin (no reseller), plus the quota handed out to resellers.
+  const usageLib = require('../lib/usage');
+  let adminSurfeoGb = 0;
+  for (const a of db.prepare('SELECT id, username, node_id, usage_bytes FROM app_accounts WHERE reseller_id IS NULL').all()) {
+    adminSurfeoGb += usageLib.appBytes(a) / 1024 ** 3;
+  }
+  totals.surfeoGb += adminSurfeoGb;
+  totals.totalGb = totals.consumedGb + totals.surfeoGb;
+  totals.quotaGb = enriched.reduce((a, r) => a + (r.data_quota_gb || 0), 0);
+  totals.surfeoQuotaGb = enriched.reduce((a, r) => a + (r.surfeo_quota_gb || 0), 0);
+  totals.unlimited = enriched.filter((r) => r.data_quota_gb == null).length;
+
+  // Per server (accounts currently on it; accounts without a server count on the main one)
+  const nodeList = require('../lib/nodes').listWithStats();
+  const localNode = nodeList.find((n) => n.is_local);
+  const perNode = new Map(nodeList.map((n) => [n.id, { name: n.name, gb: 0 }]));
+  const bucket = (nodeId) => perNode.get(nodeId || (localNode && localNode.id));
+  for (const c of db.prepare("SELECT id, identifier, node_id, usage_bytes FROM clients WHERE deleted = 0 AND type IN ('ssh','xray')").all()) {
+    const b = bucket(c.node_id); if (b) b.gb += usageLib.clientBytes(c) / 1024 ** 3;
+  }
+  for (const a of db.prepare('SELECT id, username, node_id, usage_bytes FROM app_accounts').all()) {
+    const b = bucket(a.node_id); if (b) b.gb += usageLib.appBytes(a) / 1024 ** 3;
+  }
+  totals.perNode = [...perNode.values()].filter((n) => n.gb > 0).sort((x, y) => y.gb - x.gb);
+
   const topConsumers = [...enriched]
     .sort((a, b) => (b.stats.consumedTotalGb + (b.stats.surfeoConsumedTotalGb || 0)) - (a.stats.consumedTotalGb + (a.stats.surfeoConsumedTotalGb || 0)))
     .slice(0, 5);
 
   res.render('admin/dashboard', {
     resellers: enriched,
-    nodes: require('../lib/nodes').listWithStats(),
+    nodes: nodeList,
     protocols: config.PROTOCOLS,
     activity: audit.recent(null, 8),
     alerts,

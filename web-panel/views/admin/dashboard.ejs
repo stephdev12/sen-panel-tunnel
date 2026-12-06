@@ -20,6 +20,19 @@
       <div class="rs-stat"><div class="k">Surfeo</div><div class="v"><%= totals.surfeoActive %></div><div class="u">sur <%= totals.surfeoAccounts %> · <%= fmtData(totals.surfeoGb) %></div></div>
     </div>
 
+    <div class="rs-card">
+      <h2>Consommation totale</h2>
+      <div class="rs-row"><span class="k">Tout compris</span><span class="v" style="font-size:20px;"><%= fmtData(totals.totalGb) %></span></div>
+      <div class="rs-row"><span class="k">Clients (SSH / V2Ray)</span><span class="v"><%= fmtData(totals.consumedGb) %> <small>/ <%= totals.quotaGb ? fmtData(totals.quotaGb) : '∞' %> attribués<%= totals.unlimited ? ' · ' + totals.unlimited + ' illimité(s)' : '' %></small></span></div>
+      <div class="rs-row"><span class="k">Surfeo</span><span class="v"><%= fmtData(totals.surfeoGb) %> <small>/ <%= totals.surfeoQuotaGb ? fmtData(totals.surfeoQuotaGb) : '∞' %> attribués</small></span></div>
+      <% (totals.perNode || []).forEach(n => { const p = totals.totalGb > 0 ? Math.round(n.gb / totals.totalGb * 100) : 0; %>
+      <div class="rs-limit">
+        <div class="rs-row"><span class="k"><%= n.name %></span><span class="v"><%= fmtData(n.gb) %> <small>· <%= p %> %</small></span></div>
+        <div class="rs-bar"><span style="width:<%= p %>%"></span></div>
+      </div>
+      <% }) %>
+    </div>
+
     <% if (alerts.length) { %>
     <div class="rs-card">
       <h2>À surveiller · <%= alerts.length %></h2>
