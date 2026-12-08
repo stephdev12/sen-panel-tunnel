@@ -121,6 +121,10 @@ cron.schedule('*/2 * * * *', () => {
   try { runEnforcement(); } catch (e) { console.error('Enforcement error:', e.message); }
 });
 
+// Data alerts (push notifications) for clients who turned them on from their status page
+const { runPushAlerts } = require('./cron/pushAlerts');
+cron.schedule('*/2 * * * *', () => { runPushAlerts().catch((e) => console.error('Alertes push :', e.message)); });
+
 if (servesHttpsDirectly) {
   if (!config.CERT_PATH || !config.KEY_PATH || !fs.existsSync(config.CERT_PATH) || !fs.existsSync(config.KEY_PATH)) {
     console.error('TLS_MODE=node mais CERT_PATH/KEY_PATH sont manquants ou introuvables.');

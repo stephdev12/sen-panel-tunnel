@@ -5,6 +5,12 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
   <meta name="theme-color" content="#0b0b12">
   <title>Mon forfait — <%= typeof brand !== 'undefined' ? brand : 'SEN PANEL' %></title>
+  <% if (typeof token !== 'undefined' && token) { %>
+  <link rel="manifest" href="/client/<%= token %>/manifest.json">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-title" content="Mon forfait">
+  <link rel="apple-touch-icon" href="/img/forfait-icon.svg">
+  <% } %>
   <style>
     *,*::before,*::after{box-sizing:border-box;margin:0;padding:0}
     :root{
@@ -56,6 +62,17 @@
     .bars{display:flex;align-items:flex-end;gap:4px;height:70px}
     .bars .d{flex:1;background:var(--card2);border-radius:5px 5px 2px 2px;min-height:3px}
     .bars .d.today{background:linear-gradient(180deg,var(--accent),var(--accent2))}
+    .al-head{display:flex;align-items:center;justify-content:space-between;gap:14px}
+    .al-t{font-size:16px;font-weight:700}
+    .al-s{font-size:13.5px;color:var(--dim);margin-top:3px;line-height:1.4}
+    .al-hint{font-size:13.5px;color:var(--warn);margin-top:12px;line-height:1.45}
+    .sw{flex:none;position:relative;width:51px;height:31px;border-radius:999px;border:0;padding:0;cursor:pointer;background:var(--track);transition:background-color .2s ease}
+    .sw::after{content:"";position:absolute;top:2px;left:2px;width:27px;height:27px;border-radius:50%;background:#fff;box-shadow:0 2px 4px rgba(0,0,0,.3);transition:transform .2s ease}
+    .sw.on{background:var(--ok)}
+    .sw.on::after{transform:translateX(20px)}
+    .sw:disabled{opacity:.45;cursor:default}
+    .sw:focus-visible{outline:2px solid var(--accent);outline-offset:3px}
+    @media (prefers-reduced-motion: reduce){.sw,.sw::after{transition:none}}
   </style>
 </head>
 <body>
@@ -127,6 +144,19 @@
     </div>
   </div>
 
+  <% if (!unlimited) { %>
+  <div class="card" id="alerts" hidden>
+    <div class="al-head">
+      <div>
+        <div class="al-t">Alertes data</div>
+        <div class="al-s" id="al-sub">Une notification quand il reste 20 %, puis quand tout est consommé.</div>
+      </div>
+      <button class="sw" id="al-toggle" type="button" role="switch" aria-checked="false" aria-label="Alertes data"></button>
+    </div>
+    <div class="al-hint" id="al-hint" hidden></div>
+  </div>
+  <% } %>
+
   <% const totalDayBytes = history14.reduce((s, d) => s + d.bytes, 0); if (totalDayBytes > 0) { %>
   <div class="card history">
     <div class="htitle">Consommation des 14 derniers jours</div>
@@ -164,6 +194,55 @@
       }).catch(function(){});
     }
     setInterval(tick, 15000);
+
+    // ---- Data alerts (Web Push), turned on by the client on this device
+    var card = document.getElementById('alerts');
+    if (card && tok) {
+      var btn = document.getElementById('al-toggle'), sub = document.getElementById('al-sub'), hint = document.getElementById('al-hint');
+      var defaultSub = sub.textContent;
+      var setOn = function (on) { btn.classList.toggle('on', on); btn.setAttribute('aria-checked', on ? 'true' : 'false'); sub.textContent = on ? 'Activées sur cet appareil. Vous serez prévenu quand il restera 20 %, puis quand tout sera consommé.' : defaultSub; };
+      var say = function (t) { hint.textContent = t || ''; hint.hidden = !t; };
+      var keyBytes = function (b64) { var p = '='.repeat((4 - b64.length % 4) % 4); var r = atob((b64 + p).replace(/-/g, '+').replace(/_/g, '/')); var a = new Uint8Array(r.length); for (var i = 0; i < r.length; i++) a[i] = r.charCodeAt(i); return a; };
+      var post = function (path, body) { return fetch('/client/' + tok + path, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }); };
+      var supported = 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window;
+      var ios = /iphone|ipad|ipod/i.test(navigator.userAgent);
+      var standalone = window.navigator.standalone === true || (window.matchMedia && matchMedia('(display-mode: standalone)').matches);
+      fetch('/client/' + tok + '/push', { cache: 'no-store' }).then(function (r) { return r.ok ? r.json() : null; }).then(function (info) {
+        if (!info || info.unlimited || !info.available) return;
+        card.hidden = false;
+        if (!supported) {
+          btn.disabled = true;
+          say(ios && !standalone
+            ? 'Sur iPhone : touchez Partager puis « Sur l\'écran d\'accueil ». Ouvrez ensuite « Mon forfait » depuis l\'icône et activez les alertes.'
+            : 'Ce navigateur ne permet pas les notifications. Essayez avec Chrome.');
+          return;
+        }
+        navigator.serviceWorker.register('/sw-client.js', { scope: '/client/' }).then(function () { return navigator.serviceWorker.ready; }).then(function (reg) {
+          return reg.pushManager.getSubscription().then(function (s) {
+            setOn(!!s && Notification.permission === 'granted');
+            btn.addEventListener('click', function () {
+              btn.disabled = true; say('');
+              reg.pushManager.getSubscription().then(function (cur) {
+                if (cur) {
+                  return post('/push/unsubscribe', { endpoint: cur.endpoint }).then(function () { return cur.unsubscribe(); }).then(function () { setOn(false); });
+                }
+                return Notification.requestPermission().then(function (perm) {
+                  if (perm !== 'granted') { say('Les notifications sont bloquées pour ce site. Autorisez-les dans les réglages du navigateur, puis réessayez.'); return; }
+                  return reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: keyBytes(info.publicKey) }).then(function (ns) {
+                    return post('/push/subscribe', { subscription: ns.toJSON() }).then(function (r) {
+                      if (r.status === 429) { ns.unsubscribe(); say('Alertes déjà activées sur 5 appareils pour ce compte.'); return; }
+                      if (!r.ok) throw new Error('subscribe');
+                      setOn(true);
+                    });
+                  });
+                });
+              }).catch(function () { say('Activation impossible pour le moment. Réessayez.'); })
+                .then(function () { btn.disabled = false; });
+            });
+          });
+        }).catch(function () { btn.disabled = true; say('Notifications indisponibles sur cette page.'); });
+      }).catch(function () {});
+    }
     setTimeout(function(){location.reload();}, 300000);
   })();
 </script>

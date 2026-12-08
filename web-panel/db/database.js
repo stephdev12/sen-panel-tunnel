@@ -343,6 +343,20 @@ CREATE TABLE IF NOT EXISTS reseller_alt_passwords (
 try { db.exec('ALTER TABLE clients ADD COLUMN type_id INTEGER'); } catch {}
 try { db.exec('ALTER TABLE clients ADD COLUMN usage_bytes INTEGER NOT NULL DEFAULT 0'); } catch {}
 try { db.exec('ALTER TABLE nodes ADD COLUMN usage_db INTEGER NOT NULL DEFAULT 0'); } catch {}
+db.exec(`
+CREATE TABLE IF NOT EXISTS push_subscriptions (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  owner_kind TEXT NOT NULL,            -- 'client' | 'app' (status page of a client or a Surfeo account)
+  owner_id INTEGER NOT NULL,
+  endpoint TEXT NOT NULL UNIQUE,
+  p256dh TEXT NOT NULL,
+  auth TEXT NOT NULL,
+  notified_low INTEGER NOT NULL DEFAULT 0,    -- "little data left" already sent
+  notified_empty INTEGER NOT NULL DEFAULT 0,  -- "data used up" already sent
+  created_at TEXT DEFAULT (datetime('now'))
+);
+CREATE INDEX IF NOT EXISTS idx_push_owner ON push_subscriptions(owner_kind, owner_id);
+`);
 try { db.exec('ALTER TABLE connection_profiles ADD COLUMN node_id INTEGER'); } catch {}
 // Backfill: profiles imported from a node are named "<name> (<node.name>)"; link them to it.
 try {

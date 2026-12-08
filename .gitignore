@@ -3,6 +3,9 @@ web-panel/node_modules/
 web-panel/db/*.sqlite3
 web-panel/db/*.sqlite3-*
 web-panel/.env
+# keys generated on the server (never in git)
+web-panel/db/vapid.json
+web-panel/db/*.pem
 
 # OS / editor cruft
 .DS_Store

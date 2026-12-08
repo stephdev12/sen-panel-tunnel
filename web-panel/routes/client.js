@@ -94,6 +94,62 @@ router.get('/:token/live', (req, res) => {
     left: v.quotaBytes ? fmtBytes(Math.max(0, v.quotaBytes - v.usedBytes)) : null, pct: v.percentUsed });
 });
 
+// ---- Data alerts (push notifications), turned on by the client from this page
+function ownerOf(token) {
+  if (!/^[a-f0-9]{32}$/i.test(token || '')) return null;
+  const c = db.prepare('SELECT * FROM clients WHERE status_token = ? AND deleted = 0').get(token);
+  if (c) return { kind: 'client', row: c };
+  const a = db.prepare('SELECT * FROM app_accounts WHERE status_token = ?').get(token);
+  return a ? { kind: 'app', row: a } : null;
+}
+
+router.get('/:token/push', (req, res) => {
+  const o = ownerOf(req.params.token);
+  if (!o) return res.status(404).json({});
+  const push = require('../lib/push');
+  res.json({ available: push.available(), publicKey: push.publicKey(), unlimited: !(o.row.quota_gb > 0), lowPct: push.LOW_PCT });
+});
+
+router.post('/:token/push/subscribe', (req, res) => {
+  const o = ownerOf(req.params.token);
+  if (!o) return res.status(404).json({ error: 'not_found' });
+  const sub = req.body && req.body.subscription;
+  const ok = sub && typeof sub.endpoint === 'string' && /^https:\/\//.test(sub.endpoint) && sub.endpoint.length < 1000
+    && sub.keys && typeof sub.keys.p256dh === 'string' && typeof sub.keys.auth === 'string'
+    && sub.keys.p256dh.length < 200 && sub.keys.auth.length < 100;
+  if (!ok) return res.status(400).json({ error: 'bad_subscription' });
+  const count = db.prepare('SELECT COUNT(*) AS n FROM push_subscriptions WHERE owner_kind = ? AND owner_id = ?').get(o.kind, o.row.id).n;
+  const exists = db.prepare('SELECT id FROM push_subscriptions WHERE endpoint = ?').get(sub.endpoint);
+  if (!exists && count >= 5) return res.status(429).json({ error: 'too_many_devices' });
+  db.prepare(`INSERT INTO push_subscriptions (owner_kind, owner_id, endpoint, p256dh, auth) VALUES (?, ?, ?, ?, ?)
+    ON CONFLICT(endpoint) DO UPDATE SET owner_kind = excluded.owner_kind, owner_id = excluded.owner_id,
+      p256dh = excluded.p256dh, auth = excluded.auth, notified_low = 0, notified_empty = 0`)
+    .run(o.kind, o.row.id, sub.endpoint, sub.keys.p256dh, sub.keys.auth);
+  res.json({ ok: true });
+});
+
+router.post('/:token/push/unsubscribe', (req, res) => {
+  const o = ownerOf(req.params.token);
+  if (!o) return res.status(404).json({ error: 'not_found' });
+  const endpoint = req.body && req.body.endpoint;
+  if (typeof endpoint === 'string') {
+    db.prepare('DELETE FROM push_subscriptions WHERE endpoint = ? AND owner_kind = ? AND owner_id = ?').run(endpoint, o.kind, o.row.id);
+  }
+  res.json({ ok: true });
+});
+
+// iPhone: notifications need the page added to the Home Screen; this makes it a web app.
+router.get('/:token/manifest.json', (req, res) => {
+  const o = ownerOf(req.params.token);
+  if (!o) return res.status(404).json({});
+  const url = '/client/' + req.params.token;
+  res.type('application/manifest+json').json({
+    name: 'Mon forfait', short_name: 'Mon forfait', start_url: url, scope: '/client/',
+    display: 'standalone', background_color: '#0b0b12', theme_color: '#0b0b12',
+    icons: [{ src: '/img/forfait-icon.svg', sizes: 'any', type: 'image/svg+xml', purpose: 'any' }]
+  });
+});
+
 router.get('/:token', (req, res) => {
   const token = req.params.token;
   if (!/^[a-f0-9]{32}$/i.test(token || '')) {
