@@ -14,13 +14,21 @@ function children(subId) {
 function stats(sub) {
   const kids = children(sub.id);
   let consumed = 0;
+  let surfeoConsumed = 0;
+  let surfeoAccountsUsed = 0;
   const list = kids.map((r) => {
     const st = quota.getResellerStats(r);
     consumed += st.consumedTotalGb;
+    surfeoConsumed += st.surfeoConsumedTotalGb || 0;
+    surfeoAccountsUsed += r.max_surfeo_users || 0;  // accounts handed to children (allocation)
     return { ...r, stats: st };
   });
   const consumedTotalGb = Math.max(0, consumed + (sub.consumed_quota_gb || 0));
   const remainingGb = sub.data_quota_gb != null ? Math.max(0, sub.data_quota_gb - consumedTotalGb) : null;
+  const surfeoConsumedTotalGb = Math.max(0, surfeoConsumed + (sub.surfeo_consumed_quota_gb || 0));
+  const surfeoRemainingGb = sub.surfeo_quota_gb != null ? Math.max(0, sub.surfeo_quota_gb - surfeoConsumedTotalGb) : null;
+  const maxSurfeo = sub.max_surfeo_users != null ? sub.max_surfeo_users : 0;
+  const surfeoAccountsRemaining = maxSurfeo > 0 ? Math.max(0, maxSurfeo - surfeoAccountsUsed) : (maxSurfeo === 0 ? 0 : null);
   return {
     children: list,
     childCount: kids.length,
@@ -28,8 +36,37 @@ function stats(sub) {
     consumedTotalGb,
     remainingGb,
     onlineTotal: list.reduce((a, r) => a + r.stats.onlineClientCount, 0),
-    clientTotal: list.reduce((a, r) => a + r.stats.activeClientCount, 0)
+    clientTotal: list.reduce((a, r) => a + r.stats.activeClientCount, 0),
+    surfeoConsumedTotalGb,
+    surfeoRemainingGb,
+    surfeoAllowed: maxSurfeo !== 0,            // the admin let this sub-admin resell Surfeo
+    surfeoMaxAccounts: maxSurfeo,              // 0 = none, null = unlimited
+    surfeoAccountsUsed,
+    surfeoAccountsRemaining
   };
+}
+
+/** Validates the Surfeo allowance the sub-admin gives a child (0/null when not reselling Surfeo). */
+function readSurfeo(sub, body, st, excludeAccounts = 0) {
+  const maxSurfeo = sub.max_surfeo_users != null ? sub.max_surfeo_users : 0;
+  if (maxSurfeo === 0) return { surfeoQuotaGb: 0, maxSurfeoUsers: 0 }; // admin did not allow Surfeo
+  const maxAcc = body.max_surfeo_users === '' || body.max_surfeo_users == null ? 0 : (parseInt(body.max_surfeo_users, 10) || 0);
+  const quota = body.surfeo_quota_gb === '' || body.surfeo_quota_gb == null ? null : parseFloat(body.surfeo_quota_gb);
+  if (maxAcc < 0) throw new Error('Nombre de comptes Surfeo invalide.');
+  if (maxSurfeo > 0) {
+    const used = (st.surfeoAccountsUsed || 0) - excludeAccounts;
+    if (used + maxAcc > maxSurfeo) {
+      throw new Error(`Comptes Surfeo : il vous reste ${Math.max(0, maxSurfeo - used)} compte(s) à répartir.`);
+    }
+  }
+  if (sub.surfeo_quota_gb != null) {
+    if (maxAcc > 0 && quota == null) throw new Error('Fixez un quota Surfeo (pas d\'illimité).');
+    if (quota != null && quota > 0) {
+      const rem = st.surfeoRemainingGb != null ? st.surfeoRemainingGb : sub.surfeo_quota_gb;
+      if (quota > rem) throw new Error(`Quota Surfeo demandé (${quota} Go) supérieur à votre enveloppe restante (${rem.toFixed(1)} Go).`);
+    }
+  }
+  return { surfeoQuotaGb: quota, maxSurfeoUsers: maxAcc };
 }
 
 function assertCanCreate(sub, { quotaGb }) {
@@ -61,16 +98,19 @@ function createChild(sub, body) {
   }
   const quotaGb = body.data_quota_gb === '' || body.data_quota_gb == null ? null : parseFloat(body.data_quota_gb);
   assertCanCreate(sub, { quotaGb });
+  const sfo = readSurfeo(sub, body, stats(sub));
 
   const nodeId = body.node_id ? (parseInt(body.node_id, 10) || null) : (sub.node_id || null);
   const info = db.prepare(`
     INSERT INTO resellers (username, password_hash, data_quota_gb, max_users, surfeo_quota_gb, max_surfeo_users,
                            protocols, expiry_date, notes, node_id, parent_id, is_subadmin)
-    VALUES (?, ?, ?, ?, 0, 0, '[]', ?, ?, ?, ?, 0)
+    VALUES (?, ?, ?, ?, ?, ?, '[]', ?, ?, ?, ?, 0)
   `).run(
     username, bcrypt.hashSync(password, 10),
     quotaGb,
     parseInt(body.max_users, 10) || 10,
+    sfo.surfeoQuotaGb,
+    sfo.maxSurfeoUsers,
     body.expiry_date || null,
     `[créé par ${sub.username}]`,
     nodeId,
@@ -86,4 +126,4 @@ function ownsChild(sub, childId) {
   return r;
 }
 
-module.exports = { children, stats, assertCanCreate, createChild, ownsChild };
+module.exports = { children, stats, assertCanCreate, createChild, ownsChild, readSurfeo };

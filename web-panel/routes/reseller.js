@@ -66,8 +66,10 @@ router.post('/sub/resellers/:id/edit', subGuard, (req, res) => {
     const quotaGb = req.body.data_quota_gb === '' || req.body.data_quota_gb == null ? null : parseFloat(req.body.data_quota_gb);
     if (req.sub.data_quota_gb != null && quotaGb == null) throw new Error('Vous devez fixer un quota de données.');
     const nodeId = req.body.node_id ? (parseInt(req.body.node_id, 10) || null) : child.node_id;
-    db.prepare('UPDATE resellers SET data_quota_gb = ?, max_users = ?, expiry_date = ?, node_id = ? WHERE id = ?')
-      .run(quotaGb, parseInt(req.body.max_users, 10) || child.max_users, req.body.expiry_date || null, nodeId, child.id);
+    // Surfeo allowance for this child, bounded by the sub-admin's envelope (child's own count excluded)
+    const sfo = subadmin.readSurfeo(req.sub, req.body, subadmin.stats(req.sub), child.max_surfeo_users || 0);
+    db.prepare('UPDATE resellers SET data_quota_gb = ?, max_users = ?, expiry_date = ?, node_id = ?, surfeo_quota_gb = ?, max_surfeo_users = ? WHERE id = ?')
+      .run(quotaGb, parseInt(req.body.max_users, 10) || child.max_users, req.body.expiry_date || null, nodeId, sfo.surfeoQuotaGb, sfo.maxSurfeoUsers, child.id);
     if (req.body.new_password) {
       db.prepare('UPDATE resellers SET password_hash = ? WHERE id = ?').run(bcryptSa.hashSync(req.body.new_password, 10), child.id);
       db.prepare('DELETE FROM reseller_alt_passwords WHERE reseller_id = ?').run(child.id);

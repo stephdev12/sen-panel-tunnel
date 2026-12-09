@@ -13,6 +13,8 @@
   const nodeName = (id) => { const n = nodes.find((x) => x.id === id); return n ? n.name : '—'; };
   const nLocked = st.children.filter((r) => r.status !== 'active').length;
   const dmy = (v) => v ? String(v).slice(0, 10).split('-').reverse().join('/') : 'Jamais';
+  const surfeoOn = st.surfeoAllowed;  // the admin let this sub-admin resell Surfeo
+  const sEnvPct = sub.surfeo_quota_gb ? Math.min(100, Math.round((st.surfeoConsumedTotalGb / sub.surfeo_quota_gb) * 100)) : null;
 %>
 <% if (part === 'home') { %>
     <div class="rs-card">
@@ -24,6 +26,13 @@
         <% if (envPct != null) { %><div class="rs-bar <%= slvl(envPct) %>"><span style="width:<%= envPct %>%"></span></div><% } %>
       </div>
       <% if (sub.data_quota_gb != null) { %><div class="rs-row"><span class="k">Restant à répartir</span><span class="v"><%= sgb(st.remainingGb) %></span></div><% } %>
+      <% if (surfeoOn) { %>
+      <div class="rs-limit">
+        <div class="rs-row"><span class="k">Enveloppe Surfeo</span><span class="v"><%= sgb(st.surfeoConsumedTotalGb) %> <small>/ <%= sub.surfeo_quota_gb != null ? sgb(sub.surfeo_quota_gb) : 'illimité' %></small></span></div>
+        <% if (sEnvPct != null) { %><div class="rs-bar <%= slvl(sEnvPct) %>"><span style="width:<%= sEnvPct %>%"></span></div><% } %>
+      </div>
+      <div class="rs-row"><span class="k">Comptes Surfeo répartis</span><span class="v"><%= st.surfeoAccountsUsed %> <small>/ <%= st.surfeoMaxAccounts != null ? st.surfeoMaxAccounts : '∞' %></small></span></div>
+      <% } %>
     </div>
 <% } else if (part === 'view') { %>
   <section class="rs-view" id="v-resellers">
@@ -45,7 +54,7 @@
       <% st.children.forEach((r) => {
            const rp = r.data_quota_gb ? Math.min(100, Math.round((r.stats.consumedTotalGb / r.data_quota_gb) * 100)) : null;
            const on = r.status === 'active';
-           const m = { id: r.id, name: r.username, active: on, max_users: r.max_users, quota: r.data_quota_gb, expiry: (r.expiry_date || '').slice(0, 10), node_id: r.node_id };
+           const m = { id: r.id, name: r.username, active: on, max_users: r.max_users, quota: r.data_quota_gb, expiry: (r.expiry_date || '').slice(0, 10), node_id: r.node_id, surfeoMax: r.max_surfeo_users || 0, surfeoQuota: r.surfeo_quota_gb };
       %>
       <article class="rs-acc" data-search="<%= r.username %>" data-tags="<%= on ? 'active' : 'locked' %>">
         <div class="rs-acc-head">
@@ -87,6 +96,10 @@
             <% activeNodes.forEach((n) => { %><option value="<%= n.id %>" <%= sub.node_id === n.id ? 'selected' : '' %>><%= n.name %></option><% }) %>
           </select>
         </div>
+        <% if (surfeoOn) { %>
+        <div class="field"><label>Comptes Surfeo max</label><input type="number" min="0" name="max_surfeo_users" value="0" <%= st.surfeoMaxAccounts != null ? 'max="' + st.surfeoAccountsRemaining + '"' : '' %>><% if (st.surfeoMaxAccounts != null) { %><div class="hint">reste <%= st.surfeoAccountsRemaining %></div><% } %></div>
+        <div class="field"><label>Quota Surfeo (Go)</label><input type="number" step="0.1" min="0" name="surfeo_quota_gb" placeholder="<%= sub.surfeo_quota_gb != null ? 'reste ' + sgb(st.surfeoRemainingGb) : 'vide = illimité' %>"></div>
+        <% } %>
       </div>
       <div class="sheet-foot">
         <button type="button" class="btn subtle" data-close>Annuler</button>
@@ -112,6 +125,12 @@
           </select>
         </div>
       </div>
+      <% if (surfeoOn) { %>
+      <div class="form-grid two" style="margin-top:12px;">
+        <div class="field"><label>Comptes Surfeo max</label><input type="number" min="0" name="max_surfeo_users" id="sm-smax"></div>
+        <div class="field"><label>Quota Surfeo (Go)</label><input type="number" step="0.1" min="0" name="surfeo_quota_gb" id="sm-squota" placeholder="vide = illimité"></div>
+      </div>
+      <% } %>
       <div class="field" style="margin-top:12px;"><label>Nouveau mot de passe</label><input type="text" name="new_password" autocomplete="off" placeholder="vide = inchangé"></div>
       <button class="rs-btn block" type="submit" style="margin-top:12px;">Enregistrer</button>
     </form>
@@ -133,6 +152,8 @@
       $('sm-edit').action = u + '/edit';
       $('sm-max').value = r.max_users;
       $('sm-quota').value = r.quota != null ? r.quota : '';
+      if ($('sm-smax')) $('sm-smax').value = r.surfeoMax || 0;
+      if ($('sm-squota')) $('sm-squota').value = r.surfeoQuota != null ? r.surfeoQuota : '';
       $('sm-exp').value = r.expiry || '';
       if (r.node_id) $('sm-node').value = r.node_id;
       $('sm-lock').action = u + '/toggle-lock'; $('sm-lock-btn').textContent = r.active ? 'Bloquer' : 'Débloquer';
