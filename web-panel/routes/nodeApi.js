@@ -35,7 +35,8 @@ router.get('/state', (req, res) => {
   res.json({
     node: { id: req.node.id, name: req.node.name, wsPath: req.node.ws_path },
     accounts: surfeo.map((a) => ({
-      user: a.username, kind: 'ssh', secret: a.password, maxConn: a.max_devices || 2,
+      // each device opens PARALLEL sessions (lib/surfeo.js), so the limit is per device x PARALLEL
+      user: a.username, kind: 'ssh', secret: a.password, maxConn: (a.max_devices || 2) * require('../lib/surfeo').PARALLEL,
       active: usable(a)
     })).concat(rows.map((r) => ({
       user: r.identifier,

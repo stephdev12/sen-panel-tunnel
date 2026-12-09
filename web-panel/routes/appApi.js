@@ -11,6 +11,12 @@ const { signResponse, verifyDeviceRequest } = require('../lib/appSecurity');
 
 const router = express.Router();
 
+// Version of the config sent to the app = profile version + CONFIG_SCHEMA. Raising
+// CONFIG_SCHEMA makes every installed app download its config again (e.g. when a new
+// field such as ssh.parallel is added), without touching the profiles.
+const CONFIG_SCHEMA = 100;
+function cfgVersion(profile) { return (parseInt(profile && profile.version, 10) || 1) + CONFIG_SCHEMA; }
+
 // Rate limiting state for activation attempts (IP and DeviceId -> { count, resetAt })
 const rateLimitMap = new Map();
 
@@ -83,7 +89,7 @@ function buildSubscriptionInfo(appAccount) {
     let activeSessions = 0;
     try {
       activeSessions = appAccount.node_id
-        ? (appAccount.online || 0) // reported by its server's agent
+        ? require('../lib/surfeo').devicesOnline(appAccount, appAccount.online) // reported by its server's agent
         : (system.getOnlineSshCounts().get(appAccount.username) || 0);
     } catch {
       activeSessions = 0;
@@ -132,7 +138,7 @@ function buildConfigPayload(profile, appAccount) {
   if (profile.type === 'ssh') {
     return {
       type: 'ssh',
-      configVersion: profile.version || 1,
+      configVersion: cfgVersion(profile),
       ssh: {
         host: parsedParams.host || '127.0.0.1',
         port: parseInt(parsedParams.port, 10) || 80,
@@ -143,13 +149,15 @@ function buildConfigPayload(profile, appAccount) {
         payload: parsedParams.payload || `GET ${process.env.WS_PATH || '/sen'} HTTP/1.1[crlf]Host: [host][crlf]Upgrade: websocket[crlf]Connection: Upgrade[crlf]User-Agent: [ua][crlf][crlf]`,
         proxy: parsedParams.proxy || { enabled: false, host: null, port: null },
         udpgwPort: parseInt(parsedParams.udpgwPort, 10) || 7300,
-        dns: Array.isArray(parsedParams.dns) ? parsedParams.dns : ['1.1.1.1', '8.8.8.8']
+        dns: Array.isArray(parsedParams.dns) ? parsedParams.dns : ['1.1.1.1', '8.8.8.8'],
+        // parallel SSH sessions the app may open (server limit raised to match)
+        parallel: require('../lib/surfeo').parallelFor(appAccount)
       }
     };
   } else {
     return {
       type: 'udp',
-      configVersion: profile.version || 1,
+      configVersion: cfgVersion(profile),
       udp: {
         server: parsedParams.server || '127.0.0.1',
         port: parseInt(parsedParams.port, 10) || 7300,
@@ -370,7 +378,7 @@ router.post('/activate', express.json(), (req, res) => {
     const responsePayload = {
       subscription,
       config: configObj,
-      configVersion: profile.version || 1
+      configVersion: cfgVersion(profile)
     };
 
     const jsonStr = JSON.stringify(responsePayload);
@@ -455,7 +463,7 @@ router.get('/status', requireDeviceAuth, (req, res) => {
 
     const responsePayload = {
       ...subscription,
-      configVersion: profile ? profile.version : 1,
+      configVersion: profile ? cfgVersion(profile) : CONFIG_SCHEMA + 1,
       minAppVersion: '1.0.0'
     };
 
@@ -489,7 +497,7 @@ router.get('/config', requireDeviceAuth, (req, res) => {
     }
 
     const since = parseInt(req.query.since, 10);
-    if (!isNaN(since) && since >= profile.version) {
+    if (!isNaN(since) && since >= cfgVersion(profile)) {
       return res.status(304).end();
     }
 

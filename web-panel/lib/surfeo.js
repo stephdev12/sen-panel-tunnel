@@ -8,6 +8,14 @@ const system = require('./system');
 
 function isLocal(acc) { return !acc || !acc.node_id; }
 
+// SSH sessions the app opens in parallel per device (several TCP streams through the CDN
+// instead of one: much higher throughput on mobile). The server's connection limit for a
+// Surfeo account is max_devices x PARALLEL. Legacy accounts kept on this machine stay at 1.
+const PARALLEL = 3;
+function parallelFor(acc) { return acc && acc.node_id ? PARALLEL : 1; }
+/** Devices actually online, from the number of SSH sessions. */
+function devicesOnline(acc, sessions) { return Math.ceil((sessions || 0) / parallelFor(acc)); }
+
 /** Same name already used on that server (client or Surfeo account)? */
 function assertNameFree(username, nodeId) {
   if (!/^[a-zA-Z][a-zA-Z0-9_-]{2,31}$/.test(username || '')) {
@@ -46,4 +54,4 @@ function nodeForProfile(profile) {
   return null;
 }
 
-module.exports = { isLocal, assertNameFree, local, nodeForProfile };
+module.exports = { isLocal, assertNameFree, local, nodeForProfile, PARALLEL, parallelFor, devicesOnline };

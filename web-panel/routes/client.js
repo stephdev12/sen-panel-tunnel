@@ -60,7 +60,7 @@ function view(row, kind) {
     quotaBytes,
     expiryDate: row.expiry_date || null,
     timeLeft: timeRemaining(row.expiry_date),
-    onlineCount: onlineOf(row, username),
+    onlineCount: isApp ? require('../lib/surfeo').devicesOnline(row, onlineOf(row, username)) : onlineOf(row, username),
     maxDevices: isApp ? (row.max_devices || 2) : (row.max_connections || 1),
     history14,
     maxDayBytes: Math.max(...history14.map((d) => d.bytes), 1),
