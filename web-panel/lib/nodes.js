@@ -61,6 +61,14 @@ function listWithStats() {
   return db.prepare('SELECT * FROM nodes ORDER BY is_local DESC, id ASC').all().map((n) => {
     let metrics = {};
     try { metrics = JSON.parse(n.metrics || '{}'); } catch { /* ignore */ }
+    // The master runs the panel: read its own CPU/RAM live instead of trusting its agent's
+    // report, which may be an old version (frozen 100 %, no per-core figure).
+    if (n.is_local) {
+      try {
+        const h = require('./systemInfo').getHealth();
+        metrics = { ...metrics, cpus: h.cpus, cpuPct: h.cpuPct, cpuMaxCore: h.cpuMaxCore, memPct: h.memUsedPct, agent: metrics.agent || 'local' };
+      } catch { /* systemInfo unavailable */ }
+    }
     const accounts = accountCount(n.id);
     const online = db.prepare('SELECT COALESCE(SUM(online), 0) AS n FROM clients WHERE node_id = ? AND deleted = 0').get(n.id).n;
     return {
