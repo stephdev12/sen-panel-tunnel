@@ -1,4 +1,4 @@
-<%- include('../partials/head', { title: 'Serveurs — SEN PANEL TUNNEL' }) %>
+<%- include('../partials/head', { title: 'Serveurs — SEN PANEL TUNNEL', extraCss: '/css/reseller.css?v=6' }) %>
 <div class="shell">
   <%- include('../partials/sidebar', { role: 'admin', pageTitle: 'Serveurs' }) %>
 <%
@@ -9,7 +9,7 @@
     <div class="page-header">
       <div>
         <h1>Serveurs</h1>
-        <p class="page-sub muted">Les nouveaux comptes vont automatiquement sur le serveur ouvert le moins rempli.</p>
+        <p class="page-sub muted">Les nouveaux comptes vont sur le serveur ouvert le moins rempli.</p>
       </div>
       <div class="header-actions">
         <button class="btn desktop-only" data-open="dlg-new-node"><i data-lucide="plus"></i> Ajouter un serveur</button>
@@ -34,52 +34,37 @@
     <% } else { %>
     <div class="data-list">
       <% nodes.forEach(n => { const st = statusLabel[n.status] || [n.status, 'inactive']; const m = n.metrics || {}; %>
-      <article class="item">
-        <div class="item-row">
-          <div>
-            <div class="item-title">
-              <span class="online-dot <%= n.isOnline ? 'on' : '' %>" title="<%= n.isOnline ? 'Agent en ligne' : 'Agent hors ligne' %>"></span>
-              <span class="name"><%= n.name %></span>
-              <% if (n.is_local) { %><span class="type-badge">Principal</span><% } %>
-              <span class="pill <%= st[1] %>"><%= st[0] %></span>
-            </div>
-            <div class="item-sub">
-              <span><i data-lucide="globe"></i><%= n.cdn_host || n.domain || n.ip || 'adresse inconnue' %></span>
-              <span><i data-lucide="route"></i><%= n.ws_path %></span>
-              <span><i data-lucide="clock"></i><%= n.last_seen ? 'vu ' + n.last_seen + ' UTC' : 'jamais vu' %></span>
-            </div>
+      <article class="item adm-item">
+        <div class="adm-item-head">
+          <div class="adm-item-title">
+            <span class="online-dot <%= n.isOnline ? 'on' : '' %>" title="<%= n.isOnline ? 'Agent en ligne' : 'Agent hors ligne' %>"></span>
+            <b><%= n.name %></b>
+            <% if (n.is_local) { %><span class="adm-tag">Principal</span><% } %>
+            <% if (n.status !== 'active') { %><span class="pill <%= st[1] %>"><%= st[0] %></span><% } %>
           </div>
-          <div class="item-actions">
-            <button type="button" class="icon-btn" data-expand="manage" title="Gérer"><i data-lucide="settings-2"></i></button>
+          <button type="button" class="icon-btn" data-expand="manage" title="Gérer" aria-label="Gérer <%= n.name %>"><i data-lucide="settings-2"></i></button>
+        </div>
+        <div class="adm-meta">
+          <span><%= n.cdn_host || n.domain || n.ip || 'adresse inconnue' %></span>
+          <span><%= n.isOnline ? n.onlineSessions + ' en ligne' : (n.last_seen ? 'vu ' + n.last_seen + ' UTC' : 'jamais vu') %></span>
+          <% if (m.txMbps != null) { %><span>↑ <%= m.txMbps %> · ↓ <%= m.rxMbps %> Mbit/s</span><% } %>
+        </div>
+        <div class="adm-meters">
+          <div class="adm-meter">
+            <div class="adm-meter-k"><span>Comptes</span><b><%= n.accounts %><small> / <%= n.max_accounts %></small></b></div>
+            <div class="rs-bar <%= lvl(n.fillPct) %>"><span style="width:<%= n.fillPct %>%"></span></div>
           </div>
-          <div class="item-metrics four">
-            <div class="metric">
-              <div class="metric-label">Comptes</div>
-              <div class="metric-value"><%= n.accounts %> <span class="dim">/ <%= n.max_accounts %></span></div>
-              <div class="progress <%= lvl(n.fillPct) %>"><span style="width:<%= n.fillPct %>%"></span></div>
-            </div>
-            <div class="metric">
-              <div class="metric-label">En ligne</div>
-              <div class="metric-value"><%= n.onlineSessions %> <span class="dim">sessions</span></div>
-            </div>
-            <div class="metric">
-              <div class="metric-label">Débit</div>
-              <div class="metric-value"><%= m.txMbps != null ? m.txMbps + ' ↑ / ' + m.rxMbps + ' ↓' : '—' %> <span class="dim">Mbit/s</span></div>
-            </div>
-            <div class="metric">
-              <div class="metric-label">CPU / RAM</div>
-              <div class="metric-value"><%= m.cpuPct != null ? m.cpuPct + ' %' : '—' %> <span class="dim">/ <%= m.memPct != null ? m.memPct + ' %' : '—' %></span></div>
-              <% if (m.cpuPct != null) { %><div class="progress <%= lvl(m.cpuPct) %>"><span style="width:<%= Math.min(100, m.cpuPct) %>%"></span></div><% } %>
-            </div>
-            <% if (m.cpuMaxCore != null) { %>
-            <div class="metric">
-              <div class="metric-label">Cœur le plus chargé</div>
-              <div class="metric-value" style="<%= m.cpuMaxCore >= 90 ? 'color:var(--danger)' : '' %>"><%= m.cpuMaxCore %> % <span class="dim">· <%= m.cpus %> cœurs<%= m.udpgw ? ' · ' + m.udpgw + ' badvpn' : '' %></span></div>
-              <% if (m.cpuMaxCore >= 90 && (m.udpgw || 0) <= 1) { %><div class="dim" style="font-size:11.5px;color:var(--warning);">Un seul cœur saturé : répartir badvpn (sen-udpgw.sh)</div><% } %>
-            </div>
-            <% } %>
+          <div class="adm-meter">
+            <div class="adm-meter-k"><span>CPU</span><b><%= m.cpuPct != null ? m.cpuPct + '%' : '—' %></b></div>
+            <div class="rs-bar <%= lvl(m.cpuPct || 0) %>"><span style="width:<%= Math.min(100, m.cpuPct || 0) %>%"></span></div>
+            <% if (m.cpuMaxCore != null) { %><small class="<%= m.cpuMaxCore >= 90 ? 'adm-warn' : '' %>"><%= m.cpus %> cœurs · max <%= m.cpuMaxCore %>%<%= m.udpgw ? ' · ' + m.udpgw + ' badvpn' : '' %></small><% } %>
+          </div>
+          <div class="adm-meter">
+            <div class="adm-meter-k"><span>RAM</span><b><%= m.memPct != null ? m.memPct + '%' : '—' %></b></div>
+            <div class="rs-bar <%= lvl(m.memPct || 0) %>"><span style="width:<%= Math.min(100, m.memPct || 0) %>%"></span></div>
           </div>
         </div>
+        <% if (m.cpuMaxCore >= 90 && (m.udpgw || 0) <= 1) { %><p class="adm-hint">Un seul cœur saturé : répartir badvpn avec sen-udpgw.sh</p><% } %>
         <div class="item-details">
           <div data-panel="manage">
             <div class="kv" style="margin-bottom:12px;">
