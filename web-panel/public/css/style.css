@@ -1313,3 +1313,75 @@ input[type=date], input[type=datetime-local] { color-scheme: dark; }
 @media (min-width: 700px) { .kpi-grid.three { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
 .bulk-check { display: inline-flex; align-items: center; padding: 0 6px; }
 .bulk-check input { width: 18px; height: 18px; accent-color: var(--accent); }
+
+/* ==========================================================================
+   Finishing pass — Apple HIG + Emil Kowalski (layout unchanged)
+   - text colours >= 4.5:1 in both themes (accessibility.md / color.md)
+   - named transitions only, strong ease-out, press feedback, visible focus
+   - nothing moves when the system asks for reduced motion
+   ========================================================================== */
+:root {
+  --dim: #8a8fa3;                               /* 5.8:1 on surface (was #636779, 3.3:1) */
+  --ok-ink: var(--success); --warn-ink: var(--warning); --bad-ink: var(--danger); --accent-ink: var(--accent);
+  --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
+  --ease-drawer: cubic-bezier(0.32, 0.72, 0, 1);
+}
+[data-theme="light"] {
+  --dim: #6b7280;                               /* 4.8:1 on white (was #8b93a7, 3.1:1) */
+  --ok-ink: #047857; --warn-ink: #b45309; --bad-ink: #dc2626; --accent-ink: #2563eb;   /* 5.5 / 5.0 / 4.8 / 5.2:1 */
+}
+body { font-variant-numeric: tabular-nums; -webkit-font-smoothing: antialiased; -webkit-tap-highlight-color: transparent; }
+
+/* Transitions: only the properties that change (no `transition: all`) */
+.nav-link, .lang-btn, .btn-logout, .icon-btn, .action-menu-toggle, .btn, .btn-ghost, .checkbox-pill, .chip, .bottom-nav-item {
+  transition: background-color 150ms ease, color 150ms ease, border-color 150ms ease, box-shadow 150ms ease,
+              transform 160ms var(--ease-out), filter 150ms ease;
+}
+.flash.hide { transition: opacity 200ms ease, transform 200ms var(--ease-out); }
+
+/* Press feedback: the interface answers the finger immediately */
+.btn:active, .btn-ghost:active, .icon-btn:active, .btn-logout:active, .action-menu-toggle:active,
+.chip:active, .checkbox-pill:active, .bottom-nav-item:active, .nav-link:active { transform: scale(0.97); }
+
+/* Keyboard focus always visible */
+:where(a, button, input, select, textarea, summary, [tabindex]):focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+/* Sidebar: calmer groups, readable labels */
+.nav-group + .nav-group { margin-top: 6px; }
+.nav-label { font-size: 11px; margin: 12px 10px 4px; }
+.nav-link { min-height: 36px; font-size: 13.5px; }
+.nav-link.active { font-weight: 600; }
+[data-theme="light"] .nav-link.active { color: var(--accent-ink); }
+
+/* Comfortable targets and legible small text */
+.btn { min-height: 40px; font-weight: 600; }
+.btn.small { min-height: 32px; font-size: 12.5px; padding: 6px 12px; border-radius: 8px; }
+.icon-btn { min-width: 36px; min-height: 36px; }
+thead th { font-size: 11.5px; letter-spacing: .05em; }
+.pill, .badge { font-size: 12px; }
+
+/* Status colours readable in the light theme */
+.pill.active, .badge.green { color: var(--ok-ink); }
+.pill.locked_manual, .pill.revoked, .pill.danger { color: var(--bad-ink); }
+.pill.locked_expired, .pill.locked_reseller, .pill.warning, .badge.amber { color: var(--warn-ink); }
+.badge.blue { color: var(--accent-ink); }
+
+/* One radius family for surfaces */
+.panel, .item, .kpi, .key-card { border-radius: 16px; }
+
+/* Hover only with a real pointer (touch screens would keep it stuck) */
+@media (hover: hover) and (pointer: fine) {
+  tbody tr { transition: background-color 120ms ease; }
+  tbody tr:hover { background: var(--surface-hover); }
+}
+
+/* Sheets rise with the iOS drawer curve, from a short distance (never from nothing) */
+.sheet-body { animation: sheetRise 320ms var(--ease-drawer); }
+@keyframes sheetRise { from { transform: translateY(24px); opacity: 0; } to { transform: none; opacity: 1; } }
+.tab-panel.active, .item.open .item-details { animation-duration: 180ms; animation-timing-function: var(--ease-out); }
+
+/* Reduced motion: keep fades, drop movement */
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation-duration: 1ms !important; animation-iteration-count: 1 !important; transition-duration: 1ms !important; scroll-behavior: auto !important; }
+  .btn:active, .btn-ghost:active, .icon-btn:active, .chip:active, .nav-link:active, .bottom-nav-item:active { transform: none; }
+}

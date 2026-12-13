@@ -3,14 +3,15 @@
   const p = currentPath || '';
   const is = (path, exact) => exact ? p === path : (p === path || p.startsWith(path + '/'));
   const adminNav = [
-    { href: '/admin', icon: 'layout-dashboard', label: 'Tableau de bord', short: 'Accueil', active: p === '/admin' || p.startsWith('/admin/resellers') },
-    { href: '/admin/app-accounts', icon: 'smartphone', label: 'Comptes Surfeo', short: 'Surfeo', active: is('/admin/app-accounts') },
-    { href: '/admin/types', icon: 'shapes', label: 'Types', short: 'Types', active: is('/admin/types') },
-    { href: '/admin/profiles', icon: 'layers', label: 'Profils Surfeo', short: 'Profils', active: is('/admin/profiles') },
-    { href: '/admin/nodes', icon: 'server', label: 'Serveurs', short: 'Serveurs', active: is('/admin/nodes') },
-    { href: '/admin/servers', icon: 'book-open', label: 'Annuaire Surfeo', short: 'Annuaire', active: is('/admin/servers') },
-    { href: '/admin/system', icon: 'activity', label: 'Système & trafic', short: 'Système', active: is('/admin/system') },
-    { href: '/admin/activity', icon: 'history', label: t('nav.activity'), short: 'Activité', active: is('/admin/activity') }
+    // Grouped like a system sidebar: what is managed daily first, Surfeo apart, tools last.
+    { group: 'Gestion', href: '/admin', icon: 'layout-dashboard', label: 'Tableau de bord', short: 'Accueil', active: p === '/admin' || p.startsWith('/admin/resellers') },
+    { group: 'Gestion', href: '/admin/nodes', icon: 'server', label: 'Serveurs', short: 'Serveurs', active: is('/admin/nodes') },
+    { group: 'Gestion', href: '/admin/types', icon: 'shapes', label: 'Types de compte', short: 'Types', active: is('/admin/types') },
+    { group: 'Surfeo', href: '/admin/app-accounts', icon: 'smartphone', label: 'Comptes', short: 'Surfeo', active: is('/admin/app-accounts') },
+    { group: 'Surfeo', href: '/admin/profiles', icon: 'layers', label: 'Profils', short: 'Profils', active: is('/admin/profiles') },
+    { group: 'Surfeo', href: '/admin/servers', icon: 'book-open', label: 'Annuaire', short: 'Annuaire', active: is('/admin/servers') },
+    { group: 'Outils', href: '/admin/system', icon: 'activity', label: 'Trafic en direct', short: 'Trafic', active: is('/admin/system') },
+    { group: 'Outils', href: '/admin/activity', icon: 'history', label: t('nav.activity'), short: 'Activité', active: is('/admin/activity') }
   ];
   const resellerNav = [
     { href: '/reseller', icon: 'layout-dashboard', label: 'Tableau de bord', short: 'Accueil', active: p === '/reseller' },
@@ -18,7 +19,9 @@
   ];
   const nav = isAdmin ? adminNav : resellerNav;
   const current = nav.find((n) => n.active);
-  const bottom = isAdmin ? [adminNav[0], adminNav[4], adminNav[2], adminNav[1]] : resellerNav;
+  const bottom = isAdmin ? [adminNav[0], adminNav[1], adminNav[2], adminNav[3]] : resellerNav;
+  const groups = [];
+  nav.forEach((n) => { const g = n.group || (isAdmin ? '' : t('nav.account_group')); let last = groups[groups.length - 1]; if (!last || last.name !== g) { last = { name: g, items: [] }; groups.push(last); } last.items.push(n); });
 %>
 <header class="mobile-topbar">
   <button class="nav-toggle" id="navToggle" aria-label="<%= t('nav.open_menu') %>">
@@ -54,17 +57,21 @@
     </div>
   </div>
 
-  <nav class="nav-group">
-    <div class="nav-label"><%= isAdmin ? t('nav.admin_group') : t('nav.account_group') %></div>
-    <% nav.forEach((n) => { %>
-      <a class="nav-link <%= n.active ? 'active' : '' %>" href="<%= n.href %>">
+  <% groups.forEach((g, gi) => { %>
+  <nav class="nav-group" aria-label="<%= g.name %>">
+    <% if (g.name) { %><div class="nav-label"><%= g.name %></div><% } %>
+    <% g.items.forEach((n) => { %>
+      <a class="nav-link <%= n.active ? 'active' : '' %>" href="<%= n.href %>" <%- n.active ? 'aria-current="page"' : '' %>>
         <i data-lucide="<%= n.icon %>" class="nav-icon"></i><span><%= n.label %></span>
       </a>
     <% }) %>
+    <% if (gi === groups.length - 1) { %>
     <a class="nav-link" href="/about" target="_blank" rel="noopener">
       <i data-lucide="info" class="nav-icon"></i><span><%= t('nav.about') %></span>
     </a>
+    <% } %>
   </nav>
+  <% }) %>
 
   <div class="nav-group nav-footer">
     <div class="row">
