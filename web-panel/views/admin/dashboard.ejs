@@ -1,4 +1,4 @@
-<%- include('../partials/head', { title: 'Tableau de bord — SEN PANEL TUNNEL', extraCss: '/css/reseller.css?v=4' }) %>
+<%- include('../partials/head', { title: 'Tableau de bord — SEN PANEL TUNNEL', extraCss: '/css/reseller.css?v=5' }) %>
 <div class="shell">
   <%- include('../partials/sidebar', { role: 'admin', pageTitle: 'Tableau de bord' }) %>
 <%
@@ -14,24 +14,35 @@
     </div>
 
     <div class="rs-stats adm-stats">
-      <div class="rs-stat ok"><div class="k">Revendeurs actifs</div><div class="v"><%= totals.resellersActive %></div><div class="u">sur <%= totals.resellers %></div></div>
-      <div class="rs-stat"><div class="k">En ligne</div><div class="v"><%= totals.online %></div><div class="u">sur <%= totals.capacity %> autorisés</div></div>
-      <div class="rs-stat <%= totals.clientsLocked ? 'warn' : '' %>"><div class="k">Clients</div><div class="v"><%= totals.clients %></div><div class="u"><%= totals.clientsLocked %> bloqué(s)</div></div>
-      <div class="rs-stat"><div class="k">Surfeo</div><div class="v"><%= totals.surfeoActive %></div><div class="u">sur <%= totals.surfeoAccounts %> · <%= fmtData(totals.surfeoGb) %></div></div>
+      <div class="rs-stat"><div class="k">Revendeurs</div><div class="v"><%= totals.resellersActive %><small class="adm-of">/<%= totals.resellers %></small></div></div>
+      <div class="rs-stat"><div class="k">En ligne</div><div class="v"><%= totals.online %></div></div>
+      <div class="rs-stat <%= totals.clientsLocked ? 'warn' : '' %>"><div class="k">Clients</div><div class="v"><%= totals.clients %></div><% if (totals.clientsLocked) { %><div class="u"><%= totals.clientsLocked %> bloqué(s)</div><% } %></div>
+      <div class="rs-stat"><div class="k">Surfeo</div><div class="v"><%= totals.surfeoActive %><small class="adm-of">/<%= totals.surfeoAccounts %></small></div></div>
     </div>
 
-    <div class="rs-card">
-      <h2>Consommation totale</h2>
-      <div class="rs-row"><span class="k">Tout compris</span><span class="v" style="font-size:20px;"><%= fmtData(totals.totalGb) %></span></div>
-      <div class="rs-row"><span class="k">Clients (SSH / V2Ray)</span><span class="v"><%= fmtData(totals.consumedGb) %> <small>/ <%= totals.quotaGb ? fmtData(totals.quotaGb) : '∞' %> attribués<%= totals.unlimited ? ' · ' + totals.unlimited + ' illimité(s)' : '' %></small></span></div>
-      <div class="rs-row"><span class="k">Surfeo</span><span class="v"><%= fmtData(totals.surfeoGb) %> <small>/ <%= totals.surfeoQuotaGb ? fmtData(totals.surfeoQuotaGb) : '∞' %> attribués</small></span></div>
-      <% (totals.perNode || []).forEach(n => { const p = totals.totalGb > 0 ? Math.round(n.gb / totals.totalGb * 100) : 0; %>
-      <div class="rs-limit">
-        <div class="rs-row"><span class="k"><%= n.name %></span><span class="v"><%= fmtData(n.gb) %> <small>· <%= p %> %</small></span></div>
-        <div class="rs-bar"><span style="width:<%= p %>%"></span></div>
+    <%
+      const nodesUse = (totals.perNode || []);
+      const useSum = nodesUse.reduce((a, n) => a + n.gb, 0) || 1;
+      const tint = (i) => [1, .72, .52, .38, .27, .19][Math.min(i, 5)];
+    %>
+    <section class="rs-card adm-total">
+      <div class="adm-total-k">Consommation totale</div>
+      <div class="adm-total-v"><%= fmtData(totals.totalGb) %></div>
+      <% if (nodesUse.length) { %>
+      <div class="adm-stack" role="img" aria-label="Répartition par serveur">
+        <% nodesUse.forEach((n, i) => { %><span style="flex:<%= Math.max(n.gb / useSum, .015) %>;opacity:<%= tint(i) %>" title="<%= n.name %> · <%= fmtData(n.gb) %>"></span><% }) %>
       </div>
-      <% }) %>
-    </div>
+      <ul class="adm-legend">
+        <% nodesUse.forEach((n, i) => { %>
+        <li><i style="opacity:<%= tint(i) %>"></i><span><%= n.name %></span><b><%= fmtData(n.gb) %></b></li>
+        <% }) %>
+      </ul>
+      <% } %>
+      <div class="adm-split">
+        <div><span>Clients</span><b><%= fmtData(totals.consumedGb) %></b><small><%= totals.quotaGb ? 'sur ' + fmtData(totals.quotaGb) : 'quota illimité' %></small></div>
+        <div><span>Surfeo</span><b><%= fmtData(totals.surfeoGb) %></b><small><%= totals.surfeoQuotaGb ? 'sur ' + fmtData(totals.surfeoQuotaGb) : 'quota illimité' %></small></div>
+      </div>
+    </section>
 
     <% if (alerts.length) { %>
     <div class="rs-card">
@@ -83,17 +94,17 @@
           <span class="adm-name"><input type="checkbox" class="adm-check" name="reseller_ids" value="<%= r.id %>" form="bulk-assign" aria-label="Sélectionner"><a class="rs-acc-name" href="/admin/resellers/<%= r.id %>"><%= r.username %></a></span>
           <span class="rs-pill <%= on ? 'active' : (r.status === 'locked_expired' ? 'expired' : 'locked') %>"><%= on ? 'Actif' : (r.status === 'locked_expired' ? 'Expiré' : 'Bloqué') %></span>
         </div>
-        <div class="rs-acc-type">
-          <% if (r.is_subadmin) { %>Sous-admin<% } %><% if (r.is_subadmin && sn) { %> · <% } %>
-          <% if (sn) { %>Serveur : <%= sn.name %><% } else if (!r.is_subadmin) { %><span style="color:var(--warning)">Sans serveur</span><% } %>
+        <div class="adm-meta">
+          <% if (r.is_subadmin) { %><span>Sous-admin</span><% } %>
+          <% if (sn) { %><span><%= sn.name %></span><% } else if (!r.is_subadmin) { %><span class="adm-warn">Sans serveur</span><% } %>
+          <span><%= r.stats.activeClientCount %> clients</span>
+          <span><i class="rs-dot <%= r.stats.onlineClientCount ? 'on' : '' %>"></i><%= r.stats.onlineClientCount %> en ligne</span>
+          <span class="<%= soon ? 'adm-warn' : '' %>"><%= r.expiry_date ? 'fin ' + r.expiry_date : 'sans fin' %><%= soon ? ' · J-' + r.daysLeft : '' %></span>
         </div>
-        <div class="rs-row"><span class="k">Clients</span><span class="v"><%= r.stats.activeClientCount %></span></div>
-        <div class="rs-row"><span class="k">Appareils</span><span class="v"><span class="rs-dot <%= r.stats.onlineClientCount ? 'on' : '' %>"></span><%= r.stats.onlineClientCount %> <small>/ <%= r.max_users %></small></span></div>
-        <div class="rs-data">
-          <div class="rs-row"><span class="k">Data</span><span class="v"><%= fmtData(r.stats.consumedTotalGb) %> <small>/ <%= r.data_quota_gb == null ? '∞' : fmtData(r.data_quota_gb) %></small></span></div>
+        <div class="adm-data">
+          <div><span>Data</span><b><%= fmtData(r.stats.consumedTotalGb) %><small> / <%= r.data_quota_gb == null ? '∞' : fmtData(r.data_quota_gb) %></small></b></div>
           <% if (r.quotaPct != null) { %><div class="rs-bar <%= lvl(r.quotaPct) %>"><span style="width:<%= r.quotaPct %>%"></span></div><% } %>
         </div>
-        <div class="rs-row"><span class="k">Fin</span><span class="v" <%- soon ? 'style="color:var(--warning)"' : '' %>><%= r.expiry_date || 'Jamais' %><% if (soon) { %> <small>· J-<%= r.daysLeft %></small><% } %></span></div>
         <div class="rs-acc-foot">
           <form method="POST" action="/admin/resellers/<%= r.id %>/impersonate" style="margin:0;"><button class="rs-btn ghost sm" type="submit" style="width:100%;"><i data-lucide="log-in"></i> Son espace</button></form>
           <a class="rs-btn sm" href="/admin/resellers/<%= r.id %>"><i data-lucide="settings-2"></i> Gérer</a>
@@ -105,33 +116,27 @@
     <% } %>
 
     <h2 class="adm-title">Serveur principal</h2>
-    <div class="rs-card">
-      <div class="rs-limit">
-        <div class="rs-row"><span class="k">CPU · <%= health.cpus %> cœur<%= health.cpus > 1 ? 's' : '' %></span><span class="v"><%= health.cpuPct %>%</span></div>
-        <div class="rs-bar <%= lvl(health.cpuPct) %>"><span style="width:<%= health.cpuPct %>%"></span></div>
+    <section class="rs-card">
+      <div class="adm-meters">
+        <% [['CPU', health.cpuPct, health.cpus + ' cœur' + (health.cpus > 1 ? 's' : '') + (health.cpuMaxCore != null ? ' · max ' + health.cpuMaxCore + '%' : '')], ['RAM', health.memUsedPct, ''], ['Disque', health.diskPct, '']].filter(m => m[1] != null).forEach(m => { %>
+        <div class="adm-meter">
+          <div class="adm-meter-k"><span><%= m[0] %></span><b><%= m[1] %>%</b></div>
+          <div class="rs-bar <%= lvl(m[1]) %>"><span style="width:<%= m[1] %>%"></span></div>
+          <% if (m[2]) { %><small><%= m[2] %></small><% } %>
+        </div>
+        <% }) %>
       </div>
-      <% if (health.cpuMaxCore != null) { %>
-      <div class="rs-row"><span class="k">Cœur le plus chargé</span><span class="v" style="<%= health.cpuMaxCore >= 90 ? 'color:var(--danger)' : '' %>"><%= health.cpuMaxCore %>%</span></div>
-      <% } %>
-      <div class="rs-limit">
-        <div class="rs-row"><span class="k">Mémoire</span><span class="v"><%= health.memUsedPct %>%</span></div>
-        <div class="rs-bar <%= lvl(health.memUsedPct) %>"><span style="width:<%= health.memUsedPct %>%"></span></div>
+      <div class="adm-status">
+        <span class="<%= health.turbo ? 'ok' : 'warn' %>"><i></i>Turbo</span>
+        <span class="<%= health.limiter ? 'ok' : 'bad' %>"><i></i>Limiteur</span>
+        <% if (health.v2ray) { %><span class="<%= health.v2ray === 'actif' ? 'ok' : 'bad' %>"><i></i>V2Ray</span><% } %>
+        <span class="adm-uptime">en ligne depuis <%= uptime %></span>
       </div>
-      <% if (health.diskPct != null) { %>
-      <div class="rs-limit">
-        <div class="rs-row"><span class="k">Disque</span><span class="v"><%= health.diskPct %>%</span></div>
-        <div class="rs-bar <%= lvl(health.diskPct) %>"><span style="width:<%= health.diskPct %>%"></span></div>
+      <div class="adm-links">
+        <a href="/admin/nodes">Tous les serveurs</a>
+        <button type="button" data-open="dlg-admin-password">Mot de passe</button>
       </div>
-      <% } %>
-      <div class="rs-row"><span class="k">Turbo (senproxy)</span><span class="v" style="color:<%= health.turbo ? 'var(--success)' : 'var(--warning)' %>"><%= health.turbo ? 'actif' : 'inactif' %></span></div>
-      <div class="rs-row"><span class="k">Limiteur</span><span class="v" style="color:<%= health.limiter ? 'var(--success)' : 'var(--danger)' %>"><%= health.limiter ? 'actif' : 'ARRÊTÉ' %></span></div>
-      <% if (health.v2ray) { %><div class="rs-row"><span class="k">V2Ray</span><span class="v" style="color:<%= health.v2ray === 'actif' ? 'var(--success)' : 'var(--danger)' %>"><%= health.v2ray %></span></div><% } %>
-      <div class="rs-row"><span class="k">Uptime</span><span class="v"><%= uptime %></span></div>
-      <div class="rs-actions" style="margin-top:12px;">
-        <a class="rs-btn ghost sm" href="/admin/nodes"><i data-lucide="server"></i> Tous les serveurs</a>
-        <button class="rs-btn ghost sm" type="button" data-open="dlg-admin-password"><i data-lucide="key-round"></i> Mot de passe</button>
-      </div>
-    </div>
+    </section>
   </main>
 </div>
 
