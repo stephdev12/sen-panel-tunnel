@@ -1,8 +1,8 @@
 {
-  "versionCode": 11,
-  "versionName": "1.9.2",
-  "title": "Surfeo v1.9.2 disponible !",
-  "changelog": "• Connexion nettement plus rapide : plusieurs liaisons en parallèle\n• Couleurs plus lisibles, surtout en thème clair\n• Interface plus fluide et plus sobre",
-  "downloadUrl": "https://github.com/stephdev12/surfeo/releases/latest/download/app-debug.apk",
+  "versionCode": 12,
+  "versionName": "1.9.3",
+  "title": "Surfeo v1.9.3 disponible !",
+  "changelog": "• Connexion stable : plus de déconnexion après la veille du téléphone\n• Reconnexion automatique au réveil\n• Compatible Android 7 et téléphones 32 bits",
+  "downloadUrl": "https://github.com/stephdev12/sen-panel-tunnel/releases/download/surfeo-latest/Surfeo.apk",
   "forceUpdate": false
 }
