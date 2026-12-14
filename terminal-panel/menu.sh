@@ -653,7 +653,7 @@ setup_limiter_service() {
     # Combined limiter + bandwidth monitoring
     cat > "$LIMITER_SCRIPT" << 'EOF'
 #!/bin/bash
-# NOVA XTUNNEL limiter version 2026-12-02.2
+# NOVA XTUNNEL limiter version 2026-12-14.1
 DB_FILE="/etc/novaxtunnel/users.db"
 BW_DIR="/etc/novaxtunnel/bandwidth"
 PID_DIR="$BW_DIR/pidtrack"
@@ -661,6 +661,27 @@ BANNER_DIR="/etc/novaxtunnel/banners"
 SCAN_INTERVAL=30
 
 mkdir -p "$BW_DIR" "$PID_DIR"
+
+# Reconnect storms: an account far above its connection limit (shared, or an app that
+# reconnects in a loop) was cut every round and reconnected at once, burning sshd CPU
+# for everybody. It is now paused 10 minutes instead: its user joins the "sen-paused"
+# group, which sshd refuses (DenyGroups). The account lock itself is never touched, so
+# the panel's own locks (expiry, manual) are not affected.
+PAUSE_DIR="$BW_DIR/paused"
+PAUSE_SECONDS=600
+mkdir -p "$PAUSE_DIR"
+getent group sen-paused >/dev/null || groupadd sen-paused
+if [[ ! -f /etc/ssh/sshd_config.d/02-sen-paused.conf ]]; then
+    mkdir -p /etc/ssh/sshd_config.d
+    echo "DenyGroups sen-paused" > /etc/ssh/sshd_config.d/02-sen-paused.conf
+    grep -qE '^[[:space:]]*Include[[:space:]]+/etc/ssh/sshd_config\.d/' /etc/ssh/sshd_config \
+        || sed -i '1i Include /etc/ssh/sshd_config.d/*.conf' /etc/ssh/sshd_config
+    if sshd -t 2>/dev/null; then
+        systemctl reload ssh 2>/dev/null || systemctl reload sshd 2>/dev/null
+    else
+        rm -f /etc/ssh/sshd_config.d/02-sen-paused.conf
+    fi
+fi
 shopt -s nullglob
 declare -A expiry_cache=()
 HEARTBEAT="$BW_DIR/.heartbeat"
@@ -694,6 +715,18 @@ while true; do
     fi
 
     current_ts=$(date +%s)
+
+    # End of pause: the account can connect again
+    for pf in "$PAUSE_DIR"/*; do
+        [[ -f "$pf" ]] || continue
+        read -r paused_at < "$pf"
+        if [[ "$paused_at" =~ ^[0-9]+$ ]] && (( current_ts - paused_at >= PAUSE_SECONDS )); then
+            pu=$(basename "$pf")
+            gpasswd -d "$pu" sen-paused &>/dev/null
+            rm -f "$pf"
+            log_action "REPRISE $pu (fin de pause)"
+        fi
+    done
     loop_sessions=0
     loop_bytes=0
     loop_users=0
@@ -834,6 +867,15 @@ while true; do
         fi
 
         [[ "$limit" =~ ^[0-9]+$ ]] || limit=1
+
+        # Far above its limit: pause instead of cutting it every round
+        if (( online_count > limit * 2 + 2 )) && [[ ! -f "$PAUSE_DIR/$user" ]]; then
+            log_action "PAUSE $user raison=reconnexions-en-boucle ($online_count/$limit) pendant $((PAUSE_SECONDS / 60)) min"
+            echo "$current_ts" > "$PAUSE_DIR/$user"
+            usermod -aG sen-paused "$user" &>/dev/null
+            pkill -KILL -u "$user" &>/dev/null
+            continue
+        fi
         if (( online_count > limit )); then
             # Disconnect only the oldest excess session(s) without locking the account or
             # dropping the newest active reconnection (prevents drops on 4G/Wi-Fi handoff).
@@ -1036,7 +1078,7 @@ ensure_limiter_running() {
 }
 
 sync_runtime_components_if_needed() {
-    local limiter_marker="# NOVA XTUNNEL limiter version 2026-12-02.2"
+    local limiter_marker="# NOVA XTUNNEL limiter version 2026-12-14.1"
     cleanup_legacy_bandwidth_runtime
     ensure_ssh_client_alive_config
     ensure_high_concurrency_tuning

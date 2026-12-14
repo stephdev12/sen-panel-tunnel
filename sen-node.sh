@@ -315,7 +315,7 @@ setup_agent
 
 # Every night the agent is refreshed from the repository.
 cat > /etc/cron.d/sen-node-update <<EOF
-17 4 * * * root cd $INSTALL_DIR && git pull -q && install -m 755 agent/sen-agent.py /usr/local/bin/sen-agent && systemctl restart sen-agent
+17 4 * * * root cd $INSTALL_DIR && git pull -q && install -m 755 agent/sen-agent.py /usr/local/bin/sen-agent && systemctl restart sen-agent && cp terminal-panel/menu.sh /usr/local/bin/menu && /usr/local/bin/menu --exec sync_runtime_components_if_needed >/dev/null 2>&1
 EOF
 
 echo

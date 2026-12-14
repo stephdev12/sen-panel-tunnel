@@ -139,7 +139,7 @@ CT_FULL=$(dmesg 2>/dev/null | grep -ciE 'nf_conntrack: table full')
 UDPGW_N=$(pgrep -c badvpn-udpgw 2>/dev/null || echo 0)
 
 hr "PROCESSUS LES PLUS GOURMANDS"
-ps -eo pid,comm,%cpu,rss --sort=-%cpu | head -9
+ps -eo pid,comm,%cpu,rss --sort=-%cpu | awk 'NR==1 || $2 != "ps"' | head -9
 echo "sshd-session : $(ps -C sshd,sshd-session -o %cpu= 2>/dev/null | awk '{s+=$1} END {printf "%.0f%% CPU cumulé", s}')"
 
 hr "VERDICT"
@@ -156,7 +156,18 @@ QD=$(tc qdisc show dev "$IF" 2>/dev/null | head -1 | awk '{print $2}')
 CHURN=$(journalctl -u novaxtunnel-limiter --since "-1h" --no-pager 2>/dev/null | grep -c "raison=limite-connexions")
 TOPC=$(journalctl -u novaxtunnel-limiter --since "-1h" --no-pager 2>/dev/null | grep -oE "KILL [^ ]+ .*limite-connexions" | awk '{print $2}' | sort | uniq -c | sort -rn | head -3 | awk '{printf "%s (%d) ", $2, $1}')
 (( CHURN >= 50 )) && say "$CHURN sessions coupées en 1 h pour dépassement du nombre de connexions, surtout : $TOPC. Ces comptes se reconnectent en boucle (partage ou multi-connexion) : augmenter leur limite ou les bloquer."
-(( RETRANS >= 30 )) && say "Retransmissions TCP à $((RETRANS/10)).$((RETRANS%10))% : pertes sur le réseau (hébergeur ou route vers CloudFront), pas sur ce serveur."
+CC=$(sysctl -n net.ipv4.tcp_congestion_control 2>/dev/null)
+VIRT=$(systemd-detect-virt 2>/dev/null)
+if [[ "$CC" != "bbr" ]]; then
+  if [[ "$VIRT" == "lxc" || "$VIRT" == "openvz" ]]; then
+    say "Pas de BBR ($CC) : ce serveur est un conteneur $VIRT, son noyau est celui de l'hébergeur et BBR ne peut pas être activé. Avec des pertes, le débit de chaque client s'effondre. Solution : migrer ses comptes vers un VPS KVM (Admin > Serveurs > Migrer) et le retirer."
+  else
+    say "Pas de BBR ($CC). Correction : bash /opt/nova-x-tunnel/sen-turbo.sh"
+  fi
+fi
+(( RETRANS >= 10 )) && say "Retransmissions TCP à $((RETRANS/10)).$((RETRANS%10))% (normal : moins de 0,5%) : pertes sur le réseau de l'hébergeur ou vers CloudFront.$([[ "$CC" != "bbr" ]] && echo " Sans BBR, ces pertes ralentissent fortement chaque client.")"
+PAUSED=$(ls /etc/novaxtunnel/bandwidth/paused 2>/dev/null | wc -l)
+(( PAUSED > 0 )) && echo "  ℹ $PAUSED compte(s) en pause 10 min pour reconnexions en boucle : $(ls /etc/novaxtunnel/bandwidth/paused 2>/dev/null | head -5 | xargs)"
 if (( ! found )); then echo "  Rien d'anormal sur ce serveur pendant la mesure (${MBPS} Mbit/s). Si les clients rament quand même : test de capacité ci-dessous, ou piste réseau/CloudFront."; fi
 
 if (( SPEEDTEST )); then
@@ -170,6 +181,8 @@ if (( SPEEDTEST )); then
   up=$(head -c 50000000 /dev/zero | curl -s -o /dev/null -m 20 -w '%{speed_upload}' --data-binary @- "https://speed.cloudflare.com/__up")
   awk -v b="$up" 'BEGIN { printf "Envoi          : %.0f Mbit/s\n", b*8/1e6 }'
   CAP=$(awk -v b="$down" 'BEGIN { printf "%d", b*8/1e6 }')
+  UPC=$(awk -v b="$up" 'BEGIN { printf "%d", b*8/1e6 }')
+  (( UPC < 20 )) && echo "  ⚠ Envoi mesuré très faible (${UPC} Mbit/s) : l'hébergeur bride la sortie de ce serveur ou le test a été refusé. À recontrôler ; si confirmé, c'est ce qui ralentit les téléchargements des clients."
   (( CAP > 0 && MBPS * 100 / CAP >= 70 )) && echo "  ⚠ Le trafic actuel (${MBPS} Mbit/s) approche la capacité du VPS (~${CAP} Mbit/s) : bande passante saturée, il faut un VPS avec un plus gros débit ou répartir les clients."
 fi
 echo
