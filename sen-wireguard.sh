@@ -10,6 +10,9 @@
 #   sudo bash sen-wireguard.sh install [--port 51820]
 #   sudo bash sen-wireguard.sh test-client [name]   client config + QR code for the
 #                                                   official WireGuard app (stability test)
+#   sudo bash sen-wireguard.sh link [name]         one-time download link of a client config
+#                                                   (open it on the phone, then WireGuard >
+#                                                   Import from file) - no QR code needed
 #   sudo bash sen-wireguard.sh status
 #   sudo bash sen-wireguard.sh remove               back exactly to the previous state
 #
@@ -129,6 +132,47 @@ EOF
     fi
 }
 
+# Serves one client config ONCE (random path, random port, 5 min max), for phones that
+# cannot scan the QR code. Plain HTTP: the test key crosses the network once, then the
+# server stops and the port is closed again.
+cmd_link() {
+    local name="${ARG:-moi}"; name=${name//[^a-zA-Z0-9_-]/}
+    local f="$DIR/sen-clients/$name.conf"
+    [[ -f "$f" ]] || { echo "Client « $name » absent : création..."; ARG="$name" cmd_test_client >/dev/null; }
+    [[ -f "$f" ]] || { err "Impossible de créer le client"; exit 1; }
+    local port=$(( 20000 + RANDOM % 40000 )) token; token=$(head -c 12 /dev/urandom | od -An -tx1 | tr -d ' \n')
+    local ufw=0
+    if command -v ufw >/dev/null && ufw status 2>/dev/null | grep -q "Status: active"; then ufw allow "$port/tcp" >/dev/null 2>&1 && ufw=1; fi
+    echo
+    ok "Ouvre ce lien sur ton téléphone (valable une fois, 5 minutes) :"
+    echo "     http://$(public_ip):$port/$token/sen-$name.conf"
+    echo "     Puis dans l'app WireGuard : + > Importer depuis un fichier > sen-$name.conf"
+    echo
+    timeout 300 python3 - "$f" "$port" "$token" "$name" <<'PY'
+import http.server, sys
+path, port, token, name = sys.argv[1], int(sys.argv[2]), sys.argv[3], sys.argv[4]
+data = open(path, 'rb').read()
+class H(http.server.BaseHTTPRequestHandler):
+    def do_GET(self):
+        if self.path != f'/{token}/sen-{name}.conf':
+            self.send_response(404); self.end_headers(); return
+        self.send_response(200)
+        self.send_header('Content-Type', 'application/octet-stream')
+        self.send_header('Content-Disposition', f'attachment; filename="sen-{name}.conf"')
+        self.send_header('Content-Length', str(len(data)))
+        self.end_headers(); self.wfile.write(data)
+        H.done = True
+    def log_message(self, *a): pass
+H.done = False
+srv = http.server.HTTPServer(('0.0.0.0', port), H)
+while not H.done:
+    srv.handle_request()
+print('Fichier téléchargé : lien désactivé.')
+PY
+    [[ $ufw == 1 ]] && ufw delete allow "$port/tcp" >/dev/null 2>&1
+    true
+}
+
 cmd_status() {
     if [[ ! -f "$CONF" ]]; then echo "WireGuard SEN : non installé."; return; fi
     systemctl is-active --quiet "wg-quick@$IFACE" && ok "wg-quick@$IFACE actif" || warn "wg-quick@$IFACE arrêté"
@@ -151,7 +195,8 @@ cmd_remove() {
 case "$CMD" in
     install) cmd_install ;;
     test-client) cmd_test_client ;;
+    link) cmd_link ;;
     status) cmd_status ;;
     remove) cmd_remove ;;
-    *) err "Commande : install | test-client [nom] | status | remove"; exit 1 ;;
+    *) err "Commande : install | test-client [nom] | link [nom] | status | remove"; exit 1 ;;
 esac
