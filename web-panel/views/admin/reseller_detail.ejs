@@ -1,4 +1,4 @@
-<%- include('../partials/head', { title: reseller.username + ' — SEN PANEL TUNNEL', extraCss: '/css/reseller.css?v=6' }) %>
+<%- include('../partials/head', { title: reseller.username + ' — SEN PANEL TUNNEL', extraCss: '/css/reseller.css?v=7' }) %>
 <div class="shell">
   <%- include('../partials/sidebar', { role: 'admin', pageTitle: reseller.username }) %>
 <%
@@ -9,53 +9,58 @@
   const allowed = JSON.parse(reseller.protocols || '[]');
   const statusLabel = reseller.status === 'active' ? t('common.status.active') : (reseller.status === 'locked_manual' ? t('common.status.locked_manual') : t('common.status.locked_expired'));
 %>
-  <main class="main" data-autorefresh="60">
-    <div class="crumbs"><a href="/admin">Tableau de bord</a><i data-lucide="chevron-right" style="width:12px;height:12px;"></i><span>Revendeur</span></div>
-    <div class="page-header">
+  <main class="main adm adm-detail" data-autorefresh="60">
+    <a class="adm-back" href="/admin"><i data-lucide="chevron-left"></i> Tableau de bord</a>
+    <%
+      const isOn = reseller.status === 'active';
+      const stCls = isOn ? 'ok' : (reseller.status === 'locked_expired' ? 'warn' : 'bad');
+      const srv = (typeof nodes !== 'undefined' ? nodes : []).find(n => n.id === reseller.node_id);
+    %>
+    <header class="adm-head">
       <div>
         <h1><%= reseller.username %></h1>
-        <p class="page-sub">
-          <span class="pill <%= reseller.status %>"><%= statusLabel %></span>
-          <span class="dim">Créé le <%= reseller.created_at %> · Expire : <%= reseller.expiry_date || t('common.never') %></span>
-        </p>
+        <div class="adm-meta">
+          <span class="adm-state <%= stCls %>"><i></i><%= statusLabel %></span>
+          <% if (reseller.is_subadmin) { %><span>Sous-admin</span><% } %>
+          <span><%= srv ? srv.name : 'sans serveur' %></span>
+          <span>fin <%= reseller.expiry_date || 'jamais' %></span>
+        </div>
       </div>
-      <div class="header-actions">
+      <div class="adm-head-actions">
         <form method="POST" action="/admin/resellers/<%= reseller.id %>/impersonate" class="inline">
-          <button class="btn subtle" type="submit"><i data-lucide="log-in"></i> Ouvrir son espace</button>
+          <button class="rs-btn ghost sm" type="submit"><i data-lucide="log-in"></i> Son espace</button>
         </form>
-        <form method="POST" action="/admin/resellers/<%= reseller.id %>/toggle-lock" class="inline" data-confirm="<%= reseller.status === 'active' ? 'Verrouiller ce revendeur et tous ses clients ?' : 'Déverrouiller ce revendeur ?' %>">
-          <button class="btn <%= reseller.status === 'active' ? 'danger' : 'subtle' %>" type="submit">
-            <i data-lucide="<%= reseller.status === 'active' ? 'lock' : 'unlock' %>"></i>
-            <%= reseller.status === 'active' ? t('detail.lock_now') : t('detail.unlock') %>
-          </button>
+        <form method="POST" action="/admin/resellers/<%= reseller.id %>/toggle-lock" class="inline" data-confirm="<%= isOn ? 'Verrouiller ce revendeur et tous ses clients ?' : 'Déverrouiller ce revendeur ?' %>">
+          <button class="rs-btn <%= isOn ? 'red' : 'ghost' %> sm" type="submit"><i data-lucide="<%= isOn ? 'lock' : 'unlock' %>"></i> <%= isOn ? 'Bloquer' : 'Débloquer' %></button>
         </form>
       </div>
-    </div>
+    </header>
 
-    <div class="rs-stats adm-stats">
-      <div class="rs-stat ok"><div class="k">Clients actifs</div><div class="v"><%= stats.activeClientCount %></div><div class="u"><%= stats.lockedClientCount %> bloqué(s)</div></div>
-      <div class="rs-stat"><div class="k">En ligne</div><div class="v"><%= stats.onlineClientCount %></div><div class="u">alloués <%= stats.allocatedConnections %> / <%= reseller.max_users %></div></div>
-      <div class="rs-stat">
-        <div class="k">Data clients</div><div class="v" style="font-size:20px;"><%= fmtData(stats.consumedTotalGb) %></div>
-        <div class="u">sur <%= reseller.data_quota_gb == null ? '∞' : fmtData(reseller.data_quota_gb) %></div>
-        <% if (simplePct != null) { %><div class="rs-bar <%= lvl(simplePct) %>" style="margin-top:8px;"><span style="width:<%= simplePct %>%"></span></div><% } %>
-        <form method="POST" action="/admin/resellers/<%= reseller.id %>/reset-quota" data-confirm="<%= t('detail.reset_quota_confirm') %>" style="margin-top:8px;">
-          <button class="link-btn" type="submit"><i data-lucide="rotate-ccw"></i> Remettre à zéro</button>
-        </form>
+    <section class="rs-card adm-total">
+      <div class="adm-figures">
+        <div><span>Clients</span><b><%= stats.activeClientCount %></b><% if (stats.lockedClientCount) { %><small><%= stats.lockedClientCount %> bloqué(s)</small><% } %></div>
+        <div><span>En ligne</span><b><%= stats.onlineClientCount %></b><small><%= stats.allocatedConnections %> / <%= reseller.max_users %> alloués</small></div>
+        <div><span>Surfeo</span><b><%= stats.surfeoAccountCount || 0 %></b><small>sur <%= maxSurfeo %> comptes</small></div>
       </div>
-      <div class="rs-stat">
-        <div class="k">Surfeo</div><div class="v" style="font-size:20px;"><%= fmtData(stats.surfeoConsumedTotalGb || 0) %></div>
-        <div class="u"><%= stats.surfeoAccountCount || 0 %> / <%= maxSurfeo %> comptes · sur <%= reseller.surfeo_quota_gb == null ? '∞' : fmtData(reseller.surfeo_quota_gb) %></div>
-        <% if (surfeoPct != null) { %><div class="rs-bar <%= lvl(surfeoPct) %>" style="margin-top:8px;"><span style="width:<%= surfeoPct %>%"></span></div><% } %>
-        <form method="POST" action="/admin/resellers/<%= reseller.id %>/reset-surfeo-quota" data-confirm="Remettre à zéro le compteur Surfeo de ce revendeur ?" style="margin-top:8px;">
-          <button class="link-btn" type="submit"><i data-lucide="rotate-ccw"></i> Remettre à zéro</button>
-        </form>
+      <div class="adm-split">
+        <div>
+          <span>Data clients</span><b><%= fmtData(stats.consumedTotalGb) %></b>
+          <small><%= reseller.data_quota_gb == null ? 'quota illimité' : 'sur ' + fmtData(reseller.data_quota_gb) %></small>
+          <% if (simplePct != null) { %><div class="rs-bar <%= lvl(simplePct) %>"><span style="width:<%= simplePct %>%"></span></div><% } %>
+          <form method="POST" action="/admin/resellers/<%= reseller.id %>/reset-quota" data-confirm="<%= t('detail.reset_quota_confirm') %>"><button class="adm-link" type="submit">Remettre à zéro</button></form>
+        </div>
+        <div>
+          <span>Data Surfeo</span><b><%= fmtData(stats.surfeoConsumedTotalGb || 0) %></b>
+          <small><%= reseller.surfeo_quota_gb == null ? 'quota illimité' : 'sur ' + fmtData(reseller.surfeo_quota_gb) %></small>
+          <% if (surfeoPct != null) { %><div class="rs-bar <%= lvl(surfeoPct) %>"><span style="width:<%= surfeoPct %>%"></span></div><% } %>
+          <form method="POST" action="/admin/resellers/<%= reseller.id %>/reset-surfeo-quota" data-confirm="Remettre à zéro le compteur Surfeo de ce revendeur ?"><button class="adm-link" type="submit">Remettre à zéro</button></form>
+        </div>
       </div>
-    </div>
+    </section>
 
     <div class="tabs" data-tabs="detail" role="tablist">
-      <button class="tab" data-tab="tab-clients" type="button"><i data-lucide="contact"></i> Clients <span class="count"><%= clients.length %></span></button>
-      <button class="tab" data-tab="tab-settings" type="button"><i data-lucide="sliders-horizontal"></i> Paramètres & accès</button>
+      <button class="tab" data-tab="tab-clients" type="button">Clients <span class="count"><%= clients.length %></span></button>
+      <button class="tab" data-tab="tab-settings" type="button">Réglages</button>
     </div>
 
     <div class="tab-panel" id="tab-clients">
