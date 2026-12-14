@@ -45,6 +45,13 @@ fs.file-max = 2097152
 EOF
   modprobe nf_conntrack 2>/dev/null
   sysctl -q -p /etc/sysctl.d/97-sen-capacity.conf 2>/dev/null && echo "  noyau : conntrack 524288, files d'attente TCP agrandies"
+  # BBR paces best with fq; the interface keeps the qdisc it got at boot (often fq_codel)
+  FIF=$(ip -4 route ls 2>/dev/null | awk '/^default/ {for(i=1;i<=NF;i++) if($i=="dev") {print $(i+1); exit}}')
+  if [[ -n "$FIF" ]] && ! tc qdisc show dev "$FIF" 2>/dev/null | head -1 | grep -q ' fq '; then
+    tc qdisc replace dev "$FIF" root fq 2>/dev/null && echo "  interface $FIF : file d'attente fq (adaptée à BBR)"
+    printf '[Unit]\nDescription=SEN PANEL: fq qdisc on %s (BBR pacing)\nAfter=network-online.target\n[Service]\nType=oneshot\nExecStart=/usr/sbin/tc qdisc replace dev %s root fq\n[Install]\nWantedBy=multi-user.target\n' "$FIF" "$FIF" > /etc/systemd/system/sen-qdisc.service
+    systemctl daemon-reload; systemctl enable sen-qdisc >/dev/null 2>&1
+  fi
   echo
 fi
 
@@ -144,12 +151,21 @@ say() { found=1; echo "  ⚠ $*"; }
 (( LDROPS > 0 )) && say "$LDROPS connexion(s) TCP refusées (file d'attente pleine). Correction : sudo bash /opt/nova-x-tunnel/sen-diag.sh --fix"
 (( CORE_MAX >= 90 )) && say "Un cœur est à ${CORE_MAX}% alors que la moyenne est basse : processus mono-cœur saturé (badvpn : $UDPGW_N instance(s)). Correction : sen-udpgw.sh install"
 (( STEAL >= 10 )) && say "Vol de CPU (steal) ${STEAL}% : la machine physique est surchargée par d'autres clients de l'hébergeur. Rien à régler ici : changer de VPS/région ou contacter l'hébergeur."
+QD=$(tc qdisc show dev "$IF" 2>/dev/null | head -1 | awk '{print $2}')
+[[ "$(sysctl -n net.ipv4.tcp_congestion_control)" == "bbr" && "$QD" != "fq" ]] && say "BBR tourne avec la file '$QD' au lieu de 'fq' : gain modeste à prendre. Correction : sudo bash /opt/nova-x-tunnel/sen-diag.sh --fix"
+CHURN=$(journalctl -u novaxtunnel-limiter --since "-1h" --no-pager 2>/dev/null | grep -c "raison=limite-connexions")
+TOPC=$(journalctl -u novaxtunnel-limiter --since "-1h" --no-pager 2>/dev/null | grep -oE "KILL [^ ]+ .*limite-connexions" | awk '{print $2}' | sort | uniq -c | sort -rn | head -3 | awk '{printf "%s (%d) ", $2, $1}')
+(( CHURN >= 50 )) && say "$CHURN sessions coupées en 1 h pour dépassement du nombre de connexions, surtout : $TOPC. Ces comptes se reconnectent en boucle (partage ou multi-connexion) : augmenter leur limite ou les bloquer."
 (( RETRANS >= 30 )) && say "Retransmissions TCP à $((RETRANS/10)).$((RETRANS%10))% : pertes sur le réseau (hébergeur ou route vers CloudFront), pas sur ce serveur."
 if (( ! found )); then echo "  Rien d'anormal sur ce serveur pendant la mesure (${MBPS} Mbit/s). Si les clients rament quand même : test de capacité ci-dessous, ou piste réseau/CloudFront."; fi
 
 if (( SPEEDTEST )); then
   hr "CAPACITÉ BRUTE DU VPS (Cloudflare, en plus du trafic actuel)"
-  down=$(curl -s -o /dev/null -m 20 -w '%{speed_download}' "https://speed.cloudflare.com/__down?bytes=100000000")
+  down=0
+  for u in "https://speed.cloudflare.com/__down?bytes=100000000" "https://proof.ovh.net/files/100Mb.dat" "http://speedtest.tele2.net/100MB.zip"; do
+    down=$(curl -s -o /dev/null -m 20 -A "Mozilla/5.0" -w '%{speed_download}' "$u" 2>/dev/null)
+    awk -v b="$down" 'BEGIN { exit !(b > 1000000) }' && break
+  done
   awk -v b="$down" 'BEGIN { printf "Téléchargement : %.0f Mbit/s\n", b*8/1e6 }'
   up=$(head -c 50000000 /dev/zero | curl -s -o /dev/null -m 20 -w '%{speed_upload}' --data-binary @- "https://speed.cloudflare.com/__up")
   awk -v b="$up" 'BEGIN { printf "Envoi          : %.0f Mbit/s\n", b*8/1e6 }'
