@@ -5,10 +5,48 @@
 # À lancer AU MOMENT où le débit baisse (beaucoup d'utilisateurs connectés) :
 #   sudo bash /opt/nova-x-tunnel/sen-diag.sh
 # Durée : ~40 s. Ne modifie rien. Ajouter --no-speedtest pour sauter le test de débit.
+# --fix : applique les réglages sûrs (limites sshd, conntrack, file d'attente TCP)
+#         puis relance le diagnostic.
 # =============================================================================
 export LC_ALL=C
-SPEEDTEST=1
-[[ "${1:-}" == "--no-speedtest" ]] && SPEEDTEST=0
+SPEEDTEST=1; FIX=0
+for a in "$@"; do
+  case "$a" in --no-speedtest) SPEEDTEST=0 ;; --fix) FIX=1 ;; esac
+done
+
+# Safe fixes for slowdowns that do not show on the CPU (sshd dropping handshakes,
+# full conntrack table, overflowing TCP accept queue). Idempotent.
+if (( FIX )); then
+  [[ $EUID -eq 0 ]] || { echo "--fix : lancer en root"; exit 1; }
+  echo "== CORRECTIONS"
+  mkdir -p /etc/ssh/sshd_config.d
+  cat > /etc/ssh/sshd_config.d/01-sen-limits.conf <<'EOF'
+# SEN PANEL: many clients connect at once (and Surfeo opens several sessions per phone).
+# Default MaxStartups 10:30:100 randomly drops new SSH handshakes under load.
+MaxStartups 500:30:1000
+MaxSessions 200
+LoginGraceTime 30
+EOF
+  grep -qE '^[[:space:]]*Include[[:space:]]+/etc/ssh/sshd_config\.d/' /etc/ssh/sshd_config \
+    || sed -i '1i Include /etc/ssh/sshd_config.d/*.conf' /etc/ssh/sshd_config
+  if sshd -t 2>/dev/null; then
+    systemctl reload ssh 2>/dev/null || systemctl reload sshd 2>/dev/null
+    echo "  sshd : MaxStartups 500:30:1000, MaxSessions 200 (sessions en cours conservées)"
+  else
+    rm -f /etc/ssh/sshd_config.d/01-sen-limits.conf; echo "  sshd : configuration refusée, rien changé"
+  fi
+  cat > /etc/sysctl.d/97-sen-capacity.conf <<'EOF'
+# SEN PANEL: room for many simultaneous connections
+net.netfilter.nf_conntrack_max = 524288
+net.core.somaxconn = 4096
+net.ipv4.tcp_max_syn_backlog = 8192
+net.core.netdev_max_backlog = 16384
+fs.file-max = 2097152
+EOF
+  modprobe nf_conntrack 2>/dev/null
+  sysctl -q -p /etc/sysctl.d/97-sen-capacity.conf 2>/dev/null && echo "  noyau : conntrack 524288, files d'attente TCP agrandies"
+  echo
+fi
 
 IF=$(ip -4 route ls 2>/dev/null | awk '/^default/ {for(i=1;i<=NF;i++) if($i=="dev") {print $(i+1); exit}}')
 [[ -z "$IF" ]] && IF=eth0
@@ -25,12 +63,14 @@ echo "TCP       : cc=$(sysctl -n net.ipv4.tcp_congestion_control) qdisc=$(sysctl
 
 hr "MESURE SUR 10 s (trafic, CPU, retransmissions)"
 read_cpu() { awk '/^cpu / {print $2,$3,$4,$5,$6,$7,$8,$9}' /proc/stat; }
+cores1=$(grep '^cpu[0-9]' /proc/stat)
 nstat -n >/dev/null 2>&1
 c1=($(read_cpu))
 rx1=$(cat /sys/class/net/$IF/statistics/rx_bytes); tx1=$(cat /sys/class/net/$IF/statistics/tx_bytes)
 rxd1=$(cat /sys/class/net/$IF/statistics/rx_dropped); txd1=$(cat /sys/class/net/$IF/statistics/tx_dropped)
 sleep 10
 c2=($(read_cpu))
+cores2=$(grep '^cpu[0-9]' /proc/stat)
 rx2=$(cat /sys/class/net/$IF/statistics/rx_bytes); tx2=$(cat /sys/class/net/$IF/statistics/tx_bytes)
 rxd2=$(cat /sys/class/net/$IF/statistics/rx_dropped); txd2=$(cat /sys/class/net/$IF/statistics/tx_dropped)
 tot=0; for i in 0 1 2 3 4 5 6 7; do d[$i]=$(( c2[i]-c1[i] )); tot=$(( tot + d[i] )); done
@@ -38,9 +78,17 @@ pct() { awk -v a="$1" -v t="$tot" 'BEGIN { printf "%.1f%%", (t>0 ? a*100/t : 0) 
 echo "CPU       : user $(pct ${d[0]}) | système $(pct ${d[2]}) | softirq $(pct ${d[6]}) | iowait $(pct ${d[4]}) | STEAL $(pct ${d[7]}) | libre $(pct ${d[3]})"
 awk -v r=$((rx2-rx1)) -v t=$((tx2-tx1)) 'BEGIN { printf "Débit     : entrant %.1f Mbit/s | sortant %.1f Mbit/s\n", r*8/10/1e6, t*8/10/1e6 }'
 echo "Drops NIC : rx +$((rxd2-rxd1)) | tx +$((txd2-txd1))"
-nstat 2>/dev/null | awk '
+CORE_MAX=$(paste <(echo "$cores1") <(echo "$cores2") | awk '{ n=NF/2; i0=$5+$6; i1=$(5+n)+$(6+n); t0=0; t1=0;
+  for (i=2;i<=n;i++) { t0+=$i; t1+=$(i+n) } d=t1-t0; u=(d>0)?int(100*(d-(i1-i0))/d):0; if (u>m) m=u } END { print m+0 }')
+echo "Cœur le plus chargé : ${CORE_MAX}%"
+STEAL=$(awk -v a="${d[7]}" -v t="$tot" 'BEGIN { printf "%d", (t>0 ? a*100/t : 0) }')
+MBPS=$(awk -v r=$((rx2-rx1)) -v t=$((tx2-tx1)) 'BEGIN { printf "%d", (r>t?r:t)*8/10/1e6 }')
+NSTAT=$(nstat 2>/dev/null)
+echo "$NSTAT" | awk '
   /TcpOutSegs/ {o=$2} /TcpRetransSegs/ {r=$2} /TcpExtListenDrops/ {ld=$2} /TcpExtTCPTimeouts/ {to=$2}
   END { printf "TCP       : %d segments envoyés, %d retransmis (%.2f%%), timeouts %d, listen drops %d\n", o, r, (o>0 ? r*100/o : 0), to, ld }'
+RETRANS=$(echo "$NSTAT" | awk '/TcpOutSegs/ {o=$2} /TcpRetransSegs/ {r=$2} END { printf "%d", (o>0 ? r*1000/o : 0) }')   # per mille
+LDROPS=$(echo "$NSTAT" | awk '/TcpExtListenDrops/ {print $2+0}'); LDROPS=${LDROPS:-0}
 
 hr "CONNEXIONS"
 sessions=$(ps -C sshd,sshd-session -o user= 2>/dev/null | grep -cvE '^(root|sshd)$')
@@ -73,9 +121,31 @@ fi
 echo "Coupures / blocages des 2 dernières heures :"
 journalctl -u novaxtunnel-limiter --since "-2h" --no-pager 2>/dev/null | grep -E " (LOCK|KILL) " | tail -15 | sed 's/^/  /'
 
+hr "SSHD (connexions refusées en silence ?)"
+MS=$(sshd -T 2>/dev/null | awk '/^maxstartups / {print $2}'); MSESS=$(sshd -T 2>/dev/null | awk '/^maxsessions / {print $2}')
+echo "MaxStartups : ${MS:-?} | MaxSessions : ${MSESS:-?}"
+SSHD_DROPS=$(journalctl -u ssh -u sshd --since "-1h" --no-pager 2>/dev/null | grep -c "past MaxStartups")
+echo "Connexions jetées par sshd (dernière heure) : $SSHD_DROPS"
+CT_N=$(cat /proc/sys/net/netfilter/nf_conntrack_count 2>/dev/null || echo 0); CT_M=$(cat /proc/sys/net/netfilter/nf_conntrack_max 2>/dev/null || echo 1)
+CT_PCT=$(( CT_N * 100 / (CT_M > 0 ? CT_M : 1) ))
+CT_FULL=$(dmesg 2>/dev/null | grep -ciE 'nf_conntrack: table full')
+UDPGW_N=$(pgrep -c badvpn-udpgw 2>/dev/null || echo 0)
+
 hr "PROCESSUS LES PLUS GOURMANDS"
 ps -eo pid,comm,%cpu,rss --sort=-%cpu | head -9
 echo "sshd-session : $(ps -C sshd,sshd-session -o %cpu= 2>/dev/null | awk '{s+=$1} END {printf "%.0f%% CPU cumulé", s}')"
+
+hr "VERDICT"
+found=0
+say() { found=1; echo "  ⚠ $*"; }
+(( SSHD_DROPS > 0 )) && say "sshd a jeté $SSHD_DROPS connexion(s) en 1 h (MaxStartups ${MS:-?}) : clients coupés ou qui se reconnectent en boucle. Correction : sudo bash /opt/nova-x-tunnel/sen-diag.sh --fix"
+[[ "${MS:-}" == "10:30:100" ]] && (( SSHD_DROPS == 0 )) && say "MaxStartups est à la valeur par défaut (10:30:100) : sshd jettera des connexions aux heures de pointe. Correction : sudo bash /opt/nova-x-tunnel/sen-diag.sh --fix"
+(( CT_FULL > 0 || CT_PCT >= 80 )) && say "Table conntrack pleine ou presque ($CT_N/$CT_M) : le noyau jette des paquets. Correction : sudo bash /opt/nova-x-tunnel/sen-diag.sh --fix"
+(( LDROPS > 0 )) && say "$LDROPS connexion(s) TCP refusées (file d'attente pleine). Correction : sudo bash /opt/nova-x-tunnel/sen-diag.sh --fix"
+(( CORE_MAX >= 90 )) && say "Un cœur est à ${CORE_MAX}% alors que la moyenne est basse : processus mono-cœur saturé (badvpn : $UDPGW_N instance(s)). Correction : sen-udpgw.sh install"
+(( STEAL >= 10 )) && say "Vol de CPU (steal) ${STEAL}% : la machine physique est surchargée par d'autres clients de l'hébergeur. Rien à régler ici : changer de VPS/région ou contacter l'hébergeur."
+(( RETRANS >= 30 )) && say "Retransmissions TCP à $((RETRANS/10)).$((RETRANS%10))% : pertes sur le réseau (hébergeur ou route vers CloudFront), pas sur ce serveur."
+if (( ! found )); then echo "  Rien d'anormal sur ce serveur pendant la mesure (${MBPS} Mbit/s). Si les clients rament quand même : test de capacité ci-dessous, ou piste réseau/CloudFront."; fi
 
 if (( SPEEDTEST )); then
   hr "CAPACITÉ BRUTE DU VPS (Cloudflare, en plus du trafic actuel)"
@@ -83,6 +153,8 @@ if (( SPEEDTEST )); then
   awk -v b="$down" 'BEGIN { printf "Téléchargement : %.0f Mbit/s\n", b*8/1e6 }'
   up=$(head -c 50000000 /dev/zero | curl -s -o /dev/null -m 20 -w '%{speed_upload}' --data-binary @- "https://speed.cloudflare.com/__up")
   awk -v b="$up" 'BEGIN { printf "Envoi          : %.0f Mbit/s\n", b*8/1e6 }'
+  CAP=$(awk -v b="$down" 'BEGIN { printf "%d", b*8/1e6 }')
+  (( CAP > 0 && MBPS * 100 / CAP >= 70 )) && echo "  ⚠ Le trafic actuel (${MBPS} Mbit/s) approche la capacité du VPS (~${CAP} Mbit/s) : bande passante saturée, il faut un VPS avec un plus gros débit ou répartir les clients."
 fi
 echo
 echo "Fin du diagnostic ($(date '+%F %T'))."

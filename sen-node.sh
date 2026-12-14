@@ -222,6 +222,10 @@ AllowTcpForwarding yes
 PermitTunnel yes
 GatewayPorts no
 UseDNS no
+# Many clients connect at once (Surfeo opens several sessions per phone): the default
+# MaxStartups 10:30:100 would randomly drop new handshakes at peak hours.
+MaxStartups 500:30:1000
+MaxSessions 200
 EOF
 grep -qE '^[[:space:]]*Include[[:space:]]+/etc/ssh/sshd_config\.d/' /etc/ssh/sshd_config \
     || sed -i '1i Include /etc/ssh/sshd_config.d/*.conf' /etc/ssh/sshd_config
