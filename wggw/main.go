@@ -78,6 +78,19 @@ func handle(c net.Conn) {
 	if err := readRequest(br); err != nil {
 		return
 	}
+	// Split payloads send several requests at once: consume every request that follows
+	// (a WireGuard frame starts with a 2-byte length, never with an HTTP method).
+	extra := 0
+	for extra < 8 && br.Buffered() >= 4 {
+		b, _ := br.Peek(4)
+		if b[0] < 'A' || b[0] > 'Z' || b[1] < 'A' || b[1] > 'Z' {
+			break
+		}
+		if err := readRequest(br); err != nil {
+			return
+		}
+		extra++
+	}
 	c.SetReadDeadline(time.Time{})
 	if _, err := c.Write([]byte("HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n\r\n")); err != nil {
 		return
@@ -94,10 +107,16 @@ func handle(c net.Conn) {
 	defer u.Close()
 
 	var (
-		mu   sync.Mutex
-		last = time.Now()
+		mu         sync.Mutex
+		last       = time.Now()
+		upN, downN int64
+		upB, downB int64
 	)
-	touch := func() { mu.Lock(); last = time.Now(); mu.Unlock() }
+	start := time.Now()
+	defer func() {
+		log.Printf("link %s closed after %s: phone->wg %d pkts/%d B, wg->phone %d pkts/%d B, extra requests %d",
+			c.RemoteAddr(), time.Since(start).Round(time.Second), upN, upB, downN, downB, extra)
+	}()
 	done := make(chan struct{})
 	var once sync.Once
 	stop := func() { once.Do(func() { close(done); c.Close(); u.Close() }) }
@@ -118,7 +137,7 @@ func handle(c net.Conn) {
 			if _, err := io.ReadFull(br, buf[:n]); err != nil {
 				return
 			}
-			touch()
+			mu.Lock(); last = time.Now(); upN++; upB += int64(n); mu.Unlock()
 			if _, err := u.Write(buf[:n]); err != nil {
 				return
 			}
@@ -136,7 +155,7 @@ func handle(c net.Conn) {
 				return
 			}
 			binary.BigEndian.PutUint16(buf, uint16(n))
-			touch()
+			mu.Lock(); last = time.Now(); downN++; downB += int64(n); mu.Unlock()
 			if _, err := bw.Write(buf[:n+2]); err != nil {
 				return
 			}
