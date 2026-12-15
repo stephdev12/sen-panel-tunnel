@@ -28,6 +28,11 @@ SYSCTL=/etc/sysctl.d/96-sen-wireguard.conf
 IFACE=sen0
 NET_PREFIX=10.66            # clients 10.66.x.y, server 10.66.0.1
 MTU=1280                    # safe on every mobile network
+HAP_CFG=/etc/haproxy/haproxy.cfg
+GW_BIN=/usr/local/bin/sen-wggw
+GW_UNIT=/etc/systemd/system/sen-wggw.service
+GW_PORT=2455
+SRC_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" 2>/dev/null && pwd)"
 
 C_G=$'\e[32m'; C_Y=$'\e[33m'; C_R=$'\e[31m'; C_0=$'\e[0m'
 ok()   { echo "${C_G}[OK]${C_0} $*"; }
@@ -48,7 +53,11 @@ wan_if() { ip -4 route ls 2>/dev/null | awk '/^default/ {for(i=1;i<=NF;i++) if($
 public_ip() { curl -4 -s -m 6 https://api.ipify.org || hostname -I | awk '{print $1}'; }
 
 cmd_install() {
-    if [[ -f "$CONF" ]]; then ok "WireGuard déjà installé ($CONF). Statut :"; cmd_status; return; fi
+    if [[ -f "$CONF" ]]; then
+        ok "WireGuard déjà installé ($CONF)."
+        . "$STATE"; systemctl is-active --quiet sen-wggw || setup_gateway
+        cmd_status; return
+    fi
     local virt; virt=$(systemd-detect-virt 2>/dev/null || echo none)
     if [[ "$virt" == "lxc" || "$virt" == "openvz" ]]; then
         err "Conteneur $virt : le module noyau WireGuard n'est pas disponible ici. Utilise un VPS KVM."; exit 1
@@ -92,9 +101,88 @@ EOF
     systemctl enable --now "wg-quick@$IFACE" >/dev/null 2>&1
     if systemctl is-active --quiet "wg-quick@$IFACE"; then
         ok "WireGuard actif sur UDP $PORT (interface $IFACE, réseau ${NET_PREFIX}.0.0/16)"
+        setup_gateway
         echo "     Test de stabilité : sudo bash $0 test-client moi"
     else
         err "Démarrage impossible : retour en arrière."; cmd_remove; exit 1
+    fi
+}
+
+# WireGuard over the payload path: HAProxy sends /wg to sen-wggw, which answers 101 like
+# senproxy and relays length-prefixed WireGuard datagrams to the local WireGuard.
+setup_gateway() {
+    local arch src; arch=$(uname -m)
+    case "$arch" in x86_64|amd64) src="$SRC_DIR/wggw/sen-wggw-linux-amd64" ;; aarch64|arm64) src="$SRC_DIR/wggw/sen-wggw-linux-arm64" ;; *) warn "Passerelle : architecture $arch non prise en charge"; return ;; esac
+    [[ -f "$src" ]] || { warn "Passerelle introuvable ($src) : git pull ?"; return; }
+    install -m 755 "$src" "$GW_BIN"
+    cat > "$GW_UNIT" <<EOF
+[Unit]
+Description=SEN PANEL WireGuard over payload/WebSocket (/wg)
+After=network-online.target wg-quick@$IFACE.service
+[Service]
+ExecStart=$GW_BIN -l 127.0.0.1:$GW_PORT -t 127.0.0.1:$PORT
+Restart=always
+RestartSec=3
+LimitNOFILE=1048576
+[Install]
+WantedBy=multi-user.target
+EOF
+    systemctl daemon-reload; systemctl enable --now sen-wggw >/dev/null 2>&1
+    systemctl is-active --quiet sen-wggw && ok "Passerelle /wg active (127.0.0.1:$GW_PORT)" || { warn "Passerelle inactive (journalctl -u sen-wggw)"; return; }
+
+    if [[ -f "$HAP_CFG" ]] && ! grep -q '# sen-wg:' "$HAP_CFG"; then
+        cp -a "$HAP_CFG" "$HAP_CFG.wgtmp"
+        python3 - "$HAP_CFG.wgtmp" "$GW_PORT" <<'PYEOF'
+import sys
+p, port = sys.argv[1], sys.argv[2]
+lines = open(p).read().split('\n')
+rules = ['    # sen-wg: WireGuard over payload goes to sen-wggw',
+         '    acl is_sen_wg payload(0,0) -m reg "^[A-Z]+ /wg[/? ]"',
+         '    use_backend sen_wg if is_sen_wg']
+out = []
+for line in lines:
+    if line.strip() in ('use_backend direct_sshp if is_payload', 'use_backend direct_ssht if is_payload', 'use_backend direct_ssh if is_ssh'):
+        out.extend(rules)
+    out.append(line)
+out += ['', '# sen-wg: backend', 'backend sen_wg', '    mode tcp', '    timeout tunnel 1d', '    server sen_wg 127.0.0.1:' + port]
+open(p, 'w').write('\n'.join(out) + '\n')
+PYEOF
+        if haproxy -c -f "$HAP_CFG.wgtmp" >/dev/null 2>&1; then
+            mv -f "$HAP_CFG.wgtmp" "$HAP_CFG"; systemctl reload haproxy && ok "HAProxy : /wg -> passerelle (rechargé sans coupure)"
+        else
+            rm -f "$HAP_CFG.wgtmp"; warn "HAProxy refuse la route /wg : configuration inchangée"
+        fi
+    fi
+}
+
+remove_gateway() {
+    systemctl disable --now sen-wggw >/dev/null 2>&1
+    rm -f "$GW_UNIT" "$GW_BIN"; systemctl daemon-reload
+    if [[ -f "$HAP_CFG" ]] && grep -q '# sen-wg:' "$HAP_CFG"; then
+        cp -a "$HAP_CFG" "$HAP_CFG.wgtmp"
+        python3 - "$HAP_CFG.wgtmp" <<'PYEOF'
+import sys
+p = sys.argv[1]
+drop = {'# sen-wg: WireGuard over payload goes to sen-wggw', 'acl is_sen_wg payload(0,0) -m reg "^[A-Z]+ /wg[/? ]"',
+        'use_backend sen_wg if is_sen_wg', '# sen-wg: backend', 'backend sen_wg', 'timeout tunnel 1d'}
+lines = open(p).read().split('\n')
+out, in_backend = [], False
+for line in lines:
+    s = line.strip()
+    if s == 'backend sen_wg':
+        in_backend = True
+        continue
+    if in_backend:
+        if s.startswith('mode tcp') or s.startswith('timeout tunnel') or s.startswith('server sen_wg'):
+            continue
+        in_backend = False
+    if s in drop:
+        continue
+    out.append(line)
+open(p, 'w').write('\n'.join(out).rstrip('\n') + '\n')
+PYEOF
+        if haproxy -c -f "$HAP_CFG.wgtmp" >/dev/null 2>&1; then mv -f "$HAP_CFG.wgtmp" "$HAP_CFG"; systemctl reload haproxy
+        else rm -f "$HAP_CFG.wgtmp"; warn "Retrait de /wg dans HAProxy à vérifier à la main"; fi
     fi
 }
 
@@ -176,10 +264,12 @@ PY
 cmd_status() {
     if [[ ! -f "$CONF" ]]; then echo "WireGuard SEN : non installé."; return; fi
     systemctl is-active --quiet "wg-quick@$IFACE" && ok "wg-quick@$IFACE actif" || warn "wg-quick@$IFACE arrêté"
+    systemctl is-active --quiet sen-wggw && ok "Passerelle /wg active" || warn "Passerelle /wg absente ou arrêtée"
     wg show "$IFACE" 2>/dev/null | sed 's/^/  /'
 }
 
 cmd_remove() {
+    remove_gateway
     systemctl disable --now "wg-quick@$IFACE" >/dev/null 2>&1
     ip link del "$IFACE" 2>/dev/null
     if [[ -f "$STATE" ]]; then
