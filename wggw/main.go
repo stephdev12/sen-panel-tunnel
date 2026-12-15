@@ -53,6 +53,7 @@ func main() {
 
 // readRequest consumes the HTTP request(s) of the payload up to the end of its headers.
 func readRequest(br *bufio.Reader) error {
+	first := true
 	for {
 		line, err := br.ReadString('\n')
 		if err != nil {
@@ -60,6 +61,10 @@ func readRequest(br *bufio.Reader) error {
 		}
 		if strings.TrimRight(line, "\r\n") == "" {
 			return nil
+		}
+		if first {
+			log.Printf("new link: %s", strings.TrimRight(line, "\r\n"))
+			first = false
 		}
 		if len(line) > 8192 {
 			return io.ErrShortBuffer
