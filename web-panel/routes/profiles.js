@@ -6,6 +6,33 @@ const audit = require('../lib/audit');
 const router = express.Router();
 router.use(requireAdmin);
 
+// V2Ray profile fields (form names v2_*). Users are Xray accounts created by the server's agent.
+function v2rayParams(body) {
+  const surfeo = require('../lib/surfeo');
+  const protocol = surfeo.V2RAY_PROTOCOLS.includes(body.v2_protocol) ? body.v2_protocol : 'vless';
+  const address = String(body.v2_address || '').trim();
+  if (!address) throw new Error('Adresse du serveur V2Ray obligatoire.');
+  let path = String(body.v2_path || '').trim() || surfeo.V2RAY_PATHS[protocol];
+  if (!path.startsWith('/')) path = '/' + path;
+  const tls = body.v2_tls === 'on' || body.v2_tls === 'true';
+  return {
+    protocol,
+    address,
+    port: parseInt(body.v2_port, 10) || (tls ? 443 : 80),
+    tls,
+    sni: String(body.v2_sni || '').trim() || null,
+    host: String(body.v2_host || '').trim() || address,
+    path,
+    dns: body.v2_dns ? String(body.v2_dns).split(',').map((s) => s.trim()).filter(Boolean) : ['1.1.1.1', '8.8.8.8']
+  };
+}
+
+// "Apply to every account": a V2Ray profile only goes to accounts living on a server (agent).
+function assignToAll(profile) {
+  const where = profile.type === 'v2ray' ? ' WHERE node_id IS NOT NULL' : '';
+  return db.prepare('UPDATE app_accounts SET profile_id = ?' + where).run(profile.id);
+}
+
 // List profiles
 router.get('/', (req, res) => {
   const profiles = db.prepare(`
@@ -99,7 +126,9 @@ router.post('/create', (req, res) => {
     if (!name || !type) throw new Error('Nom et type obligatoires.');
 
     let paramsObj = {};
-    if (type === 'ssh') {
+    if (type === 'v2ray') {
+      paramsObj = v2rayParams(req.body);
+    } else if (type === 'ssh') {
       paramsObj = {
         host: host || '',
         port: parseInt(port, 10) || 80,
@@ -154,7 +183,9 @@ router.post('/:id/edit', (req, res) => {
     } = req.body;
 
     let paramsObj = {};
-    if (existing.type === 'ssh') {
+    if (existing.type === 'v2ray') {
+      paramsObj = v2rayParams(req.body);
+    } else if (existing.type === 'ssh') {
       let finalPayload = payload || '';
       if (!finalPayload && wspath) {
         const cleanPath = wspath.startsWith('/') ? wspath : '/' + wspath;
@@ -205,7 +236,7 @@ router.post('/:id/edit', (req, res) => {
 
     let extraMsg = '';
     if (apply_to_all === 'on' || apply_to_all === 'true' || apply_to_all === '1') {
-      const updateResult = db.prepare('UPDATE app_accounts SET profile_id = ?').run(id);
+      const updateResult = assignToAll(existing);
       extraMsg = ` et propagé à tous les ${updateResult.changes} compte(s) Surfeo`;
       audit.log('admin', req.session.username, 'profile_broadcast', `Profil "${name || existing.name}" propagé à ${updateResult.changes} comptes Surfeo`);
     }
@@ -233,10 +264,7 @@ router.post('/:id/broadcast', (req, res) => {
       WHERE id = ?
     `).run(nextVersion, now, id);
 
-    const accountsResult = db.prepare(`
-      UPDATE app_accounts
-      SET profile_id = ?
-    `).run(id);
+    const accountsResult = assignToAll(existing);
 
     audit.log('admin', req.session.username, 'profile_broadcast', `Diffusion du tunnel "${existing.name}" à tous les comptes (${accountsResult.changes} utilisateurs synchronisés sur la version v${nextVersion})`);
 

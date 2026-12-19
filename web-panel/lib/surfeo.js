@@ -54,4 +54,40 @@ function nodeForProfile(profile) {
   return null;
 }
 
-module.exports = { isLocal, assertNameFree, local, nodeForProfile, PARALLEL, parallelFor, devicesOnline };
+// ---- V2Ray profiles (VLESS / VMess / Trojan / Shadowsocks over WebSocket)
+// An account on a V2Ray profile is an Xray user on its server (agent kind "xray") instead of
+// an SSH user. Its id is a UUID: VLESS / VMess id, Trojan / Shadowsocks password.
+const V2RAY_PROTOCOLS = ['vless', 'vmess', 'trojan', 'shadowsocks'];
+const V2RAY_PATHS = { vless: '/vless', vmess: '/vmess', trojan: '/trojan', shadowsocks: '/ss' };
+const SS_METHOD = 'chacha20-ietf-poly1305';
+
+function isV2ray(profile) { return !!profile && profile.type === 'v2ray'; }
+
+/** The account's Xray UUID, created and saved the first time it is needed. */
+function v2rayUuid(acc) {
+  if (acc.v2ray_uuid) return acc.v2ray_uuid;
+  const uuid = require('crypto').randomUUID();
+  db.prepare('UPDATE app_accounts SET v2ray_uuid = ? WHERE id = ? AND v2ray_uuid IS NULL').run(uuid, acc.id);
+  const row = db.prepare('SELECT v2ray_uuid FROM app_accounts WHERE id = ?').get(acc.id);
+  acc.v2ray_uuid = (row && row.v2ray_uuid) || uuid;
+  return acc.v2ray_uuid;
+}
+
+/** Server of an account on a V2Ray profile: the profile's server, or the master's own node. */
+function v2rayNodeFor(profile) {
+  if (profile.node_id) return profile.node_id;
+  const local = db.prepare('SELECT id FROM nodes WHERE is_local = 1 ORDER BY id LIMIT 1').get();
+  return local ? local.id : null;
+}
+
+/** V2Ray profiles need a tunnel server with an agent (Xray users are created there). */
+function assertProfileFits(profile, nodeId) {
+  if (isV2ray(profile) && !nodeId) {
+    throw new Error('Un profil V2Ray demande un compte rattaché à un serveur (agent). Choisissez un profil SSH ou attribuez un serveur.');
+  }
+}
+
+module.exports = {
+  isLocal, assertNameFree, local, nodeForProfile, PARALLEL, parallelFor, devicesOnline,
+  V2RAY_PROTOCOLS, V2RAY_PATHS, SS_METHOD, isV2ray, v2rayUuid, v2rayNodeFor, assertProfileFits
+};

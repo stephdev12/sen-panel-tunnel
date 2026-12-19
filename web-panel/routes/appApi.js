@@ -135,6 +135,29 @@ function buildConfigPayload(profile, appAccount) {
     parsedParams = {};
   }
 
+  if (profile.type === 'v2ray') {
+    // Xray user created on the account's server by its agent (/api/node/v1/state, kind "xray")
+    const surfeo = require('../lib/surfeo');
+    const protocol = surfeo.V2RAY_PROTOCOLS.includes(parsedParams.protocol) ? parsedParams.protocol : 'vless';
+    const address = parsedParams.address || '127.0.0.1';
+    return {
+      type: 'v2ray',
+      configVersion: cfgVersion(profile),
+      v2ray: {
+        protocol,
+        address,
+        port: parseInt(parsedParams.port, 10) || 443,
+        tls: Boolean(parsedParams.tls),
+        sni: parsedParams.sni || null,
+        host: parsedParams.host || address,
+        path: parsedParams.path || surfeo.V2RAY_PATHS[protocol],
+        id: surfeo.v2rayUuid(appAccount),
+        method: surfeo.SS_METHOD,
+        dns: Array.isArray(parsedParams.dns) ? parsedParams.dns : ['1.1.1.1', '8.8.8.8']
+      }
+    };
+  }
+
   if (profile.type === 'ssh') {
     return {
       type: 'ssh',

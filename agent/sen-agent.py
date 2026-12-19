@@ -32,9 +32,12 @@ XRAY_CFG = '/usr/local/etc/xray/config.json'
 XRAY_SETTINGS = '/etc/novaxtunnel/xray.conf'
 GROUP = 'ffusers'
 INTERVAL = 30
-VERSION = '1.2.0'
+VERSION = '1.3.0'
 USER_RE = re.compile(r'^[a-zA-Z][a-zA-Z0-9_-]{2,31}$')
 TAG_VLESS, TAG_TROJAN = 'vless-ws', 'trojan-ws'
+TAG_VMESS, TAG_SS = 'vmess-ws', 'ss-ws'
+XRAY_USER_TAGS = (TAG_VLESS, TAG_TROJAN, TAG_VMESS, TAG_SS)
+SS_METHOD = 'chacha20-ietf-poly1305'   # same as the panel (lib/surfeo.js) and the Surfeo app
 
 
 def log(msg):
@@ -292,12 +295,21 @@ def xray_settings():
         'api_port': int(v.get('XRAY_API_PORT') or 10085),
         'vless_path': v.get('XRAY_VLESS_PATH') or '/vless',
         'trojan_path': v.get('XRAY_TROJAN_PATH') or '/trojan',
+        'vmess_port': int(v.get('XRAY_VMESS_PORT') or 10003),
+        'ss_port': int(v.get('XRAY_SS_PORT') or 10004),
+        'vmess_path': v.get('XRAY_VMESS_PATH') or '/vmess',
+        'ss_path': v.get('XRAY_SS_PATH') or '/ss',
     }
 
 
 def xray_config(users, s):
     def inbound(tag, port, proto, path, clients):
-        settings = {'clients': clients, 'decryption': 'none'} if proto == 'vless' else {'clients': clients}
+        if proto == 'vless':
+            settings = {'clients': clients, 'decryption': 'none'}
+        elif proto == 'shadowsocks':
+            settings = {'clients': clients, 'network': 'tcp,udp'}
+        else:
+            settings = {'clients': clients}
         return {
             'tag': tag, 'listen': '127.0.0.1', 'port': port, 'protocol': proto, 'settings': settings,
             'streamSettings': {'network': 'ws', 'security': 'none', 'wsSettings': {'path': path}},
@@ -315,6 +327,10 @@ def xray_config(users, s):
             {'tag': 'api', 'listen': '127.0.0.1', 'port': s['api_port'], 'protocol': 'dokodemo-door', 'settings': {'address': '127.0.0.1'}},
             inbound(TAG_VLESS, s['vless_port'], 'vless', s['vless_path'], [{'id': x, 'email': u, 'level': 0} for u, x in users]),
             inbound(TAG_TROJAN, s['trojan_port'], 'trojan', s['trojan_path'], [{'password': x, 'email': u, 'level': 0} for u, x in users]),
+            # Surfeo V2Ray profiles: same users (UUID = VMess id / Shadowsocks password)
+            inbound(TAG_VMESS, s['vmess_port'], 'vmess', s['vmess_path'], [{'id': x, 'email': u, 'level': 0} for u, x in users]),
+            inbound(TAG_SS, s['ss_port'], 'shadowsocks', s['ss_path'],
+                    [{'password': x, 'method': SS_METHOD, 'email': u, 'level': 0} for u, x in users]),
         ],
         'outbounds': [
             {'tag': 'direct', 'protocol': 'freedom', 'settings': {'domainStrategy': 'UseIPv4'}},
@@ -334,9 +350,14 @@ def xray_api(s, sub, flags, positional):
 
 
 def applied_xray_users():
+    """Users of the running config, or None when it must be rewritten (missing, unreadable,
+    or written by an older agent without the VMess / Shadowsocks inbounds)."""
     try:
         with open(XRAY_CFG) as f:
             cfg = json.load(f)
+        tags = {i.get('tag') for i in cfg.get('inbounds', [])}
+        if not set(XRAY_USER_TAGS) <= tags:
+            return None
         ib = next(i for i in cfg.get('inbounds', []) if i.get('tag') == TAG_VLESS)
         return [(c['email'], c['id']) for c in ib['settings']['clients']]
     except Exception:  # noqa: BLE001
@@ -369,7 +390,7 @@ def apply_xray(state, accounts):
     add = sorted(set(users) - set(applied))
     ok = True
     if remove:
-        for tag in (TAG_VLESS, TAG_TROJAN):
+        for tag in XRAY_USER_TAGS:
             xray_api(s, 'rmu', [f'-tag={tag}'], remove)
     if add:
         partial = xray_config(add, s)

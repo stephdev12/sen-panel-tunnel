@@ -101,8 +101,10 @@ router.post('/create', (req, res) => {
 
     // Server of the account: its agent creates the SSH user there (empty = this machine, legacy)
     const surfeo = require('../lib/surfeo');
-    const nodeId = surfeo.nodeForProfile(profile); // the profile points to a server; no manual choice
+    // the profile points to a server; no manual choice (V2Ray: always a server with an agent)
+    const nodeId = surfeo.isV2ray(profile) ? surfeo.v2rayNodeFor(profile) : surfeo.nodeForProfile(profile);
     surfeo.assertNameFree(username, nodeId);
+    surfeo.assertProfileFits(profile, nodeId);
 
     const finalPassword = password && password.trim() ? password.trim() : system.randomPassword(16);
     if (!nodeId) {

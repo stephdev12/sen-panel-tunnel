@@ -1,9 +1,10 @@
 #!/usr/bin/env bash
 # =============================================================================
-# sen-v2ray.sh - Ajoute V2Ray (Xray-core : VLESS + Trojan en WebSocket) au serveur
+# sen-v2ray.sh - Ajoute V2Ray (Xray-core : VLESS, Trojan, VMess, Shadowsocks en WebSocket)
 #
-# Le SSH actuel n'est PAS modifié : HAProxy envoie seulement les chemins /vless et
-# /trojan vers Xray, tout le reste continue vers senproxy (payload SSH).
+# Le SSH actuel n'est PAS modifié : HAProxy envoie seulement les chemins /vless, /trojan,
+# /vmess et /ss vers Xray, tout le reste continue vers senproxy (payload SSH).
+# Relancer le script sur un serveur déjà équipé ajoute seulement les routes manquantes.
 #
 #   sudo bash sen-v2ray.sh            # installation / reconfiguration (questions)
 #   sudo bash sen-v2ray.sh --status   # état
@@ -26,6 +27,8 @@ HAP_CFG=/etc/haproxy/haproxy.cfg
 NGX_CFG=/etc/nginx/sites-available/default
 VLESS_PORT=10001
 TROJAN_PORT=10002
+VMESS_PORT=10003
+SS_PORT=10004
 API_PORT=10085
 BACKUP_DIR="/root/sen-v2ray-backup-$(date +%Y%m%d-%H%M%S)"
 
@@ -44,8 +47,8 @@ status() {
     echo "Service     : $(systemctl is-active xray 2>/dev/null)"
     [[ -f $SETTINGS ]] && sed 's/^/  /' "$SETTINGS"
     echo "Clients V2Ray configurés : $(grep -o '"email"' "$XRAY_CFG" 2>/dev/null | wc -l | awk '{print $1/2}')"
-    echo "Connexions établies : vless $(ss -Htn state established "( sport = :$VLESS_PORT )" | wc -l), trojan $(ss -Htn state established "( sport = :$TROJAN_PORT )" | wc -l)"
-    for p in vless trojan; do
+    echo "Connexions établies : vless $(ss -Htn state established "( sport = :$VLESS_PORT )" | wc -l), trojan $(ss -Htn state established "( sport = :$TROJAN_PORT )" | wc -l), vmess $(ss -Htn state established "( sport = :$VMESS_PORT )" | wc -l), ss $(ss -Htn state established "( sport = :$SS_PORT )" | wc -l)"
+    for p in vless trojan vmess ss; do
         printf '  test /%-6s : ' "$p"
         timeout 5 curl -si -m 3 --http1.1 -H "Upgrade: websocket" -H "Connection: Upgrade" \
             -H "Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==" -H "Sec-WebSocket-Version: 13" \
@@ -85,6 +88,10 @@ XRAY_VLESS_PATH="/vless"
 XRAY_TROJAN_PATH="/trojan"
 XRAY_VLESS_PORT="$VLESS_PORT"
 XRAY_TROJAN_PORT="$TROJAN_PORT"
+XRAY_VMESS_PATH="/vmess"
+XRAY_SS_PATH="/ss"
+XRAY_VMESS_PORT="$VMESS_PORT"
+XRAY_SS_PORT="$SS_PORT"
 XRAY_API_PORT="$API_PORT"
 EOF
 ok "Paramètres enregistrés dans $SETTINGS"
@@ -115,98 +122,94 @@ if ! $XRAY_BIN run -test -c "$XRAY_CFG" >/dev/null 2>&1; then
 fi
 systemctl enable xray >/dev/null 2>&1
 systemctl restart xray && sleep 1
-systemctl is-active --quiet xray && ok "Xray actif (VLESS :$VLESS_PORT, Trojan :$TROJAN_PORT, API :$API_PORT)" \
+systemctl is-active --quiet xray && ok "Xray actif (VLESS :$VLESS_PORT, Trojan :$TROJAN_PORT, VMess :$VMESS_PORT, Shadowsocks :$SS_PORT, API :$API_PORT)" \
     || { err "Xray ne démarre pas"; journalctl -u xray -n 15 --no-pager; exit 1; }
 
 # -----------------------------------------------------------------------------
-info "4/6 HAProxy : /vless et /trojan -> Xray (le reste ne change pas)"
-if [[ -f $HAP_CFG ]] && ! grep -q '# sen-v2ray' "$HAP_CFG"; then
-    backup "$HAP_CFG"
+info "4/6 HAProxy : /vless /trojan /vmess /ss -> Xray (le reste ne change pas)"
+if [[ -f $HAP_CFG ]]; then
     cp -a "$HAP_CFG" "$HAP_CFG.v2tmp"
-    python3 - "$HAP_CFG.v2tmp" <<'PYEOF'
-import sys, re
+    added=$(python3 - "$HAP_CFG.v2tmp" <<'PYEOF'
+import sys
 p = sys.argv[1]
-lines = open(p).read().split('\n')
-rules = [
-    '    # sen-v2ray: V2Ray WebSocket paths go to Xray, everything else is unchanged',
-    '    acl is_xray_vless payload(0,0) -m reg "^[A-Z]+ /vless[/? ]"',
-    '    acl is_xray_trojan payload(0,0) -m reg "^[A-Z]+ /trojan[/? ]"',
-    '    use_backend xray_vless if is_xray_vless',
-    '    use_backend xray_trojan if is_xray_trojan',
-]
+text = open(p).read()
+routes = [('vless', 10001), ('trojan', 10002), ('vmess', 10003), ('ss', 10004)]
+missing = [(n, port) for n, port in routes if ('backend xray_' + n) not in text]
+if not missing:
+    print(0)
+    sys.exit(0)
+rules = [] if '# sen-v2ray' in text else ['    # sen-v2ray: V2Ray WebSocket paths go to Xray, everything else is unchanged']
+for n, _ in missing:
+    rules.append('    acl is_xray_%s payload(0,0) -m reg "^[A-Z]+ /%s[/? ]"' % (n, n))
+    rules.append('    use_backend xray_%s if is_xray_%s' % (n, n))
 out = []
-for line in lines:
-    s = line.strip()
+for line in text.split('\n'):
     # before the first use_backend of the payload / decrypted frontends
-    if s in ('use_backend direct_sshp if is_payload', 'use_backend direct_ssht if is_payload', 'use_backend direct_ssh if is_ssh'):
+    if line.strip() in ('use_backend direct_sshp if is_payload', 'use_backend direct_ssht if is_payload', 'use_backend direct_ssh if is_ssh'):
         out.extend(rules)
     out.append(line)
-out += [
-    '',
-    '# sen-v2ray backends',
-    'backend xray_vless',
-    '    mode tcp',
-    '    server xray_vless 127.0.0.1:10001',
-    '',
-    'backend xray_trojan',
-    '    mode tcp',
-    '    server xray_trojan 127.0.0.1:10002',
-]
+out = '\n'.join(out).rstrip('\n').split('\n')
+if '# sen-v2ray backends' not in text:
+    out += ['', '# sen-v2ray backends']
+for n, port in missing:
+    out += ['', 'backend xray_' + n, '    mode tcp', '    server xray_%s 127.0.0.1:%d' % (n, port)]
 open(p, 'w').write('\n'.join(out) + '\n')
+print(len(missing))
 PYEOF
-    if haproxy -c -f "$HAP_CFG.v2tmp" >/dev/null 2>&1; then
+)
+    if [[ "${added:-0}" == "0" ]]; then
+        rm -f "$HAP_CFG.v2tmp"; ok "HAProxy déjà configuré pour les 4 chemins"
+    elif haproxy -c -f "$HAP_CFG.v2tmp" >/dev/null 2>&1; then
+        backup "$HAP_CFG"
         mv -f "$HAP_CFG.v2tmp" "$HAP_CFG"
-        systemctl reload haproxy && ok "HAProxy rechargé (sans coupure)"
+        systemctl reload haproxy && ok "HAProxy : $added route(s) ajoutée(s), rechargé sans coupure"
     else
         rm -f "$HAP_CFG.v2tmp"
         err "Config HAProxy invalide après ajout : inchangée."; haproxy -c -f "$HAP_CFG" 2>&1 | tail -3
     fi
 else
-    ok "HAProxy déjà configuré (ou absent)"
+    ok "HAProxy absent"
 fi
 
 # -----------------------------------------------------------------------------
-info "5/6 Nginx interne (TLS direct sur 443) : /vless et /trojan -> Xray"
-if [[ -f $NGX_CFG ]] && ! grep -q 'sen-v2ray' "$NGX_CFG"; then
+info "5/6 Nginx interne (TLS direct sur 443) : /vless /trojan /vmess /ss -> Xray"
+if [[ -f $NGX_CFG ]]; then
     backup "$NGX_CFG"
-    python3 - "$NGX_CFG" <<'PYEOF'
+    added=$(python3 - "$NGX_CFG" <<'PYEOF'
 import sys
 p = sys.argv[1]
 s = open(p).read()
-block = '''    # sen-v2ray: V2Ray WebSocket
-    location /vless {
-        proxy_pass http://127.0.0.1:10001;
-        proxy_http_version 1.1;
-        proxy_set_header Upgrade $http_upgrade;
-        proxy_set_header Connection "upgrade";
-        proxy_set_header Host $host;
-        proxy_read_timeout 1d;
-        proxy_buffering off;
-    }
-    location /trojan {
-        proxy_pass http://127.0.0.1:10002;
-        proxy_http_version 1.1;
-        proxy_set_header Upgrade $http_upgrade;
-        proxy_set_header Connection "upgrade";
-        proxy_set_header Host $host;
-        proxy_read_timeout 1d;
-        proxy_buffering off;
-    }
-
-'''
+routes = [('vless', 10001), ('trojan', 10002), ('vmess', 10003), ('ss', 10004)]
+tpl = ('    location /%s {\n'
+       '        proxy_pass http://127.0.0.1:%d;\n'
+       '        proxy_http_version 1.1;\n'
+       '        proxy_set_header Upgrade $http_upgrade;\n'
+       '        proxy_set_header Connection "upgrade";\n'
+       '        proxy_set_header Host $host;\n'
+       '        proxy_read_timeout 1d;\n'
+       '        proxy_buffering off;\n'
+       '    }\n')
+block = ''.join(tpl % (n, port) for n, port in routes if ('location /%s {' % n) not in s)
 i = s.find('    location / {')
-if i >= 0:
-    s = s[:i] + block + s[i:]
+if block and i >= 0:
+    head = '' if 'sen-v2ray' in s else '    # sen-v2ray: V2Ray WebSocket\n'
+    s = s[:i] + head + block + '\n' + s[i:]
     open(p, 'w').write(s)
+    print(block.count('location /'))
+else:
+    print(0)
 PYEOF
-    if nginx -t >/dev/null 2>&1; then
-        systemctl reload nginx && ok "Nginx rechargé"
+)
+    if [[ "${added:-0}" == "0" ]]; then
+        ok "Nginx déjà configuré (ou sans bloc location /)"
+    elif nginx -t >/dev/null 2>&1; then
+        systemctl reload nginx && ok "Nginx : $added chemin(s) ajouté(s), rechargé"
     else
         cp -a "$BACKUP_DIR/$(basename "$NGX_CFG")" "$NGX_CFG"
         warn "nginx -t a échoué : configuration Nginx restaurée (le port 80 / CloudFront fonctionne quand même)"
     fi
 else
-    ok "Nginx déjà configuré (ou absent)"
+    ok "Nginx absent"
 fi
 
 # -----------------------------------------------------------------------------
@@ -216,4 +219,4 @@ sleep 2
 echo
 status
 echo
-ok "V2Ray prêt. Dans le panel : autorise « V2Ray (VLESS / Trojan) » pour un revendeur, puis crée un client de type V2Ray."
+ok "V2Ray prêt (VLESS, Trojan, VMess, Shadowsocks). Surfeo : crée un profil de type V2Ray dans Profils."

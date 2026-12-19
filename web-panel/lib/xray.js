@@ -20,6 +20,12 @@ const SETTINGS_FILE = '/etc/novaxtunnel/xray.conf';
 
 const TAG_VLESS = 'vless-ws';
 const TAG_TROJAN = 'trojan-ws';
+// Surfeo V2Ray profiles also use VMess and Shadowsocks (same users, same UUID). Kept in line
+// with the agent (agent/sen-agent.py), which manages this file on servers with an agent.
+const TAG_VMESS = 'vmess-ws';
+const TAG_SS = 'ss-ws';
+const SS_METHOD = 'chacha20-ietf-poly1305';
+const USER_TAGS = [TAG_VLESS, TAG_TROJAN, TAG_VMESS, TAG_SS];
 
 function readShellVars(file) {
   const out = {};
@@ -46,6 +52,10 @@ function getSettings() {
     trojanPath: v.XRAY_TROJAN_PATH || '/trojan',
     vlessPort: parseInt(v.XRAY_VLESS_PORT, 10) || 10001,
     trojanPort: parseInt(v.XRAY_TROJAN_PORT, 10) || 10002,
+    vmessPath: v.XRAY_VMESS_PATH || '/vmess',
+    ssPath: v.XRAY_SS_PATH || '/ss',
+    vmessPort: parseInt(v.XRAY_VMESS_PORT, 10) || 10003,
+    ssPort: parseInt(v.XRAY_SS_PORT, 10) || 10004,
     apiPort: parseInt(v.XRAY_API_PORT, 10) || 10085
   };
 }
@@ -72,7 +82,8 @@ function buildConfig(users) {
     listen: '127.0.0.1',
     port,
     protocol,
-    settings: protocol === 'vless' ? { clients, decryption: 'none' } : { clients },
+    settings: protocol === 'vless' ? { clients, decryption: 'none' }
+      : (protocol === 'shadowsocks' ? { clients, network: 'tcp,udp' } : { clients }),
     streamSettings: { network: 'ws', security: 'none', wsSettings: { path: wsPath } },
     sniffing: { enabled: true, destOverride: ['http', 'tls', 'quic'] }
   });
@@ -87,7 +98,9 @@ function buildConfig(users) {
     inbounds: [
       { tag: 'api', listen: '127.0.0.1', port: s.apiPort, protocol: 'dokodemo-door', settings: { address: '127.0.0.1' } },
       wsInbound(TAG_VLESS, s.vlessPort, 'vless', s.vlessPath, users.map((u) => ({ id: u.id, email: u.email, level: 0 }))),
-      wsInbound(TAG_TROJAN, s.trojanPort, 'trojan', s.trojanPath, users.map((u) => ({ password: u.id, email: u.email, level: 0 })))
+      wsInbound(TAG_TROJAN, s.trojanPort, 'trojan', s.trojanPath, users.map((u) => ({ password: u.id, email: u.email, level: 0 }))),
+      wsInbound(TAG_VMESS, s.vmessPort, 'vmess', s.vmessPath, users.map((u) => ({ id: u.id, email: u.email, level: 0 }))),
+      wsInbound(TAG_SS, s.ssPort, 'shadowsocks', s.ssPath, users.map((u) => ({ password: u.id, method: SS_METHOD, email: u.email, level: 0 })))
     ],
     outbounds: [
       { tag: 'direct', protocol: 'freedom', settings: { domainStrategy: 'UseIPv4' } },
@@ -151,7 +164,7 @@ function sync() {
   try {
     if (toRemove.length) {
       const emails = [...new Set(toRemove.map((u) => u.email))];
-      for (const tag of [TAG_VLESS, TAG_TROJAN]) {
+      for (const tag of USER_TAGS) {
         try { api('rmu', [`-tag=${tag}`], emails); } catch { /* not present */ }
       }
     }

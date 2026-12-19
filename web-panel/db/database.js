@@ -313,6 +313,8 @@ try { db.exec('ALTER TABLE nodes ADD COLUMN key_secret TEXT'); } catch {}
 try { db.exec('ALTER TABLE nodes ADD COLUMN server_code TEXT'); } catch {}
 try { db.exec('ALTER TABLE nodes ADD COLUMN import_done INTEGER NOT NULL DEFAULT 0'); } catch {}
 try { db.exec('ALTER TABLE app_accounts ADD COLUMN online INTEGER NOT NULL DEFAULT 0'); } catch {}
+// Surfeo account on a V2Ray profile: its Xray id (VLESS / VMess) and password (Trojan / Shadowsocks)
+try { db.exec('ALTER TABLE app_accounts ADD COLUMN v2ray_uuid TEXT'); } catch {}
 // Default server assigned to a reseller: all its clients are created there
 try { db.exec('ALTER TABLE resellers ADD COLUMN node_id INTEGER'); } catch {}
 // Sub-admin: a reseller that can itself create resellers, bounded by its own data quota

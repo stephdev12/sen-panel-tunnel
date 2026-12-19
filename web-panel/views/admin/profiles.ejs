@@ -109,10 +109,12 @@
               <td><span class="pill" style="color:var(--accent);"><%= p.type.toUpperCase() %></span></td>
               <td><span class="dim"><%= p.nodeName %></span></td>
               <td><span class="pill" style="background:var(--surface-alt); border-color:var(--border);"><b class="mono">v<%= p.version %></b></span></td>
-              <td class="mono"><%= p.type === 'ssh' ? (p.parsedParams.host || '-') : (p.parsedParams.server || '-') %></td>
-              <td class="mono dim"><%= p.type === 'ssh' ? p.parsedParams.port : p.parsedParams.port %></td>
+              <td class="mono"><%= p.type === 'ssh' ? (p.parsedParams.host || '-') : (p.type === 'v2ray' ? (p.parsedParams.address || '-') : (p.parsedParams.server || '-')) %></td>
+              <td class="mono dim"><%= p.parsedParams.port %></td>
               <td>
-                <% if (p.type === 'ssh') { 
+                <% if (p.type === 'v2ray') { %>
+                  <code class="mono" style="color:var(--accent); font-weight:600;"><%= (p.parsedParams.protocol || 'vless').toUpperCase() %> <%= p.parsedParams.path || '' %><%= p.parsedParams.tls ? ' · TLS' : '' %></code>
+                <% } else if (p.type === 'ssh') {
                      let wsMatch = (p.parsedParams.payload || '').match(/GET\s+([^\s]+)/);
                      let wsPathDisplay = wsMatch ? wsMatch[1] : (p.parsedParams.payload ? 'Custom' : '-');
                 %>
@@ -173,6 +175,7 @@
             <label for="type">Type de tunnel</label>
             <select id="type" name="type" onchange="toggleProfileType(this.value)">
               <option value="ssh" selected>SSH + WebSocket / HTTP Payload</option>
+              <option value="v2ray">V2Ray (VLESS / VMess / Trojan / Shadowsocks)</option>
               <option value="udp">UDP Custom</option>
             </select>
           </div>
@@ -230,6 +233,54 @@
               <input type="text" id="proxyHost" name="proxyHost" placeholder="104.16.0.1:80" class="mono">
             </div>
           </div>
+        </div>
+
+        <!-- V2Ray Settings -->
+        <div id="v2rayFields" style="display:none; margin-top:16px; border-top:1px solid var(--border); padding-top:14px;">
+          <h3 style="font-size:13px; font-weight:600; margin-bottom:12px; color:var(--muted);">PARAMÈTRES V2RAY (WEBSOCKET)</h3>
+          <div class="grid-3">
+            <div>
+              <label for="v2_protocol">Protocole</label>
+              <select id="v2_protocol" name="v2_protocol" onchange="v2DefaultPath('', this.value)">
+                <option value="vless" selected>VLESS</option>
+                <option value="vmess">VMess</option>
+                <option value="trojan">Trojan</option>
+                <option value="shadowsocks">Shadowsocks</option>
+              </select>
+            </div>
+            <div>
+              <label for="v2_address">Adresse (CloudFront, domaine ou IP)</label>
+              <input type="text" id="v2_address" name="v2_address" placeholder="d1url4lvz5mor6.cloudfront.net" class="mono">
+            </div>
+            <div>
+              <label for="v2_port">Port</label>
+              <input type="number" id="v2_port" name="v2_port" value="443" class="mono">
+            </div>
+          </div>
+          <div class="grid-3" style="margin-top:14px;">
+            <div>
+              <label for="v2_path">Chemin WebSocket</label>
+              <input type="text" id="v2_path" name="v2_path" value="/vless" class="mono">
+            </div>
+            <div>
+              <label for="v2_host">En-tête Host (vide = adresse)</label>
+              <input type="text" id="v2_host" name="v2_host" placeholder="domaine.com" class="mono">
+            </div>
+            <div>
+              <label for="v2_sni">SNI TLS (vide = Host)</label>
+              <input type="text" id="v2_sni" name="v2_sni" placeholder="domaine.com" class="mono">
+            </div>
+          </div>
+          <div class="grid-2" style="margin-top:14px;">
+            <div>
+              <label style="display:flex; align-items:center; gap:8px; margin-top:22px;"><input type="checkbox" id="v2_tls" name="v2_tls" value="on" checked style="width:16px; height:16px;"> TLS (port 443)</label>
+            </div>
+            <div>
+              <label for="v2_dns">Serveurs DNS (séparés par virgule)</label>
+              <input type="text" id="v2_dns" name="v2_dns" value="1.1.1.1, 8.8.8.8" class="mono">
+            </div>
+          </div>
+          <div class="hint" style="margin-top:10px;">Chaque compte Surfeo sur ce profil reçoit son identifiant V2Ray sur le serveur choisi (Xray installé via sen-v2ray.sh). Nécessite Surfeo 2.0 ou plus.</div>
         </div>
 
         <!-- UDP Custom Settings -->
@@ -341,6 +392,52 @@
           </div>
         </div>
 
+        <!-- V2Ray Fields in Modal -->
+        <div id="edit_v2rayFields" style="display:none; margin-top:14px;">
+          <div class="grid-3">
+            <div>
+              <label for="edit_v2_protocol">Protocole</label>
+              <select id="edit_v2_protocol" name="v2_protocol" onchange="v2DefaultPath('edit_', this.value)">
+                <option value="vless">VLESS</option>
+                <option value="vmess">VMess</option>
+                <option value="trojan">Trojan</option>
+                <option value="shadowsocks">Shadowsocks</option>
+              </select>
+            </div>
+            <div>
+              <label for="edit_v2_address">Adresse</label>
+              <input type="text" id="edit_v2_address" name="v2_address" class="mono">
+            </div>
+            <div>
+              <label for="edit_v2_port">Port</label>
+              <input type="number" id="edit_v2_port" name="v2_port" class="mono">
+            </div>
+          </div>
+          <div class="grid-3" style="margin-top:12px;">
+            <div>
+              <label for="edit_v2_path">Chemin WebSocket</label>
+              <input type="text" id="edit_v2_path" name="v2_path" class="mono">
+            </div>
+            <div>
+              <label for="edit_v2_host">En-tête Host</label>
+              <input type="text" id="edit_v2_host" name="v2_host" class="mono">
+            </div>
+            <div>
+              <label for="edit_v2_sni">SNI TLS</label>
+              <input type="text" id="edit_v2_sni" name="v2_sni" class="mono">
+            </div>
+          </div>
+          <div class="grid-2" style="margin-top:12px;">
+            <div>
+              <label style="display:flex; align-items:center; gap:8px; margin-top:22px;"><input type="checkbox" id="edit_v2_tls" name="v2_tls" value="on" style="width:16px; height:16px;"> TLS</label>
+            </div>
+            <div>
+              <label for="edit_v2_dns">Serveurs DNS</label>
+              <input type="text" id="edit_v2_dns" name="v2_dns" class="mono">
+            </div>
+          </div>
+        </div>
+
         <!-- UDP Fields in Modal -->
         <div id="edit_udpFields" style="display:none; margin-top:14px;">
           <div class="grid-3">
@@ -438,15 +535,17 @@
 
 <script>
 function toggleProfileType(val) {
-  var sshDiv = document.getElementById('sshFields');
-  var udpDiv = document.getElementById('udpFields');
-  if (val === 'udp') {
-    sshDiv.style.display = 'none';
-    udpDiv.style.display = 'block';
-  } else {
-    sshDiv.style.display = 'block';
-    udpDiv.style.display = 'none';
-  }
+  document.getElementById('sshFields').style.display = val === 'ssh' ? 'block' : 'none';
+  document.getElementById('v2rayFields').style.display = val === 'v2ray' ? 'block' : 'none';
+  document.getElementById('udpFields').style.display = val === 'udp' ? 'block' : 'none';
+}
+
+// Default WebSocket path of each protocol on the servers (sen-v2ray.sh / HAProxy routes)
+var V2_PATHS = { vless: '/vless', vmess: '/vmess', trojan: '/trojan', shadowsocks: '/ss' };
+function v2DefaultPath(prefix, protocol) {
+  var input = document.getElementById(prefix + 'v2_path');
+  var known = Object.keys(V2_PATHS).map(function (k) { return V2_PATHS[k]; });
+  if (!input.value || known.indexOf(input.value) !== -1) input.value = V2_PATHS[protocol] || '/vless';
 }
 
 function updateCreatePayload(path) {
@@ -471,8 +570,21 @@ function openEditModal(profile) {
   document.getElementById('edit_node_id').value = profile.node_id ? String(profile.node_id) : '';
 
   var params = profile.parsedParams || {};
+  document.getElementById('edit_v2rayFields').style.display = 'none';
 
-  if (profile.type === 'ssh') {
+  if (profile.type === 'v2ray') {
+    document.getElementById('edit_sshFields').style.display = 'none';
+    document.getElementById('edit_udpFields').style.display = 'none';
+    document.getElementById('edit_v2rayFields').style.display = 'block';
+    document.getElementById('edit_v2_protocol').value = params.protocol || 'vless';
+    document.getElementById('edit_v2_address').value = params.address || '';
+    document.getElementById('edit_v2_port').value = params.port || 443;
+    document.getElementById('edit_v2_path').value = params.path || V2_PATHS[params.protocol || 'vless'];
+    document.getElementById('edit_v2_host').value = params.host || '';
+    document.getElementById('edit_v2_sni').value = params.sni || '';
+    document.getElementById('edit_v2_tls').checked = !!params.tls;
+    document.getElementById('edit_v2_dns').value = Array.isArray(params.dns) ? params.dns.join(', ') : '1.1.1.1, 8.8.8.8';
+  } else if (profile.type === 'ssh') {
     document.getElementById('edit_sshFields').style.display = 'block';
     document.getElementById('edit_udpFields').style.display = 'none';
 

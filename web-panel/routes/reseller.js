@@ -420,6 +420,7 @@ router.post('/surfeo/create', (req, res) => {
     const surfeo = require('../lib/surfeo');
     const nodeId = reseller.node_id || null;
     surfeo.assertNameFree(username, nodeId);
+    surfeo.assertProfileFits(profile, nodeId);
 
     const finalPassword = password && password.trim() ? password.trim() : system.randomPassword(16);
     if (!nodeId) {
