@@ -207,6 +207,7 @@ router.get('/', (req, res) => {
   }).sort((x, y) => x.name.localeCompare(y.name));
 
   const maxSurfeo = reseller.max_surfeo_users != null ? reseller.max_surfeo_users : 5;
+  let surfeoExpiringSoon = 0;
   const surfeo = db.prepare(`
     SELECT a.*, p.name AS profile_name, k.key_last4
     FROM app_accounts a
@@ -220,6 +221,9 @@ router.get('/', (req, res) => {
     const usedGb = usedBytes / 1024 ** 3;
     const devices = db.prepare('SELECT device_id, device_platform FROM app_account_devices WHERE app_account_id = ?').all(a.id);
     const expired = expiry.isExpired(a.expiry_date) || a.state === 'expired';
+    const sExp = expiry.parseExpiryDate(a.expiry_date);
+    const sActive = !expired && a.state === 'active';
+    if (sActive && sExp && sExp.getTime() <= soonLimit) surfeoExpiringSoon += 1;
     return {
       id: a.id,
       name: a.username,
@@ -243,7 +247,7 @@ router.get('/', (req, res) => {
   req.session.sheetClientId = null;
 
   res.render('reseller/home', {
-    reseller, stats, accounts, surfeo, maxSurfeo, expiringSoon,
+    reseller, stats, accounts, surfeo, maxSurfeo, expiringSoon, surfeoExpiringSoon,
     server: typesLib.resellerServerTypes(reseller),
     profiles: profilesForNode(reseller.node_id),
     accountEnd: fmtDate(reseller.expiry_date),
