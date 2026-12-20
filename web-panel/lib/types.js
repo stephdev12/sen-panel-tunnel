@@ -36,11 +36,19 @@ const DEFAULT_LINES = {
     'Expiration: {expiry}',
     'Connexions: {conn}'
   ].join('\n'),
-  v2ray_vless: ['Lien: {link}', 'Expiration: {expiry}'].join('\n'),
-  v2ray_trojan: ['Lien: {link}', 'Expiration: {expiry}'].join('\n')
+  v2ray_vless: ['Lien: {link}', 'Chemin WebSocket: {path}', 'Expiration: {expiry}'].join('\n'),
+  v2ray_trojan: ['Lien: {link}', 'Chemin WebSocket: {path}', 'Expiration: {expiry}'].join('\n')
 };
 
-const DEFAULT_V2 = { address: '{cdn}', port: '443', host: '{cdn}', sni: '{cdn}', tls: '1' };
+// path: WebSocket path of the type (e.g. /s1/vless through a relay); empty = server default
+const DEFAULT_V2 = { address: '{cdn}', port: '443', host: '{cdn}', sni: '{cdn}', tls: '1', path: '' };
+const V2_DEFAULT_PATH = { v2ray_vless: '/vless', v2ray_trojan: '/trojan' };
+
+/** "/s1/vless" from "s1/vless", "" stays "" (server default). */
+function cleanPath(p) {
+  const s = String(p || '').trim().replace(/\s+/g, '');
+  return s ? (s.startsWith('/') ? s : '/' + s) : '';
+}
 
 function parseFields(row) {
   let f = {};
@@ -72,7 +80,8 @@ function save({ id, nodeId, name, kind, lines, v2, note, isActive }) {
       port: (v2 && v2.port) || DEFAULT_V2.port,
       host: (v2 && v2.host) || DEFAULT_V2.host,
       sni: (v2 && v2.sni) || DEFAULT_V2.sni,
-      tls: v2 && v2.tls === '0' ? '0' : '1'
+      tls: v2 && v2.tls === '0' ? '0' : '1',
+      path: cleanPath(v2 && v2.path)
     } : undefined
   });
   if (id) {
@@ -199,7 +208,9 @@ function buildSheet(client) {
   if (type && type.kind && type.kind.startsWith('v2ray')) {
     const v = type.v2;
     const tls = v.tls !== '0';
-    const q = new URLSearchParams({ security: tls ? 'tls' : 'none', type: 'ws', host: fill(v.host), path: type.kind === 'v2ray_vless' ? '/vless' : '/trojan' });
+    const wsPath = fill(v.path) || V2_DEFAULT_PATH[type.kind] || '/vless';
+    vars.path = wsPath;   // {path} = this type's WebSocket path on its sheet
+    const q = new URLSearchParams({ security: tls ? 'tls' : 'none', type: 'ws', host: fill(v.host), path: wsPath });
     if (tls) q.set('sni', fill(v.sni));
     if (type.kind === 'v2ray_vless') q.set('encryption', 'none');
     const scheme = type.kind === 'v2ray_vless' ? 'vless' : 'trojan';
@@ -219,4 +230,4 @@ function buildSheet(client) {
   return { title, typeName: type ? type.name : null, server: node ? node.name : null, lines, copyAll };
 }
 
-module.exports = { KINDS, DEFAULT_LINES, DEFAULT_V2, list, get, save, namesForReseller, serversForReseller, resellerServerTypes, allNames, pickForCreation, resolveForClient, buildSheet };
+module.exports = { KINDS, DEFAULT_LINES, DEFAULT_V2, V2_DEFAULT_PATH, list, get, save, namesForReseller, serversForReseller, resellerServerTypes, allNames, pickForCreation, resolveForClient, buildSheet };

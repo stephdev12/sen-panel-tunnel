@@ -39,6 +39,7 @@
               <span class="online-dot <%= t.is_active ? 'on' : '' %>" title="<%= t.is_active ? 'Proposé aux revendeurs' : 'Masqué' %>"></span>
               <b><%= t.name %></b>
               <span class="adm-kind"><%= kinds[t.kind] ? kinds[t.kind].label : t.kind %></span>
+              <% if (isV2) { %><span class="adm-kind mono" title="Chemin WebSocket"><%= t.v2.path || (t.kind === 'v2ray_trojan' ? '/trojan' : '/vless') %></span><% } %>
             </div>
             <button type="button" class="icon-btn" data-expand="edit" title="Modifier" aria-label="Modifier <%= t.name %>"><i data-lucide="pencil"></i></button>
           </div>
@@ -61,6 +62,7 @@
                   <div class="field"><label>TLS</label><select name="v2_tls"><option value="1" <%= t.v2.tls !== '0' ? 'selected' : '' %>>Oui</option><option value="0" <%= t.v2.tls === '0' ? 'selected' : '' %>>Non</option></select></div>
                   <div class="field"><label>Host</label><input type="text" name="v2_host" value="<%= t.v2.host %>" class="mono"></div>
                   <div class="field"><label>SNI</label><input type="text" name="v2_sni" value="<%= t.v2.sni %>" class="mono"></div>
+                  <div class="field"><label>Chemin WebSocket</label><input type="text" name="v2_path" value="<%= t.v2.path || '' %>" class="mono" placeholder="vide = /vless ou /trojan"></div>
                 </div>
                 <div class="field" style="margin-top:12px;">
                   <label>Lignes de la fiche (une par ligne : « Libellé: valeur »)</label>
@@ -115,6 +117,7 @@
         <div class="field"><label>TLS</label><select name="v2_tls"><option value="1">Oui</option><option value="0">Non</option></select></div>
         <div class="field"><label>Host</label><input type="text" name="v2_host" value="<%= defaultV2.host %>" class="mono"></div>
         <div class="field"><label>SNI</label><input type="text" name="v2_sni" value="<%= defaultV2.sni %>" class="mono"></div>
+        <div class="field"><label>Chemin WebSocket</label><input type="text" name="v2_path" value="" class="mono" placeholder="ex: /s1/vless (vide = /vless ou /trojan)"></div>
       </div>
       <div class="field" style="margin-top:12px;">
         <label>Lignes de la fiche</label>

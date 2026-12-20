@@ -18,7 +18,7 @@ function fromBody(body, id) {
     name: body.name,
     kind: body.kind,
     lines: body.lines,
-    v2: { address: body.v2_address, port: body.v2_port, host: body.v2_host, sni: body.v2_sni, tls: body.v2_tls },
+    v2: { address: body.v2_address, port: body.v2_port, host: body.v2_host, sni: body.v2_sni, tls: body.v2_tls, path: body.v2_path },
     note: body.note,
     isActive: body.is_active === '1'
   };
