@@ -23,6 +23,9 @@ function v2rayParams(body) {
     sni: String(body.v2_sni || '').trim() || null,
     host: String(body.v2_host || '').trim() || address,
     path,
+    // self-signed certificate (HAProxy "sen"): pinned, the agent reports its fingerprint
+    insecure: body.v2_insecure === 'on' || body.v2_insecure === 'true',
+    pin: surfeo.normPin(body.v2_pin) || null,
     dns: body.v2_dns ? String(body.v2_dns).split(',').map((s) => s.trim()).filter(Boolean) : ['1.1.1.1', '8.8.8.8']
   };
 }

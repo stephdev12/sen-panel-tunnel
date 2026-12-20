@@ -87,6 +87,26 @@ function v2rayNodeFor(profile) {
   return local ? local.id : null;
 }
 
+/** "73:D9:48:..." or "73d948..." -> 64 hex chars lowercase, or '' if not a SHA-256. */
+function normPin(v) {
+  const h = String(v || '').replace(/[^0-9a-fA-F]/g, '').toLowerCase();
+  return h.length === 64 ? h : '';
+}
+
+/**
+ * Certificate pin for a V2Ray profile marked "certificat auto-signé": the manual fingerprint
+ * of the profile, else the one reported by the agent of the account's server (port 443).
+ * Xray 26 removed allowInsecure: a self-signed certificate is accepted only when pinned.
+ */
+function v2rayPin(params, nodeId) {
+  if (!params || !params.insecure) return '';
+  const manual = normPin(params.pin);
+  if (manual) return manual;
+  if (!nodeId) return '';
+  const row = db.prepare('SELECT metrics FROM nodes WHERE id = ?').get(nodeId);
+  try { return normPin(JSON.parse((row && row.metrics) || '{}').certSha256); } catch { return ''; }
+}
+
 /** V2Ray profiles need a tunnel server with an agent (Xray users are created there). */
 function assertProfileFits(profile, nodeId) {
   if (isV2ray(profile) && !nodeId) {
@@ -96,5 +116,5 @@ function assertProfileFits(profile, nodeId) {
 
 module.exports = {
   isLocal, assertNameFree, local, nodeForProfile, PARALLEL, parallelFor, devicesOnline,
-  V2RAY_PROTOCOLS, V2RAY_PATHS, SS_METHOD, isV2ray, v2rayUuid, v2rayNodeFor, assertProfileFits
+  V2RAY_PROTOCOLS, V2RAY_PATHS, SS_METHOD, isV2ray, v2rayUuid, v2rayNodeFor, assertProfileFits, normPin, v2rayPin
 };

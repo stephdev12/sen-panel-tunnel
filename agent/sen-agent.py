@@ -32,7 +32,7 @@ XRAY_CFG = '/usr/local/etc/xray/config.json'
 XRAY_SETTINGS = '/etc/novaxtunnel/xray.conf'
 GROUP = 'ffusers'
 INTERVAL = 30
-VERSION = '1.4.0'
+VERSION = '1.5.0'
 USER_RE = re.compile(r'^[a-zA-Z][a-zA-Z0-9_-]{2,31}$')
 TAG_VLESS, TAG_TROJAN = 'vless-ws', 'trojan-ws'
 TAG_VMESS, TAG_SS = 'vmess-ws', 'ss-ws'
@@ -475,8 +475,30 @@ def default_iface():
     return m.group(1) if m else None
 
 
+def cert_sha256(state):
+    """SHA-256 of the certificate served on port 443 (HAProxy, often self-signed "sen").
+    Surfeo pins it for V2Ray profiles marked "certificat auto-signé" (Xray 26 removed
+    allowInsecure). Checked every 10 minutes."""
+    now = time.time()
+    cached = state.get('cert') or {}
+    if cached.get('at', 0) > now - 600:
+        return cached.get('fp')
+    fp = None
+    try:
+        import hashlib
+        pem = ssl.get_server_certificate(('127.0.0.1', 443), timeout=5)
+        fp = hashlib.sha256(ssl.PEM_cert_to_DER_cert(pem)).hexdigest()
+    except Exception:  # noqa: BLE001
+        fp = None
+    state['cert'] = {'at': now, 'fp': fp}
+    return fp
+
+
 def metrics(state, sessions):
     out = {'agent': VERSION, 'cpus': os.cpu_count() or 1, 'sessions': sessions}
+    fp = cert_sha256(state)
+    if fp:
+        out['certSha256'] = fp
     try:
         out['load1'] = os.getloadavg()[0]
     except OSError:

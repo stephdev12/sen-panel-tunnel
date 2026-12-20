@@ -113,7 +113,7 @@
               <td class="mono dim"><%= p.parsedParams.port %></td>
               <td>
                 <% if (p.type === 'v2ray') { %>
-                  <code class="mono" style="color:var(--accent); font-weight:600;"><%= (p.parsedParams.protocol || 'vless').toUpperCase() %> <%= p.parsedParams.path || '' %><%= p.parsedParams.tls ? ' · TLS' : '' %></code>
+                  <code class="mono" style="color:var(--accent); font-weight:600;"><%= (p.parsedParams.protocol || 'vless').toUpperCase() %> <%= p.parsedParams.path || '' %><%= p.parsedParams.tls ? ' · TLS' : '' %><%= p.parsedParams.insecure ? ' · auto-signé' : '' %></code>
                 <% } else if (p.type === 'ssh') {
                      let wsMatch = (p.parsedParams.payload || '').match(/GET\s+([^\s]+)/);
                      let wsPathDisplay = wsMatch ? wsMatch[1] : (p.parsedParams.payload ? 'Custom' : '-');
@@ -274,11 +274,17 @@
           <div class="grid-2" style="margin-top:14px;">
             <div>
               <label style="display:flex; align-items:center; gap:8px; margin-top:22px;"><input type="checkbox" id="v2_tls" name="v2_tls" value="on" checked style="width:16px; height:16px;"> TLS (port 443)</label>
+              <label style="display:flex; align-items:center; gap:8px; margin-top:10px;"><input type="checkbox" id="v2_insecure" name="v2_insecure" value="on" style="width:16px; height:16px;"> Certificat auto-signé (allowInsecure)</label>
             </div>
             <div>
               <label for="v2_dns">Serveurs DNS (séparés par virgule)</label>
               <input type="text" id="v2_dns" name="v2_dns" value="1.1.1.1, 8.8.8.8" class="mono">
             </div>
+          </div>
+          <div style="margin-top:14px;">
+            <label for="v2_pin">Empreinte SHA-256 du certificat (optionnel)</label>
+            <input type="text" id="v2_pin" name="v2_pin" class="mono" placeholder="vide = remontée automatiquement par l'agent du serveur">
+            <div class="hint">« Certificat auto-signé » : à cocher quand Surfeo se connecte directement au serveur (IP ou domaine sans vrai certificat). Xray 26 n'accepte plus allowInsecure : Surfeo épingle le certificat du serveur. Inutile derrière CloudFront ou un relais avec un vrai certificat.</div>
           </div>
           <div class="hint" style="margin-top:10px;">Chaque compte Surfeo sur ce profil reçoit son identifiant V2Ray sur le serveur choisi (Xray installé via sen-v2ray.sh). Nécessite Surfeo 2.0 ou plus.</div>
         </div>
@@ -430,11 +436,16 @@
           <div class="grid-2" style="margin-top:12px;">
             <div>
               <label style="display:flex; align-items:center; gap:8px; margin-top:22px;"><input type="checkbox" id="edit_v2_tls" name="v2_tls" value="on" style="width:16px; height:16px;"> TLS</label>
+              <label style="display:flex; align-items:center; gap:8px; margin-top:10px;"><input type="checkbox" id="edit_v2_insecure" name="v2_insecure" value="on" style="width:16px; height:16px;"> Certificat auto-signé (allowInsecure)</label>
             </div>
             <div>
               <label for="edit_v2_dns">Serveurs DNS</label>
               <input type="text" id="edit_v2_dns" name="v2_dns" class="mono">
             </div>
+          </div>
+          <div style="margin-top:12px;">
+            <label for="edit_v2_pin">Empreinte SHA-256 du certificat (optionnel)</label>
+            <input type="text" id="edit_v2_pin" name="v2_pin" class="mono" placeholder="vide = remontée automatiquement par l'agent du serveur">
           </div>
         </div>
 
@@ -583,6 +594,8 @@ function openEditModal(profile) {
     document.getElementById('edit_v2_host').value = params.host || '';
     document.getElementById('edit_v2_sni').value = params.sni || '';
     document.getElementById('edit_v2_tls').checked = !!params.tls;
+    document.getElementById('edit_v2_insecure').checked = !!params.insecure;
+    document.getElementById('edit_v2_pin').value = params.pin || '';
     document.getElementById('edit_v2_dns').value = Array.isArray(params.dns) ? params.dns.join(', ') : '1.1.1.1, 8.8.8.8';
   } else if (profile.type === 'ssh') {
     document.getElementById('edit_sshFields').style.display = 'block';

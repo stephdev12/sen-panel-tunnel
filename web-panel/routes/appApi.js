@@ -153,6 +153,8 @@ function buildConfigPayload(profile, appAccount) {
         path: parsedParams.path || surfeo.V2RAY_PATHS[protocol],
         id: surfeo.v2rayUuid(appAccount),
         method: surfeo.SS_METHOD,
+        // self-signed server certificate: Xray 26 accepts it only when pinned (allowInsecure removed)
+        pinnedPeerCertSha256: surfeo.v2rayPin(parsedParams, appAccount.node_id || surfeo.v2rayNodeFor(profile)) || null,
         dns: Array.isArray(parsedParams.dns) ? parsedParams.dns : ['1.1.1.1', '8.8.8.8']
       }
     };
