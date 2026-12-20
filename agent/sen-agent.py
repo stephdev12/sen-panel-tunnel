@@ -32,7 +32,7 @@ XRAY_CFG = '/usr/local/etc/xray/config.json'
 XRAY_SETTINGS = '/etc/novaxtunnel/xray.conf'
 GROUP = 'ffusers'
 INTERVAL = 30
-VERSION = '1.3.0'
+VERSION = '1.4.0'
 USER_RE = re.compile(r'^[a-zA-Z][a-zA-Z0-9_-]{2,31}$')
 TAG_VLESS, TAG_TROJAN = 'vless-ws', 'trojan-ws'
 TAG_VMESS, TAG_SS = 'vmess-ws', 'ss-ws'
@@ -312,7 +312,10 @@ def xray_config(users, s):
             settings = {'clients': clients}
         return {
             'tag': tag, 'listen': '127.0.0.1', 'port': port, 'protocol': proto, 'settings': settings,
-            'streamSettings': {'network': 'ws', 'security': 'none', 'wsSettings': {'path': path}},
+            # Real client IP from X-Forwarded-For (added by CloudFront / the relays): Xray sees
+            # every connection from 127.0.0.1 (HAProxy) and does not count localhost as online.
+            'streamSettings': {'network': 'ws', 'security': 'none', 'wsSettings': {'path': path},
+                               'sockopt': {'trustedXForwardedFor': ['X-Forwarded-For']}},
             'sniffing': {'enabled': True, 'destOverride': ['http', 'tls', 'quic']},
         }
     return {
@@ -320,7 +323,8 @@ def xray_config(users, s):
         'api': {'tag': 'api', 'services': ['HandlerService', 'StatsService']},
         'stats': {},
         'policy': {
-            'levels': {'0': {'statsUserUplink': True, 'statsUserDownlink': True, 'handshake': 8, 'connIdle': 600, 'bufferSize': 512}},
+            'levels': {'0': {'statsUserUplink': True, 'statsUserDownlink': True, 'statsUserOnline': True,
+                             'handshake': 8, 'connIdle': 600, 'bufferSize': 512}},
             'system': {'statsInboundUplink': False, 'statsInboundDownlink': False},
         },
         'inbounds': [
@@ -358,6 +362,8 @@ def applied_xray_users():
         tags = {i.get('tag') for i in cfg.get('inbounds', [])}
         if not set(XRAY_USER_TAGS) <= tags:
             return None
+        if not cfg.get('policy', {}).get('levels', {}).get('0', {}).get('statsUserOnline'):
+            return None   # older agent: no online counting yet
         ib = next(i for i in cfg.get('inbounds', []) if i.get('tag') == TAG_VLESS)
         return [(c['email'], c['id']) for c in ib['settings']['clients']]
     except Exception:  # noqa: BLE001
@@ -428,6 +434,38 @@ def collect_xray_usage(state):
             v = 0
         if v > 0:
             state['pending'][m.group(1)] = state['pending'].get(m.group(1), 0) + v
+
+
+def xray_online(state):
+    """Devices online per V2Ray user = distinct client IPs with an open connection
+    (Xray statsUserOnline, real IP from X-Forwarded-For)."""
+    if not os.path.exists(XRAY_BIN):
+        return {}
+    users = {u for u, k in state['managed'].items() if k == 'xray'}
+    if not users:
+        return {}
+    s = xray_settings()
+    srv = f"--server=127.0.0.1:{s['api_port']}"
+    r = run([XRAY_BIN, 'api', 'statsgetallonlineusers', srv])
+    if r is None or r.returncode != 0 or not r.stdout.strip():
+        return {}
+    try:
+        names = json.loads(r.stdout).get('users') or []
+    except ValueError:
+        return {}
+    out = {}
+    for name in names:
+        m = re.match(r'^user>>>(.+)>>>online$', str(name))
+        if not m or m.group(1) not in users:
+            continue
+        q = run([XRAY_BIN, 'api', 'statsonline', srv, '-email', m.group(1)])
+        try:
+            n = int(json.loads(q.stdout).get('stat', {}).get('value') or 0) if q and q.returncode == 0 else 0
+        except (ValueError, TypeError, AttributeError):
+            n = 0
+        if n > 0:
+            out[m.group(1)] = n
+    return out
 
 
 # ---------------------------------------------------------------- metrics
@@ -531,6 +569,7 @@ def cycle(master, state):
     collect_ssh_usage(state)
     collect_xray_usage(state)
     online = online_sessions([u for u, k in state['managed'].items() if k == 'ssh'])
+    online.update(xray_online(state))   # V2Ray users: devices online (distinct IPs)
 
     report = {
         'usage': {u: b for u, b in state['pending'].items() if b > 0},

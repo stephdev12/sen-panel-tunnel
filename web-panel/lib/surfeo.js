@@ -13,8 +13,15 @@ function isLocal(acc) { return !acc || !acc.node_id; }
 // Surfeo account is max_devices x PARALLEL. Legacy accounts kept on this machine stay at 1.
 const PARALLEL = 3;
 function parallelFor(acc) { return acc && acc.node_id ? PARALLEL : 1; }
-/** Devices actually online, from the number of SSH sessions. */
-function devicesOnline(acc, sessions) { return Math.ceil((sessions || 0) / parallelFor(acc)); }
+/** Devices actually online. SSH: from the number of sessions (PARALLEL per device).
+ *  V2Ray: the agent already reports devices (distinct client IPs), nothing to divide. */
+function devicesOnline(acc, sessions) {
+  if (acc && acc.profile_id) {
+    const p = db.prepare('SELECT type FROM connection_profiles WHERE id = ?').get(acc.profile_id);
+    if (p && p.type === 'v2ray') return sessions || 0;
+  }
+  return Math.ceil((sessions || 0) / parallelFor(acc));
+}
 
 /** Same name already used on that server (client or Surfeo account)? */
 function assertNameFree(username, nodeId) {

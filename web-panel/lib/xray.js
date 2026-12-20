@@ -84,7 +84,8 @@ function buildConfig(users) {
     protocol,
     settings: protocol === 'vless' ? { clients, decryption: 'none' }
       : (protocol === 'shadowsocks' ? { clients, network: 'tcp,udp' } : { clients }),
-    streamSettings: { network: 'ws', security: 'none', wsSettings: { path: wsPath } },
+    // real client IP from X-Forwarded-For (CloudFront / relays) for the online count
+    streamSettings: { network: 'ws', security: 'none', wsSettings: { path: wsPath }, sockopt: { trustedXForwardedFor: ['X-Forwarded-For'] } },
     sniffing: { enabled: true, destOverride: ['http', 'tls', 'quic'] }
   });
   return {
@@ -92,7 +93,7 @@ function buildConfig(users) {
     api: { tag: 'api', services: ['HandlerService', 'StatsService'] },
     stats: {},
     policy: {
-      levels: { 0: { statsUserUplink: true, statsUserDownlink: true, handshake: 8, connIdle: 600, bufferSize: 512 } },
+      levels: { 0: { statsUserUplink: true, statsUserDownlink: true, statsUserOnline: true, handshake: 8, connIdle: 600, bufferSize: 512 } },
       system: { statsInboundUplink: false, statsInboundDownlink: false }
     },
     inbounds: [
