@@ -238,6 +238,14 @@
         <!-- V2Ray Settings -->
         <div id="v2rayFields" style="display:none; margin-top:16px; border-top:1px solid var(--border); padding-top:14px;">
           <h3 style="font-size:13px; font-weight:600; margin-bottom:12px; color:var(--muted);">PARAMÈTRES V2RAY (WEBSOCKET)</h3>
+          <div style="margin-bottom:14px;">
+            <label for="v2_link">Importer un lien (vless:// trojan:// vmess://)</label>
+            <div style="display:flex; gap:8px;">
+              <input type="text" id="v2_link" class="mono" placeholder="vless://uuid@adresse:443?type=ws&amp;path=...&amp;host=...&amp;sni=...">
+              <button type="button" class="btn btn-secondary" onclick="v2ImportLink('')">Remplir</button>
+            </div>
+            <div class="hint" id="v2_link_msg">Remplit les champs ci-dessous. L'UUID du lien n'est pas repris : chaque compte Surfeo reçoit le sien.</div>
+          </div>
           <div class="grid-3">
             <div>
               <label for="v2_protocol">Protocole</label>
@@ -274,7 +282,7 @@
           <div class="grid-2" style="margin-top:14px;">
             <div>
               <label style="display:flex; align-items:center; gap:8px; margin-top:22px;"><input type="checkbox" id="v2_tls" name="v2_tls" value="on" checked style="width:16px; height:16px;"> TLS (port 443)</label>
-              <label style="display:flex; align-items:center; gap:8px; margin-top:10px;"><input type="checkbox" id="v2_insecure" name="v2_insecure" value="on" style="width:16px; height:16px;"> Certificat auto-signé (allowInsecure)</label>
+              <label style="display:flex; align-items:center; gap:8px; margin-top:10px;"><input type="checkbox" id="v2_insecure" name="v2_insecure" value="on" style="width:16px; height:16px;"> Accepter tout certificat (allowInsecure)</label>
             </div>
             <div>
               <label for="v2_dns">Serveurs DNS (séparés par virgule)</label>
@@ -284,7 +292,19 @@
           <div style="margin-top:14px;">
             <label for="v2_pin">Empreinte SHA-256 du certificat (optionnel)</label>
             <input type="text" id="v2_pin" name="v2_pin" class="mono" placeholder="vide = remontée automatiquement par l'agent du serveur">
-            <div class="hint">« Certificat auto-signé » : à cocher quand Surfeo se connecte directement au serveur (IP ou domaine sans vrai certificat). Xray 26 n'accepte plus allowInsecure : Surfeo épingle le certificat du serveur. Inutile derrière CloudFront ou un relais avec un vrai certificat.</div>
+            <div class="hint">« Accepter tout certificat » (allowInsecure) : certificat auto-signé du serveur, ou SNI « appât » différent du vrai domaine (relais Google Cloud Run, CDN). Surfeo 2.1 fait alors le TLS lui-même sans vérifier le certificat ; les versions plus anciennes épinglent l'empreinte ci-dessous.</div>
+          </div>
+          <div class="grid-2" style="margin-top:14px;">
+            <div>
+              <label for="v2_proxy">Proxy (hôte:port, optionnel)</label>
+              <input type="text" id="v2_proxy" name="v2_proxy" class="mono" placeholder="vide = connexion directe à l'adresse">
+            </div>
+            <div></div>
+          </div>
+          <div style="margin-top:14px;">
+            <label for="v2_payload">Payload (optionnel : VLESS + proxy + payload)</label>
+            <textarea id="v2_payload" name="v2_payload" rows="3" class="mono" placeholder="GET http://[host]/ HTTP/1.1[crlf]Host: [host][crlf][crlf]"></textarea>
+            <div class="hint">Envoyé par Surfeo au début de chaque connexion (après le TLS s'il est activé), avec les mêmes variables que le SSH : [host] [port] [sni] [proxy] [crlf] [split] [ua]. La réponse est lue puis la poignée de main WebSocket V2Ray suit. Si le payload est lui-même une requête WebSocket (réponse 101), Surfeo l'utilise à la place de celle de V2Ray. Vide = V2Ray normal. Nécessite Surfeo 2.1.</div>
           </div>
           <div class="hint" style="margin-top:10px;">Chaque compte Surfeo sur ce profil reçoit son identifiant V2Ray sur le serveur choisi (Xray installé via sen-v2ray.sh). Nécessite Surfeo 2.0 ou plus.</div>
         </div>
@@ -400,6 +420,14 @@
 
         <!-- V2Ray Fields in Modal -->
         <div id="edit_v2rayFields" style="display:none; margin-top:14px;">
+          <div style="margin-bottom:14px;">
+            <label for="edit_v2_link">Importer un lien (vless:// trojan:// vmess://)</label>
+            <div style="display:flex; gap:8px;">
+              <input type="text" id="edit_v2_link" class="mono" placeholder="vless://uuid@adresse:443?type=ws&amp;path=...&amp;host=...&amp;sni=...">
+              <button type="button" class="btn btn-secondary" onclick="v2ImportLink('edit_')">Remplir</button>
+            </div>
+            <div class="hint" id="edit_v2_link_msg">Remplit les champs ci-dessous. L'UUID du lien n'est pas repris : chaque compte Surfeo reçoit le sien.</div>
+          </div>
           <div class="grid-3">
             <div>
               <label for="edit_v2_protocol">Protocole</label>
@@ -436,7 +464,7 @@
           <div class="grid-2" style="margin-top:12px;">
             <div>
               <label style="display:flex; align-items:center; gap:8px; margin-top:22px;"><input type="checkbox" id="edit_v2_tls" name="v2_tls" value="on" style="width:16px; height:16px;"> TLS</label>
-              <label style="display:flex; align-items:center; gap:8px; margin-top:10px;"><input type="checkbox" id="edit_v2_insecure" name="v2_insecure" value="on" style="width:16px; height:16px;"> Certificat auto-signé (allowInsecure)</label>
+              <label style="display:flex; align-items:center; gap:8px; margin-top:10px;"><input type="checkbox" id="edit_v2_insecure" name="v2_insecure" value="on" style="width:16px; height:16px;"> Accepter tout certificat (allowInsecure)</label>
             </div>
             <div>
               <label for="edit_v2_dns">Serveurs DNS</label>
@@ -446,6 +474,18 @@
           <div style="margin-top:12px;">
             <label for="edit_v2_pin">Empreinte SHA-256 du certificat (optionnel)</label>
             <input type="text" id="edit_v2_pin" name="v2_pin" class="mono" placeholder="vide = remontée automatiquement par l'agent du serveur">
+          </div>
+          <div class="grid-2" style="margin-top:12px;">
+            <div>
+              <label for="edit_v2_proxy">Proxy (hôte:port, optionnel)</label>
+              <input type="text" id="edit_v2_proxy" name="v2_proxy" class="mono" placeholder="vide = connexion directe à l'adresse">
+            </div>
+            <div></div>
+          </div>
+          <div style="margin-top:12px;">
+            <label for="edit_v2_payload">Payload (optionnel : VLESS + proxy + payload)</label>
+            <textarea id="edit_v2_payload" name="v2_payload" rows="3" class="mono" placeholder="GET http://[host]/ HTTP/1.1[crlf]Host: [host][crlf][crlf]"></textarea>
+            <div class="hint">Envoyé par Surfeo au début de chaque connexion (après le TLS s'il est activé), avec les mêmes variables que le SSH : [host] [port] [sni] [proxy] [crlf] [split] [ua]. La réponse est lue puis la poignée de main WebSocket V2Ray suit. Si le payload est lui-même une requête WebSocket (réponse 101), Surfeo l'utilise à la place de celle de V2Ray. Vide = V2Ray normal. Nécessite Surfeo 2.1.</div>
           </div>
         </div>
 
@@ -559,6 +599,47 @@ function v2DefaultPath(prefix, protocol) {
   if (!input.value || known.indexOf(input.value) !== -1) input.value = V2_PATHS[protocol] || '/vless';
 }
 
+// vless:// trojan:// vmess:// link -> V2Ray fields (prefix '' = create form, 'edit_' = modal)
+function v2ImportLink(prefix) {
+  var el = function (id) { return document.getElementById(prefix + id); };
+  var msg = el('v2_link_msg');
+  var raw = (el('v2_link').value || '').trim();
+  try {
+    var m = raw.match(/^(vless|trojan|vmess|ss):\/\/(.*)$/i);
+    if (!m) throw new Error('Lien non reconnu (vless://, trojan:// ou vmess://).');
+    var proto = m[1].toLowerCase(), body = m[2].split('#')[0], f = {};
+    if (proto === 'vmess') {
+      var j = JSON.parse(atob(body.replace(/-/g, '+').replace(/_/g, '/')));
+      f = { address: j.add, port: j.port, path: j.path, host: j.host, sni: j.sni, tls: j.tls === 'tls', insecure: String(j.allowInsecure || j.insecure || '') === '1' || j.allowInsecure === true, network: j.net || 'ws' };
+    } else {
+      var at = body.lastIndexOf('@');
+      var rest = at >= 0 ? body.slice(at + 1) : body;
+      var qi = rest.indexOf('?');
+      var hp = qi >= 0 ? rest.slice(0, qi) : rest;
+      var q = new URLSearchParams(qi >= 0 ? rest.slice(qi + 1) : '');
+      var hm = hp.match(/^\[([^\]]+)\]:(\d+)$/) || hp.match(/^([^:\/]+):(\d+)$/);
+      if (!hm) throw new Error('Adresse:port introuvable dans le lien.');
+      var sec = (q.get('security') || '').toLowerCase();
+      f = { address: hm[1], port: hm[2], path: q.get('path'), host: q.get('host'), sni: q.get('sni') || q.get('peer'), tls: sec === 'tls' || (proto === 'trojan' && sec !== 'none'),
+            insecure: q.get('allowInsecure') === '1' || q.get('insecure') === '1', network: q.get('type') || 'tcp' };
+    }
+    if (proto === 'ss') throw new Error('Shadowsocks : saisissez les champs à la main.');
+    el('v2_protocol').value = proto;
+    el('v2_address').value = f.address || '';
+    el('v2_port').value = f.port || (f.tls ? 443 : 80);
+    el('v2_path').value = f.path || V2_PATHS[proto];
+    el('v2_host').value = f.host || '';
+    el('v2_sni').value = f.sni || '';
+    el('v2_tls').checked = !!f.tls;
+    el('v2_insecure').checked = !!f.insecure;
+    msg.textContent = 'Champs remplis' + (f.network !== 'ws' ? ' — attention : transport « ' + f.network + ' », Surfeo utilise WebSocket.' : '.') + ' L\'UUID du lien n\'est pas repris : chaque compte reçoit le sien.';
+    msg.style.color = '';
+  } catch (e) {
+    msg.textContent = e.message || 'Lien illisible.';
+    msg.style.color = 'var(--danger, #e5484d)';
+  }
+}
+
 function updateCreatePayload(path) {
   var clean = path.trim();
   if (clean && !clean.startsWith('/')) clean = '/' + clean;
@@ -596,6 +677,9 @@ function openEditModal(profile) {
     document.getElementById('edit_v2_tls').checked = !!params.tls;
     document.getElementById('edit_v2_insecure').checked = !!params.insecure;
     document.getElementById('edit_v2_pin').value = params.pin || '';
+    document.getElementById('edit_v2_proxy').value = params.proxy && params.proxy.host ? params.proxy.host + (params.proxy.port ? ':' + params.proxy.port : '') : '';
+    document.getElementById('edit_v2_payload').value = params.payload || '';
+    document.getElementById('edit_v2_link').value = '';
     document.getElementById('edit_v2_dns').value = Array.isArray(params.dns) ? params.dns.join(', ') : '1.1.1.1, 8.8.8.8';
   } else if (profile.type === 'ssh') {
     document.getElementById('edit_sshFields').style.display = 'block';

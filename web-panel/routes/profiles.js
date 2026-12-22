@@ -26,8 +26,22 @@ function v2rayParams(body) {
     // self-signed certificate (HAProxy "sen"): pinned, the agent reports its fingerprint
     insecure: body.v2_insecure === 'on' || body.v2_insecure === 'true',
     pin: surfeo.normPin(body.v2_pin) || null,
+    // VLESS + proxy + payload: Surfeo connects to the proxy and sends the payload first
+    proxy: v2rayProxy(body.v2_proxy),
+    payload: String(body.v2_payload || '').replace(/\r/g, '').trim() || null,
     dns: body.v2_dns ? String(body.v2_dns).split(',').map((s) => s.trim()).filter(Boolean) : ['1.1.1.1', '8.8.8.8']
   };
+}
+
+/** "1.2.3.4:8080" / "proxy.net" / "[::1]:80" -> { enabled, host, port } or null. */
+function v2rayProxy(v) {
+  const s = String(v || '').trim();
+  if (!s) return null;
+  const m = s.match(/^\[([^\]]+)\](?::(\d+))?$/) || s.match(/^([^:\s]+)(?::(\d+))?$/);
+  if (!m) throw new Error('Proxy invalide : hôte:port attendu (ex. 10.0.0.1:8080).');
+  const port = parseInt(m[2], 10) || 80;
+  if (port < 1 || port > 65535) throw new Error('Port du proxy invalide.');
+  return { enabled: true, host: m[1], port };
 }
 
 // "Apply to every account": a V2Ray profile only goes to accounts living on a server (agent).

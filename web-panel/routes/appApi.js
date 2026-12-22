@@ -155,6 +155,12 @@ function buildConfigPayload(profile, appAccount) {
         method: surfeo.SS_METHOD,
         // self-signed server certificate: Xray 26 accepts it only when pinned (allowInsecure removed)
         pinnedPeerCertSha256: surfeo.v2rayPin(parsedParams, appAccount.node_id || surfeo.v2rayNodeFor(profile)) || null,
+        // Surfeo 2.1+: accept any certificate (TLS done by the app itself), e.g. a decoy SNI in
+        // front of a Google Cloud Run relay. Older apps ignore it and use the pin above.
+        allowInsecure: Boolean(parsedParams.insecure),
+        // VLESS + proxy + payload (Surfeo 2.1+): proxy to connect to, payload sent first
+        proxy: parsedParams.proxy && parsedParams.proxy.host ? parsedParams.proxy : null,
+        payload: parsedParams.payload || null,
         dns: Array.isArray(parsedParams.dns) ? parsedParams.dns : ['1.1.1.1', '8.8.8.8']
       }
     };
