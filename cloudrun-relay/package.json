@@ -1,0 +1,11 @@
+{
+  "name": "sen-relay",
+  "version": "2.0.0",
+  "description": "Relais VLESS-WebSocket pour Google Cloud Run (tunnel brut, sans dépendance)",
+  "type": "module",
+  "private": true,
+  "engines": { "node": ">=22" },
+  "scripts": {
+    "start": "node server.js"
+  }
+}
