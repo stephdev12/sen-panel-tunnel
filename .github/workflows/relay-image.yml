@@ -44,6 +44,9 @@ jobs:
           # amd64 pour Cloud Run, arm64 pour un VPS ARM
           platforms: linux/amd64,linux/arm64
           push: true
+          # pas d'attestations (entrées unknown/unknown) : index simple, lu par Cloud Run / mirror.gcr.io
+          provenance: false
+          sbom: false
           tags: |
             docker.io/${{ secrets.DOCKERHUB_USERNAME }}/sen-relay:latest
             docker.io/${{ secrets.DOCKERHUB_USERNAME }}/sen-relay:${{ github.sha }}
