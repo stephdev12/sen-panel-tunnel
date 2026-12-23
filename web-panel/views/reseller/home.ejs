@@ -323,6 +323,19 @@ Installez l'application Surfeo, puis collez cette clé à l'écran d'activation.
     <div class="rs-row"><span class="k">Clé</span><span class="v" id="s-key"></span></div>
     <div class="rs-devices" id="s-devices"></div>
     <div class="rs-split"></div>
+    <form method="POST" id="s-edit">
+      <div class="field"><label>Expire le</label><input type="datetime-local" name="expiry_date" id="s-exp"></div>
+      <div class="rs-quick">
+        <button type="button" class="rs-btn ghost sm" data-sadd="7">+7 jours</button>
+        <button type="button" class="rs-btn ghost sm" data-sadd="30">+30 jours</button>
+      </div>
+      <div class="form-grid two" style="margin-top:12px;">
+        <div class="field"><label>Data (Go)</label><input type="number" step="0.1" min="0" name="quota_gb" id="s-quota" placeholder="vide = illimité"></div>
+        <div class="field"><label>Appareils</label><input type="number" min="1" max="100" name="max_devices" id="s-maxdev"></div>
+      </div>
+      <button class="rs-btn block" type="submit" style="margin-top:12px;">Enregistrer</button>
+    </form>
+    <div class="rs-split"></div>
     <div class="rs-actions">
       <form method="POST" id="s-reset" data-confirm="Remettre la data de ce compte à zéro ?"><button class="rs-btn ghost sm" type="submit"><i data-lucide="rotate-ccw"></i> Data à zéro</button></form>
       <form method="POST" id="s-key-new" data-confirm="Générer une nouvelle clé ? L'ancienne ne fonctionnera plus."><button class="rs-btn ghost sm" type="submit"><i data-lucide="key-round"></i> Nouvelle clé</button></form>
@@ -409,6 +422,17 @@ Installez l'application Surfeo, puis collez cette clé à l'écran d'activation.
     });
   });
 
+  // +7 / +30 jours sur l'expiration d'un compte Surfeo
+  document.querySelectorAll('[data-sadd]').forEach(function (b) {
+    b.addEventListener('click', function () {
+      var inp = $('s-exp'), now = new Date(), cur = inp.value ? new Date(inp.value) : now;
+      if (isNaN(cur) || cur < now) cur = now;
+      cur = new Date(cur.getTime() + (+b.dataset.sadd) * 86400000);
+      var p = function (n) { return ('0' + n).slice(-2); };
+      inp.value = cur.getFullYear() + '-' + p(cur.getMonth() + 1) + '-' + p(cur.getDate()) + 'T' + p(cur.getHours()) + ':' + p(cur.getMinutes());
+    });
+  });
+
   // ---- Gérer (Surfeo)
   document.querySelectorAll('[data-smanage]').forEach(function (b) {
     b.addEventListener('click', function () {
@@ -418,6 +442,10 @@ Installez l'application Surfeo, puis collez cette clé à l'écran d'activation.
       $('s-key').textContent = a.key4 ? '…' + a.key4 : '—';
       $('s-devices').textContent = a.devices.length ? a.devices.join('\n') : 'Aucun appareil lié.';
       $('s-devices').style.whiteSpace = 'pre-line';
+      $('s-edit').action = u + '/edit';
+      $('s-exp').value = a.expiryInput || '';
+      $('s-quota').value = a.quotaGb != null ? a.quotaGb : '';
+      $('s-maxdev').value = a.maxDevices || 2;
       $('s-reset').action = u + '/reset-traffic';
       $('s-key-new').action = u + '/regenerate-key';
       $('s-dev').action = u + '/reset-devices';

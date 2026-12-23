@@ -227,6 +227,7 @@ router.get('/', (req, res) => {
       status: expired ? 'expired' : (a.state === 'active' ? 'active' : (a.state === 'pending' ? 'pending' : 'locked')),
       end: fmtDate(a.expiry_date),
       left: leftText(a.expiry_date),
+      expiryInput: toInput(a.expiry_date),
       devices: devices.map((d) => (d.device_platform ? d.device_platform + ' · ' : '') + d.device_id),
       maxDevices: a.max_devices || 2,
       usedGb,
@@ -541,6 +542,42 @@ router.post('/surfeo/:id/regenerate-key', (req, res) => {
     serverCode: actKey.serverCode
   };
   res.redirect('/reseller?success=' + encodeURIComponent('Nouvelle clé Surfeo générée avec succès.'));
+});
+
+// Modifier un compte Surfeo sans le recréer : quota, expiration, nombre d'appareils.
+router.post('/surfeo/:id/edit', (req, res) => {
+  const reseller = loadSelf(req);
+  const id = req.params.id;
+  try {
+    const acc = db.prepare('SELECT * FROM app_accounts WHERE id = ? AND reseller_id = ?').get(id, reseller.id);
+    if (!acc) throw new Error('Compte Surfeo introuvable ou non autorisé.');
+    if (reseller.status !== 'active') throw new Error('Votre compte est verrouillé : modification impossible.');
+
+    const quotaGb = req.body.quota_gb === '' || req.body.quota_gb == null ? 0 : (parseFloat(req.body.quota_gb) || 0);
+    if (quotaGb < 0) throw new Error('Quota invalide.');
+    const expiryDate = req.body.expiry_date || '';
+    const maxDev = Math.max(1, Math.min(100, parseInt(req.body.max_devices, 10) || acc.max_devices || 2));
+
+    // Local account (no server): the SSH user is updated here. On a node, its agent applies the
+    // new quota / expiry from /state (usable() recomputed), nothing to do on this machine.
+    require('../lib/surfeo').local(acc, () => system.renewSshUser(acc.username, expiryDate, maxDev, quotaGb > 0 ? quotaGb : 0));
+    db.prepare('UPDATE app_accounts SET quota_gb = ?, expiry_date = ?, max_devices = ? WHERE id = ?')
+      .run(quotaGb, expiryDate, maxDev, id);
+
+    // Re-activate an account that was paused for expiry / quota if it is now valid again
+    const usedGb = system.appAccountUsageBytes(acc) / Math.pow(1024, 3);
+    const stillOver = quotaGb > 0 && usedGb >= quotaGb;
+    if (['expired', 'quota_exhausted', 'quota_exceeded'].includes(acc.state) && !expiry.isExpired(expiryDate) && !stillOver) {
+      db.prepare("UPDATE app_accounts SET state = 'active' WHERE id = ?").run(id);
+      require('../lib/surfeo').local(acc, () => system.unlockSshUser(acc.username));
+    }
+
+    audit.log('reseller', reseller.username, 'app_account_edit',
+      `Compte Surfeo "${acc.username}" modifié (expiration ${expiryDate || 'jamais'}, quota ${quotaGb || 'illimité'} Go, ${maxDev} appareils)`, acc.reseller_id || null);
+    res.redirect('/reseller?success=' + encodeURIComponent(`Compte ${acc.username} mis à jour.`));
+  } catch (e) {
+    res.redirect('/reseller?error=' + encodeURIComponent(e.message));
+  }
 });
 
 router.post('/surfeo/:id/delete', (req, res) => {
