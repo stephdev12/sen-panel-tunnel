@@ -1,8 +1,8 @@
 {
-  "versionCode": 12,
-  "versionName": "1.9.3",
-  "title": "Surfeo v1.9.3 disponible !",
-  "changelog": "• Connexion stable : plus de déconnexion après la veille du téléphone\n• Reconnexion automatique au réveil\n• Compatible Android 7 et téléphones 32 bits",
+  "versionCode": 18,
+  "versionName": "2.2.0",
+  "title": "Surfeo v2.2.0 disponible !",
+  "changelog": "• Nouveau mode V2Ray (VLESS, VMess, Trojan, Shadowsocks) en plus du SSH\n• Connexion plus rapide et plus stable : moins de coupures, meilleur débit\n• Bascule automatique vers un autre serveur quand le premier est saturé\n• Compatible avec les relais et les configurations proxy + payload",
   "downloadUrl": "https://github.com/stephdev12/sen-panel-tunnel/releases/download/surfeo-latest/Surfeo.apk",
   "forceUpdate": false
 }
