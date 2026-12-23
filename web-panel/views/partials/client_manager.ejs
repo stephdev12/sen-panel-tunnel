@@ -55,7 +55,7 @@
       <div class="item-row">
         <div>
           <div class="item-title">
-            <% if (isSsh) { %><span class="online-dot <%= online ? 'on' : '' %>" title="<%= online ? 'En ligne' : 'Hors ligne' %>"></span><% } %>
+            <% if (c.type !== 'zivpn') { %><span class="online-dot <%= online ? 'on' : '' %>" title="<%= online ? 'En ligne' : 'Hors ligne' %>"></span><% } %>
             <span class="name mono"><%= c.identifier %></span>
             <span class="type-badge"><%= typeLabel(c.type) %></span>
             <span class="pill <%= c.status %>"><%= statusText(c.status) %></span>
@@ -73,7 +73,7 @@
         <div class="item-metrics">
           <div class="metric">
             <div class="metric-label"><%= t('clients.th.connections') %></div>
-            <div class="metric-value"><%= isSsh ? online + ' / ' + c.max_connections : '—' %></div>
+            <div class="metric-value"><%= c.type !== 'zivpn' ? online + ' / ' + (c.max_connections || c.max_devices || 1) : '—' %></div>
           </div>
           <div class="metric">
             <div class="metric-label"><%= t('common.used') %></div>
