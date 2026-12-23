@@ -358,6 +358,11 @@ CREATE TABLE IF NOT EXISTS push_subscriptions (
   created_at TEXT DEFAULT (datetime('now'))
 );
 CREATE INDEX IF NOT EXISTS idx_push_owner ON push_subscriptions(owner_kind, owner_id);
+
+CREATE TABLE IF NOT EXISTS settings (
+  key TEXT PRIMARY KEY,
+  value TEXT
+);
 `);
 try { db.exec('ALTER TABLE connection_profiles ADD COLUMN node_id INTEGER'); } catch {}
 // Backfill: profiles imported from a node are named "<name> (<node.name>)"; link them to it.

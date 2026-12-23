@@ -76,9 +76,21 @@ router.get('/', (req, res) => {
     }),
     totalUsers,
     currentWsPath,
+    relays: require('../lib/settings').v2rayRelays(),
     error: req.query.error,
     success: req.query.success
   });
+});
+
+// Relais V2Ray partagés : une seule liste, ajoutée aux hosts de secours de TOUS les profils V2Ray.
+router.post('/relays', (req, res) => {
+  try {
+    const list = require('../lib/settings').setV2rayRelays(req.body.relays || '');
+    audit.log('admin', req.session.username, 'v2ray_relays', `Relais V2Ray partagés mis à jour (${list.length})`);
+    res.redirect('/admin/profiles?success=' + encodeURIComponent(`Relais partagés enregistrés (${list.length}). Tous les comptes V2Ray les reçoivent automatiquement.`));
+  } catch (e) {
+    res.redirect('/admin/profiles?error=' + encodeURIComponent(e.message));
+  }
 });
 
 // Quick batch update for WebSocket host, path, port & payload

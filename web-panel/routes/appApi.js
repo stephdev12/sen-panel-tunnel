@@ -150,8 +150,9 @@ function buildConfigPayload(profile, appAccount) {
         tls: Boolean(parsedParams.tls),
         sni: parsedParams.sni || null,
         host: parsedParams.host || address,
-        // main host first, then spare ones (Surfeo 2.1.2+ switches when one is full or down)
-        hosts: surfeo.v2rayHosts(parsedParams),
+        // host principal du profil, puis ses hosts de secours, puis les relais PARTAGÉS (un seul
+        // endroit pour tous les profils). Surfeo 2.1.2+ passe au suivant quand un host est plein/down.
+        hosts: [...new Set([...surfeo.v2rayHosts(parsedParams), ...require('../lib/settings').v2rayRelays()])],
         // mux (Surfeo 2.2+) : flux par connexion WebSocket (moins de connexions vers le relais).
         // Réglable depuis le panel (0 = désactivé) ; coupe-circuit sans nouvelle version de l'appli.
         mux: Number.isFinite(parsedParams.mux) ? parsedParams.mux : 8,

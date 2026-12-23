@@ -1,0 +1,31 @@
+// Réglages globaux du panel (table clé-valeur) + liste de relais V2Ray partagée.
+const db = require('../db/database');
+
+function get(key, def = null) {
+  const r = db.prepare('SELECT value FROM settings WHERE key = ?').get(key);
+  return r ? r.value : def;
+}
+function set(key, value) {
+  db.prepare('INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value')
+    .run(key, value == null ? '' : String(value));
+}
+
+// "https://relais.run.app/x" -> "relais.run.app"
+function cleanHost(h) {
+  return String(h || '').trim().replace(/^https?:\/\//i, '').replace(/\/.*$/, '').replace(/\s+/g, '');
+}
+
+/** Hosts de relais partagés : ajoutés aux hosts de secours de TOUS les profils V2Ray. */
+function v2rayRelays() {
+  try {
+    const a = JSON.parse(get('v2ray_relays', '[]'));
+    return Array.isArray(a) ? a.map(cleanHost).filter(Boolean) : [];
+  } catch { return []; }
+}
+function setV2rayRelays(text) {
+  const list = [...new Set(String(text || '').split(/[\s,;]+/).map(cleanHost).filter(Boolean))];
+  set('v2ray_relays', JSON.stringify(list));
+  return list;
+}
+
+module.exports = { get, set, cleanHost, v2rayRelays, setV2rayRelays };

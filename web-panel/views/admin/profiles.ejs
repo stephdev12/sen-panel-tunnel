@@ -40,6 +40,27 @@
       </div>
     </div>
 
+    <!-- Relais V2Ray partagés : une seule liste, diffusée à tous les profils V2Ray -->
+    <div class="panel">
+      <div class="panel-head">
+        <h2><i data-lucide="network"></i> Relais V2Ray partagés (hosts de secours communs)</h2>
+      </div>
+      <p style="font-size:13px; color:var(--muted); margin-bottom:12px;">
+        Les hosts listés ici sont ajoutés automatiquement comme hosts de secours à <b>tous</b> les profils V2Ray.
+        Un seul endroit à modifier quand tu fais tourner tes relais Cloud Run : les <%= totalUsers %> appareils les
+        reçoivent à leur prochaine synchronisation, sans toucher chaque profil. Quand un relais est plein ou ne
+        répond pas, Surfeo (2.1.2+) passe au suivant. Les appareils sont répartis entre les relais.
+      </p>
+      <form method="POST" action="/admin/profiles/relays">
+        <label for="relays">Un host de relais par ligne</label>
+        <textarea id="relays" name="relays" rows="5" class="mono" placeholder="sen-relay-636569577045.europe-west1.run.app&#10;sen-relay-2-xxxx.europe-west4.run.app&#10;sen-relay-3-xxxx.us-central1.run.app"><%= (relays || []).join('\n') %></textarea>
+        <div style="display:flex; align-items:center; gap:12px; margin-top:12px;">
+          <button type="submit" class="btn btn-primary"><i data-lucide="save" style="width:14px;height:14px;"></i> Enregistrer les relais partagés</button>
+          <span class="dim" style="font-size:12px;"><%= (relays || []).length %> relais actuellement partagé(s)</span>
+        </div>
+      </form>
+    </div>
+
     <!-- Quick Broadcast Panel -->
     <div class="panel" style="border-color: var(--accent-border); background: linear-gradient(180deg, var(--accent-soft) 0%, var(--surface) 100%);">
       <div class="panel-head" style="border-color: var(--accent-border);">
