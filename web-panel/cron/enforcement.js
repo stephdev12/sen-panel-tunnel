@@ -8,6 +8,10 @@ const expiry = require('../lib/expiry');
 const SYSTEM_ACTOR = { type: 'system', name: 'système (expiration)' };
 const QUOTA_ACTOR = { type: 'system', name: 'système (quota)' };
 
+// A data quota left empty or set to 0 means "unlimited" everywhere in the panel. Treating 0 as
+// "0 GB allowed" locked such resellers (and all their clients) on every run.
+const hasQuota = (gb) => gb != null && Number(gb) > 0;
+
 // Watchdog: the limiter writes every <user>.usage file. If it is stopped, all usage and
 // quota figures freeze, so bring it back (the panel runs as root).
 function ensureLimiterRunning() {
@@ -48,10 +52,10 @@ function runEnforcement() {
     let isQuotaExhausted = false;
     let stats = null;
 
-    if (reseller.data_quota_gb != null || reseller.surfeo_quota_gb != null) {
+    if (hasQuota(reseller.data_quota_gb) || hasQuota(reseller.surfeo_quota_gb)) {
       try {
         stats = quota.getResellerStats(reseller);
-        if (reseller.data_quota_gb != null) {
+        if (hasQuota(reseller.data_quota_gb)) {
           isQuotaExhausted = stats.consumedTotalGb >= reseller.data_quota_gb;
         }
       } catch {}
@@ -91,7 +95,7 @@ function runEnforcement() {
     }
 
     // --- 1b. Reseller-level Surfeo quota enforcement (strictly isolated from simple clients) ---
-    if (reseller.surfeo_quota_gb != null && stats) {
+    if (hasQuota(reseller.surfeo_quota_gb) && stats) {
       const surfeoExhausted = stats.surfeoConsumedTotalGb >= reseller.surfeo_quota_gb;
       if (surfeoExhausted) {
         const activeSurfeo = db.prepare(`SELECT * FROM app_accounts WHERE reseller_id = ? AND state = 'active'`).all(reseller.id);
@@ -125,16 +129,21 @@ function runEnforcement() {
     const subs = db.prepare('SELECT * FROM resellers WHERE is_subadmin = 1').all();
     for (const sub of subs) {
       const st = subadmin.stats(sub);
-      const exhausted = sub.data_quota_gb != null && st.consumedTotalGb >= sub.data_quota_gb;
+      const exhausted = hasQuota(sub.data_quota_gb) && st.consumedTotalGb >= sub.data_quota_gb;
       const expired = expiry.isExpired(sub.expiry_date);
       const shouldLock = exhausted || expired || sub.status !== 'active';
       for (const child of subadmin.children(sub.id)) {
+        // The child's own reasons (its expiry, its own quota) are checked by step 1: never
+        // re-activate a child that step 1 locked for itself (it flipped every 2 minutes and
+        // cut all its clients each time).
+        const ownLock = expiry.isExpired(child.expiry_date) || (hasQuota(child.data_quota_gb)
+          && (st.children.find((k) => k.id === child.id) || { stats: { consumedTotalGb: 0 } }).stats.consumedTotalGb >= child.data_quota_gb);
         if (shouldLock && child.status === 'active') {
           db.prepare("UPDATE resellers SET status = 'locked_expired' WHERE id = ?").run(child.id);
           for (const c of db.prepare("SELECT id FROM clients WHERE reseller_id = ? AND deleted = 0 AND status = 'active'").all(child.id)) {
             try { clientsLib.lockClient(c.id, SYSTEM_ACTOR); db.prepare("UPDATE clients SET status = 'locked_reseller' WHERE id = ?").run(c.id); } catch {}
           }
-        } else if (!shouldLock && child.status === 'locked_expired') {
+        } else if (!shouldLock && !ownLock && child.status === 'locked_expired') {
           db.prepare("UPDATE resellers SET status = 'active' WHERE id = ?").run(child.id);
           for (const c of db.prepare("SELECT id FROM clients WHERE reseller_id = ? AND deleted = 0 AND status = 'locked_reseller'").all(child.id)) {
             try { clientsLib.unlockClient(c.id, SYSTEM_ACTOR); } catch {}
@@ -162,7 +171,7 @@ function runEnforcement() {
   // consumed its data quota is just as "expired" from the reseller/admin's point of view as
   // one whose date passed, and should show up the same way instead of silently staying
   // "active" with 100%+ usage and no explanation on the dashboard.
-  const activeClientsForQuota = db.prepare(`SELECT * FROM clients WHERE deleted = 0 AND status = 'active' AND quota_gb IS NOT NULL`).all();
+  const activeClientsForQuota = db.prepare(`SELECT * FROM clients WHERE deleted = 0 AND status = 'active' AND quota_gb > 0`).all();
   for (const c of activeClientsForQuota) {
     const usageGb = clientsLib.clientUsageGb(c);
     if (usageGb != null && usageGb >= c.quota_gb) {

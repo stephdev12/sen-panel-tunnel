@@ -51,7 +51,8 @@ function getResellerStats(reseller) {
   const consumedTotalGb = Math.max(0, consumedActiveGb + (reseller.consumed_quota_gb || 0) - (reseller.quota_reset_offset_gb || 0));
 
   // Quota réel restant (clients simples uniquement)
-  const remainingRealGb = reseller.data_quota_gb != null
+  // empty or 0 = unlimited (same rule as the enforcement)
+  const remainingRealGb = reseller.data_quota_gb != null && reseller.data_quota_gb > 0
     ? Math.max(0, reseller.data_quota_gb - consumedTotalGb)
     : null;
 
@@ -129,8 +130,8 @@ function assertCanCreateClient(reseller, { quotaGb, protocols, maxConnections, t
     assertConnectionsWithinLimit(reseller, maxConnections);
   }
 
-  // Si le revendeur a un quota illimité, aucune restriction de quota
-  if (reseller.data_quota_gb == null) {
+  // Si le revendeur a un quota illimité (vide ou 0), aucune restriction de quota
+  if (reseller.data_quota_gb == null || !(reseller.data_quota_gb > 0)) {
     return;
   }
 
