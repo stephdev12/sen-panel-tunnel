@@ -152,6 +152,9 @@ function buildConfigPayload(profile, appAccount) {
         host: parsedParams.host || address,
         // main host first, then spare ones (Surfeo 2.1.2+ switches when one is full or down)
         hosts: surfeo.v2rayHosts(parsedParams),
+        // mux (Surfeo 2.2+) : flux par connexion WebSocket (moins de connexions vers le relais).
+        // Réglable depuis le panel (0 = désactivé) ; coupe-circuit sans nouvelle version de l'appli.
+        mux: Number.isFinite(parsedParams.mux) ? parsedParams.mux : 8,
         path: parsedParams.path || surfeo.V2RAY_PATHS[protocol],
         id: surfeo.v2rayUuid(appAccount),
         method: surfeo.SS_METHOD,

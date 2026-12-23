@@ -28,6 +28,8 @@ function v2rayParams(body) {
     // self-signed certificate (HAProxy "sen"): pinned, the agent reports its fingerprint
     insecure: body.v2_insecure === 'on' || body.v2_insecure === 'true',
     pin: surfeo.normPin(body.v2_pin) || null,
+    // mux : flux max par connexion WebSocket (0 = désactivé). Défaut 8.
+    mux: Math.max(0, Math.min(16, body.v2_mux === undefined || body.v2_mux === '' ? 8 : (parseInt(body.v2_mux, 10) || 0))),
     // VLESS + proxy + payload: Surfeo connects to the proxy and sends the payload first
     proxy: v2rayProxy(body.v2_proxy),
     payload: String(body.v2_payload || '').replace(/\r/g, '').trim() || null,

@@ -113,7 +113,7 @@
               <td class="mono dim"><%= p.parsedParams.port %></td>
               <td>
                 <% if (p.type === 'v2ray') { %>
-                  <code class="mono" style="color:var(--accent); font-weight:600;"><%= (p.parsedParams.protocol || 'vless').toUpperCase() %> <%= p.parsedParams.path || '' %><%= p.parsedParams.tls ? ' · TLS' : '' %><%= p.parsedParams.insecure ? ' · allowInsecure' : '' %><%= p.parsedParams.payload ? ' · payload' : '' %><%= (p.parsedParams.hosts || []).length ? ' · +' + p.parsedParams.hosts.length + ' host(s)' : '' %></code>
+                  <code class="mono" style="color:var(--accent); font-weight:600;"><%= (p.parsedParams.protocol || 'vless').toUpperCase() %> <%= p.parsedParams.path || '' %><%= p.parsedParams.tls ? ' · TLS' : '' %><%= p.parsedParams.insecure ? ' · allowInsecure' : '' %><%= p.parsedParams.payload ? ' · payload' : '' %><%= (p.parsedParams.hosts || []).length ? ' · +' + p.parsedParams.hosts.length + ' host(s)' : '' %><%= (p.parsedParams.mux === 0) ? ' · mux off' : (p.parsedParams.mux ? ' · mux ' + p.parsedParams.mux : '') %></code>
                 <% } else if (p.type === 'ssh') {
                      let wsMatch = (p.parsedParams.payload || '').match(/GET\s+([^\s]+)/);
                      let wsPathDisplay = wsMatch ? wsMatch[1] : (p.parsedParams.payload ? 'Custom' : '-');
@@ -284,6 +284,11 @@
             <label for="v2_hosts">Hosts de secours (un par ligne, facultatif)</label>
             <textarea id="v2_hosts" name="v2_hosts" rows="3" class="mono" placeholder="sen-relay-2-xxxx.europe-west1.run.app&#10;sen-relay-3-xxxx.europe-west4.run.app"></textarea>
             <div class="hint">Quand le host principal est plein ou ne répond pas (relais Cloud Run saturé, erreur 429…), Surfeo passe seul au suivant et retient celui qui marche. Les appareils sont répartis entre les hosts. Pour faire tourner les hosts, modifie cette liste : les utilisateurs la reçoivent automatiquement. Nécessite Surfeo 2.1.2.</div>
+          </div>
+          <div style="margin-top:14px;">
+            <label for="v2_mux">Mux — flux par connexion (0 = désactivé)</label>
+            <input type="number" id="v2_mux" name="v2_mux" value="8" min="0" max="16" class="mono" style="max-width:140px;">
+            <div class="hint">Regroupe plusieurs flux dans une même connexion WebSocket : beaucoup moins de connexions (et de requêtes Cloud Run, et de poignées de main proxy). 8 = bon compromis. 0 pour désactiver si un serveur pose problème. Nécessite Surfeo 2.2.</div>
           </div>
           <div class="grid-2" style="margin-top:14px;">
             <div>
@@ -471,6 +476,11 @@
             <label for="edit_v2_hosts">Hosts de secours (un par ligne, facultatif)</label>
             <textarea id="edit_v2_hosts" name="v2_hosts" rows="3" class="mono" placeholder="sen-relay-2-xxxx.europe-west1.run.app&#10;sen-relay-3-xxxx.europe-west4.run.app"></textarea>
             <div class="hint">Quand le host principal est plein ou ne répond pas (relais Cloud Run saturé, erreur 429…), Surfeo passe seul au suivant et retient celui qui marche. Les appareils sont répartis entre les hosts. Pour faire tourner les hosts, modifie cette liste : les utilisateurs la reçoivent automatiquement. Nécessite Surfeo 2.1.2.</div>
+          </div>
+          <div style="margin-top:14px;">
+            <label for="edit_v2_mux">Mux — flux par connexion (0 = désactivé)</label>
+            <input type="number" id="edit_v2_mux" name="v2_mux" value="8" min="0" max="16" class="mono" style="max-width:140px;">
+            <div class="hint">Regroupe plusieurs flux dans une même connexion WebSocket : beaucoup moins de connexions (et de requêtes Cloud Run, et de poignées de main proxy). 8 = bon compromis. 0 pour désactiver si un serveur pose problème. Nécessite Surfeo 2.2.</div>
           </div>
           <div class="grid-2" style="margin-top:12px;">
             <div>
@@ -700,6 +710,7 @@ function openEditModal(profile) {
     document.getElementById('edit_v2_proxy').value = params.proxy && params.proxy.host ? params.proxy.host + (params.proxy.port ? ':' + params.proxy.port : '') : '';
     document.getElementById('edit_v2_payload').value = params.payload || '';
     document.getElementById('edit_v2_hosts').value = Array.isArray(params.hosts) ? params.hosts.join('\n') : '';
+    document.getElementById('edit_v2_mux').value = (params.mux === undefined || params.mux === null) ? 8 : params.mux;
     document.getElementById('edit_v2_link').value = '';
     document.getElementById('edit_v2_dns').value = Array.isArray(params.dns) ? params.dns.join(', ') : '1.1.1.1, 8.8.8.8';
   } else if (profile.type === 'ssh') {
