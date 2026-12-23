@@ -114,7 +114,37 @@ function assertProfileFits(profile, nodeId) {
   }
 }
 
+/**
+ * Deletes a Surfeo account completely. On a tunnel server its SSH / Xray user is removed by the
+ * server's agent at its next sync (no longer in /api/node/v1/state); legacy local accounts are
+ * removed here. The GB already used is banked on its reseller so the reseller quota stays right.
+ */
+function deleteAccount(acc) {
+  if (!acc) return;
+  if (acc.reseller_id) {
+    try {
+      const usedGb = system.appAccountUsageBytes(acc) / Math.pow(1024, 3);
+      if (usedGb > 0) {
+        db.prepare('UPDATE resellers SET surfeo_consumed_quota_gb = COALESCE(surfeo_consumed_quota_gb, 0) + ? WHERE id = ?')
+          .run(usedGb, acc.reseller_id);
+      }
+    } catch (e) { console.error('Surfeo quota', acc.username, e.message); }
+  }
+  local(acc, () => system.deleteSshUser(acc.username));
+  db.prepare('DELETE FROM activation_keys WHERE app_account_id = ?').run(acc.id);
+  db.prepare('DELETE FROM app_account_devices WHERE app_account_id = ?').run(acc.id);
+  db.prepare('DELETE FROM app_accounts WHERE id = ?').run(acc.id);
+}
+
+/** Hosts of a V2Ray profile: the main one first, then the spare ones (rotation when one is full). */
+function v2rayHosts(params) {
+  const main = String((params && (params.host || params.address)) || '').trim();
+  const extra = Array.isArray(params && params.hosts) ? params.hosts : [];
+  return [...new Set([main, ...extra].map((h) => String(h || '').trim()).filter(Boolean))];
+}
+
 module.exports = {
+  deleteAccount, v2rayHosts,
   isLocal, assertNameFree, local, nodeForProfile, PARALLEL, parallelFor, devicesOnline,
   V2RAY_PROTOCOLS, V2RAY_PATHS, SS_METHOD, isV2ray, v2rayUuid, v2rayNodeFor, assertProfileFits, normPin, v2rayPin
 };

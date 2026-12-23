@@ -113,7 +113,7 @@
               <td class="mono dim"><%= p.parsedParams.port %></td>
               <td>
                 <% if (p.type === 'v2ray') { %>
-                  <code class="mono" style="color:var(--accent); font-weight:600;"><%= (p.parsedParams.protocol || 'vless').toUpperCase() %> <%= p.parsedParams.path || '' %><%= p.parsedParams.tls ? ' · TLS' : '' %><%= p.parsedParams.insecure ? ' · auto-signé' : '' %></code>
+                  <code class="mono" style="color:var(--accent); font-weight:600;"><%= (p.parsedParams.protocol || 'vless').toUpperCase() %> <%= p.parsedParams.path || '' %><%= p.parsedParams.tls ? ' · TLS' : '' %><%= p.parsedParams.insecure ? ' · allowInsecure' : '' %><%= p.parsedParams.payload ? ' · payload' : '' %><%= (p.parsedParams.hosts || []).length ? ' · +' + p.parsedParams.hosts.length + ' host(s)' : '' %></code>
                 <% } else if (p.type === 'ssh') {
                      let wsMatch = (p.parsedParams.payload || '').match(/GET\s+([^\s]+)/);
                      let wsPathDisplay = wsMatch ? wsMatch[1] : (p.parsedParams.payload ? 'Custom' : '-');
@@ -145,8 +145,9 @@
                   </form>
 
                   <!-- Delete Profile Button -->
-                  <form method="POST" action="/admin/profiles/<%= p.id %>/delete" class="inline" onsubmit="return confirm('Supprimer ce profil ?');">
-                    <button type="submit" class="icon-btn action-danger" title="Supprimer">
+                  <form method="POST" action="/admin/profiles/<%= p.id %>/delete" class="inline" data-name="<%= p.name %>" data-users="<%= p.user_count || 0 %>" onsubmit="return confirmDeleteProfile(this);">
+                    <input type="hidden" name="with_users" value="<%= (p.user_count || 0) > 0 ? '1' : '0' %>">
+                    <button type="submit" class="icon-btn action-danger" title="<%= (p.user_count || 0) > 0 ? 'Supprimer le profil et ses ' + p.user_count + ' compte(s) Surfeo' : 'Supprimer' %>">
                       <i data-lucide="trash-2"></i>
                     </button>
                   </form>
@@ -278,6 +279,11 @@
               <label for="v2_sni">SNI TLS (vide = Host)</label>
               <input type="text" id="v2_sni" name="v2_sni" placeholder="domaine.com" class="mono">
             </div>
+          </div>
+          <div style="margin-top:14px;">
+            <label for="v2_hosts">Hosts de secours (un par ligne, facultatif)</label>
+            <textarea id="v2_hosts" name="v2_hosts" rows="3" class="mono" placeholder="sen-relay-2-xxxx.europe-west1.run.app&#10;sen-relay-3-xxxx.europe-west4.run.app"></textarea>
+            <div class="hint">Quand le host principal est plein ou ne répond pas (relais Cloud Run saturé, erreur 429…), Surfeo passe seul au suivant et retient celui qui marche. Les appareils sont répartis entre les hosts. Pour faire tourner les hosts, modifie cette liste : les utilisateurs la reçoivent automatiquement. Nécessite Surfeo 2.1.2.</div>
           </div>
           <div class="grid-2" style="margin-top:14px;">
             <div>
@@ -461,6 +467,11 @@
               <input type="text" id="edit_v2_sni" name="v2_sni" class="mono">
             </div>
           </div>
+          <div style="margin-top:12px;">
+            <label for="edit_v2_hosts">Hosts de secours (un par ligne, facultatif)</label>
+            <textarea id="edit_v2_hosts" name="v2_hosts" rows="3" class="mono" placeholder="sen-relay-2-xxxx.europe-west1.run.app&#10;sen-relay-3-xxxx.europe-west4.run.app"></textarea>
+            <div class="hint">Quand le host principal est plein ou ne répond pas (relais Cloud Run saturé, erreur 429…), Surfeo passe seul au suivant et retient celui qui marche. Les appareils sont répartis entre les hosts. Pour faire tourner les hosts, modifie cette liste : les utilisateurs la reçoivent automatiquement. Nécessite Surfeo 2.1.2.</div>
+          </div>
           <div class="grid-2" style="margin-top:12px;">
             <div>
               <label style="display:flex; align-items:center; gap:8px; margin-top:22px;"><input type="checkbox" id="edit_v2_tls" name="v2_tls" value="on" style="width:16px; height:16px;"> TLS</label>
@@ -599,6 +610,15 @@ function v2DefaultPath(prefix, protocol) {
   if (!input.value || known.indexOf(input.value) !== -1) input.value = V2_PATHS[protocol] || '/vless';
 }
 
+// Profile deletion: says how many Surfeo accounts go with it
+function confirmDeleteProfile(form) {
+  var name = form.dataset.name || '';
+  var users = parseInt(form.dataset.users || '0', 10);
+  if (!users) return confirm('Supprimer le profil « ' + name + ' » ?');
+  return confirm('Supprimer le profil « ' + name + ' » ET ses ' + users + ' compte(s) Surfeo ?\n\n'
+    + 'Les comptes, leurs clés d\'activation et leurs utilisateurs sur les serveurs seront supprimés. Action irréversible.');
+}
+
 // vless:// trojan:// vmess:// link -> V2Ray fields (prefix '' = create form, 'edit_' = modal)
 function v2ImportLink(prefix) {
   var el = function (id) { return document.getElementById(prefix + id); };
@@ -679,6 +699,7 @@ function openEditModal(profile) {
     document.getElementById('edit_v2_pin').value = params.pin || '';
     document.getElementById('edit_v2_proxy').value = params.proxy && params.proxy.host ? params.proxy.host + (params.proxy.port ? ':' + params.proxy.port : '') : '';
     document.getElementById('edit_v2_payload').value = params.payload || '';
+    document.getElementById('edit_v2_hosts').value = Array.isArray(params.hosts) ? params.hosts.join('\n') : '';
     document.getElementById('edit_v2_link').value = '';
     document.getElementById('edit_v2_dns').value = Array.isArray(params.dns) ? params.dns.join(', ') : '1.1.1.1, 8.8.8.8';
   } else if (profile.type === 'ssh') {

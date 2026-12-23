@@ -22,6 +22,8 @@ function v2rayParams(body) {
     tls,
     sni: String(body.v2_sni || '').trim() || null,
     host: String(body.v2_host || '').trim() || address,
+    // spare hosts (one per line): Surfeo switches to the next one when a host is full or down
+    hosts: [...new Set(String(body.v2_hosts || '').split(/[\s,;]+/).map((h) => h.trim().replace(/^https?:\/\//, '').replace(/\/.*$/, '')).filter(Boolean))],
     path,
     // self-signed certificate (HAProxy "sen"): pinned, the agent reports its fingerprint
     insecure: body.v2_insecure === 'on' || body.v2_insecure === 'true',
@@ -291,20 +293,28 @@ router.post('/:id/broadcast', (req, res) => {
   }
 });
 
-// Delete profile (blocked if in use)
+// Delete profile, and the Surfeo accounts using it when confirmed (with_users=1)
 router.post('/:id/delete', (req, res) => {
   const id = req.params.id;
   try {
-    const inUse = db.prepare('SELECT COUNT(*) as c FROM app_accounts WHERE profile_id = ?').get(id);
-    if (inUse.c > 0) {
-      throw new Error(`Ce profil est utilisé par ${inUse.c} compte(s) lié(s) à l'application. Suppression impossible.`);
+    const existing = db.prepare('SELECT id, name FROM connection_profiles WHERE id = ?').get(id);
+    if (!existing) throw new Error('Profil introuvable.');
+    const accounts = db.prepare('SELECT * FROM app_accounts WHERE profile_id = ?').all(id);
+    if (accounts.length && req.body.with_users !== '1') {
+      throw new Error(`Ce profil est utilisé par ${accounts.length} compte(s) Surfeo : confirmez la suppression des comptes avec le profil.`);
     }
 
-    const existing = db.prepare('SELECT name FROM connection_profiles WHERE id = ?').get(id);
-    db.prepare('DELETE FROM connection_profiles WHERE id = ?').run(id);
+    const surfeo = require('../lib/surfeo');
+    db.transaction(() => {
+      for (const acc of accounts) surfeo.deleteAccount(acc);
+      db.prepare('DELETE FROM connection_profiles WHERE id = ?').run(id);
+    })();
 
-    audit.log('admin', req.session.username, 'profile_delete', `Suppression du profil "${existing ? existing.name : id}"`);
-    res.redirect('/admin/profiles?success=' + encodeURIComponent('Profil supprimé.'));
+    const names = accounts.map((a) => a.username);
+    audit.log('admin', req.session.username, 'profile_delete',
+      `Suppression du profil "${existing.name}"` + (names.length ? ` et de ${names.length} compte(s) Surfeo : ${names.slice(0, 30).join(', ')}${names.length > 30 ? '…' : ''}` : ''));
+    res.redirect('/admin/profiles?success=' + encodeURIComponent(
+      names.length ? `Profil « ${existing.name} » et ses ${names.length} compte(s) Surfeo supprimés.` : `Profil « ${existing.name} » supprimé.`));
   } catch (e) {
     res.redirect('/admin/profiles?error=' + encodeURIComponent(e.message));
   }

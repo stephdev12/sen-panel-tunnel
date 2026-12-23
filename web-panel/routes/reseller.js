@@ -549,17 +549,8 @@ router.post('/surfeo/:id/delete', (req, res) => {
   const acc = db.prepare('SELECT * FROM app_accounts WHERE id = ? AND reseller_id = ?').get(id, reseller.id);
   if (!acc) return res.redirect('/reseller?error=Compte Surfeo introuvable');
 
-  // Bank consumed Surfeo GB before deleting so Surfeo quota accounting remains accurate
-  const usedGb = system.appAccountUsageBytes(acc) / Math.pow(1024, 3);
-  if (usedGb > 0) {
-    db.prepare('UPDATE resellers SET surfeo_consumed_quota_gb = COALESCE(surfeo_consumed_quota_gb, 0) + ? WHERE id = ?')
-      .run(usedGb, reseller.id);
-  }
-
-  require('../lib/surfeo').local(acc, () => system.deleteSshUser(acc.username)); // node: removed by its agent
-  db.prepare('DELETE FROM activation_keys WHERE app_account_id = ?').run(id);
-  db.prepare('DELETE FROM app_account_devices WHERE app_account_id = ?').run(id);
-  db.prepare('DELETE FROM app_accounts WHERE id = ?').run(id);
+  // quota banked on the reseller, SSH / Xray user removed (by the server's agent on a node)
+  require('../lib/surfeo').deleteAccount(acc);
   res.redirect('/reseller?success=' + encodeURIComponent(`Compte Surfeo ${acc.username} supprimé.`));
 });
 

@@ -330,10 +330,8 @@ router.post('/:id/delete', (req, res) => {
     const account = db.prepare('SELECT * FROM app_accounts WHERE id = ?').get(id);
     if (!account) throw new Error('Compte introuvable.');
 
-    // Delete system user
-    require('../lib/surfeo').local(account, () => system.deleteSshUser(account.username));
-
-    db.prepare('DELETE FROM app_accounts WHERE id = ?').run(id);
+    // SSH / Xray user, activation key, devices (quota banked on the reseller)
+    require('../lib/surfeo').deleteAccount(account);
 
     audit.log('admin', req.session.username, 'app_account_delete', `Suppression du compte app "${account.username}"`);
     res.redirect('/admin/app-accounts?success=' + encodeURIComponent(`Compte ${account.username} supprimé.`));

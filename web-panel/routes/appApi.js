@@ -150,6 +150,8 @@ function buildConfigPayload(profile, appAccount) {
         tls: Boolean(parsedParams.tls),
         sni: parsedParams.sni || null,
         host: parsedParams.host || address,
+        // main host first, then spare ones (Surfeo 2.1.2+ switches when one is full or down)
+        hosts: surfeo.v2rayHosts(parsedParams),
         path: parsedParams.path || surfeo.V2RAY_PATHS[protocol],
         id: surfeo.v2rayUuid(appAccount),
         method: surfeo.SS_METHOD,
