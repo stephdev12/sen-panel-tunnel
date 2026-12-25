@@ -77,6 +77,7 @@ router.get('/', (req, res) => {
     totalUsers,
     currentWsPath,
     relays: require('../lib/settings').v2rayRelays(),
+    relayOccupancy: require('../lib/relays').occupancy(),
     error: req.query.error,
     success: req.query.success
   });
@@ -85,9 +86,12 @@ router.get('/', (req, res) => {
 // Relais V2Ray partagés : une seule liste, ajoutée aux hosts de secours de TOUS les profils V2Ray.
 router.post('/relays', (req, res) => {
   try {
-    const list = require('../lib/settings').setV2rayRelays(req.body.relays || '');
-    audit.log('admin', req.session.username, 'v2ray_relays', `Relais V2Ray partagés mis à jour (${list.length})`);
-    res.redirect('/admin/profiles?success=' + encodeURIComponent(`Relais partagés enregistrés (${list.length}). Tous les comptes V2Ray les reçoivent automatiquement.`));
+    const settings = require('../lib/settings');
+    const list = settings.setV2rayRelays(req.body.relays || '');
+    const cap = settings.setV2rayRelayCapacity(req.body.relay_capacity);
+    audit.log('admin', req.session.username, 'v2ray_relays', `Relais V2Ray partagés mis à jour (${list.length}, limite ${cap || 'aucune'} appareils/relais)`);
+    const capMsg = cap > 0 ? ` Limite : ${cap} appareils par relais (répartition stricte).` : ' Pas de limite par relais (rotation).';
+    res.redirect('/admin/profiles?success=' + encodeURIComponent(`Relais partagés enregistrés (${list.length}).${capMsg} Les comptes V2Ray les reçoivent automatiquement.`));
   } catch (e) {
     res.redirect('/admin/profiles?error=' + encodeURIComponent(e.message));
   }

@@ -119,7 +119,7 @@ function buildSubscriptionInfo(appAccount) {
 /**
  * Helper to build config payload for the app safely.
  */
-function buildConfigPayload(profile, appAccount) {
+function buildConfigPayload(profile, appAccount, assignedRelay) {
   let userEntry = {};
   if (!appAccount.node_id) try {
     const usersDb = system.readUsersDb();
@@ -149,10 +149,13 @@ function buildConfigPayload(profile, appAccount) {
         port: parseInt(parsedParams.port, 10) || 443,
         tls: Boolean(parsedParams.tls),
         sni: parsedParams.sni || null,
-        host: parsedParams.host || address,
-        // host principal du profil, puis ses hosts de secours, puis les relais PARTAGÉS (un seul
-        // endroit pour tous les profils). Surfeo 2.1.2+ passe au suivant quand un host est plein/down.
-        hosts: [...new Set([...surfeo.v2rayHosts(parsedParams), ...require('../lib/settings').v2rayRelays()])],
+        // Répartition stricte (panel) : si l'appareil est assigné à un relais précis, on n'envoie
+        // QUE celui-là (pas de rotation) pour tenir la limite d'appareils par relais. Sinon :
+        // host principal du profil + hosts de secours + relais PARTAGÉS (rotation classique).
+        host: assignedRelay || parsedParams.host || address,
+        hosts: assignedRelay
+          ? [assignedRelay]
+          : [...new Set([...surfeo.v2rayHosts(parsedParams), ...require('../lib/settings').v2rayRelays()])],
         // mux (Surfeo 2.2+) : flux par connexion WebSocket (moins de connexions vers le relais).
         // Réglable depuis le panel (0 = désactivé) ; coupe-circuit sans nouvelle version de l'appli.
         mux: Number.isFinite(parsedParams.mux) ? parsedParams.mux : 8,
@@ -355,6 +358,9 @@ router.post('/activate', express.json(), (req, res) => {
       'SELECT * FROM app_account_devices WHERE app_account_id = ? AND device_id = ?'
     ).get(appAccount.id, cleanDeviceId);
 
+    const relaysLib = require('../lib/relays');
+    let assignedRelay = null;
+
     if (!existingDevice) {
       // Check current device count
       const deviceCount = db.prepare(
@@ -368,11 +374,22 @@ router.post('/activate', express.json(), (req, res) => {
         });
       }
 
-      // Register new device
+      // Répartition par relais : refuser un NOUVEL appareil si tous les relais sont pleins
+      // (8 appareils/relais par défaut). host = null quand la limite n'est pas activée (rotation).
+      const pick = relaysLib.relayForDevice({ relay_host: null }, { isNew: true });
+      if (pick.full) {
+        return res.status(503).json({
+          error: 'relays_full',
+          message: 'Réseau saturé : tous les relais sont pleins. Réessayez plus tard ou contactez votre revendeur.'
+        });
+      }
+      assignedRelay = pick.host || null;
+
+      // Register new device (avec son relais assigné)
       db.prepare(`
-        INSERT INTO app_account_devices (app_account_id, device_id, device_platform, app_version, activated_at, last_active_at)
-        VALUES (?, ?, ?, ?, datetime('now'), datetime('now'))
-      `).run(appAccount.id, cleanDeviceId, devPlatform, appVersion || '1.0.0');
+        INSERT INTO app_account_devices (app_account_id, device_id, device_platform, app_version, relay_host, activated_at, last_active_at)
+        VALUES (?, ?, ?, ?, ?, datetime('now'), datetime('now'))
+      `).run(appAccount.id, cleanDeviceId, devPlatform, appVersion || '1.0.0', assignedRelay);
     } else {
       // Existing device: update timestamps and platform
       db.prepare(`
@@ -380,6 +397,10 @@ router.post('/activate', express.json(), (req, res) => {
         SET last_active_at = datetime('now'), app_version = ?, device_platform = ?
         WHERE id = ?
       `).run(appVersion || '1.0.0', devPlatform, existingDevice.id);
+      // Garde son relais, ou en réattribue un si le sien a été retiré du pool (jamais sans relais)
+      assignedRelay = relaysLib.relayForDevice(
+        db.prepare('SELECT * FROM app_account_devices WHERE id = ?').get(existingDevice.id)
+      ).host || null;
     }
 
     // Update account state and keys
@@ -410,7 +431,7 @@ router.post('/activate', express.json(), (req, res) => {
     }
 
     const subscription = buildSubscriptionInfo(appAccount);
-    const configObj = buildConfigPayload(profile, appAccount);
+    const configObj = buildConfigPayload(profile, appAccount, assignedRelay);
 
     const responsePayload = {
       subscription,
@@ -473,6 +494,7 @@ function requireDeviceAuth(req, res, next) {
     }
 
     req.appAccount = appAccount;
+    req.deviceRecord = deviceRecord || null;
     next();
   } catch (err) {
     console.error('[AppApi] requireDeviceAuth error:', err);
@@ -538,7 +560,8 @@ router.get('/config', requireDeviceAuth, (req, res) => {
       return res.status(304).end();
     }
 
-    const configObj = buildConfigPayload(profile, appAccount);
+    const relay = require('../lib/relays').relayForDevice(req.deviceRecord || null);
+    const configObj = buildConfigPayload(profile, appAccount, relay.host || null);
     const jsonStr = JSON.stringify(configObj);
     try {
       res.setHeader('X-Server-Signature', signResponse(jsonStr));

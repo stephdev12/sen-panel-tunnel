@@ -54,11 +54,30 @@
       <form method="POST" action="/admin/profiles/relays">
         <label for="relays">Un host de relais par ligne</label>
         <textarea id="relays" name="relays" rows="5" class="mono" placeholder="sen-relay-636569577045.europe-west1.run.app&#10;sen-relay-2-xxxx.europe-west4.run.app&#10;sen-relay-3-xxxx.us-central1.run.app"><%= (relays || []).join('\n') %></textarea>
+        <div style="margin-top:14px;">
+          <label for="relay_capacity">Appareils max par relais (0 = pas de limite)</label>
+          <input type="number" id="relay_capacity" name="relay_capacity" min="0" max="1000" value="<%= (relayOccupancy && relayOccupancy.capacity) || 0 %>" class="mono" style="max-width:160px;">
+          <div class="hint">Avec une limite (ex. 8), chaque appareil est assigné à <b>un</b> relais et le panel plafonne à ce nombre d'appareils par relais, tous comptes confondus. Quand tous les relais sont pleins, un nouvel appareil est refusé (« réseau saturé ») : ajoute un relais pour augmenter la capacité. 0 = pas de limite (rotation entre tous les relais). Capacité totale = nombre de relais × cette valeur.</div>
+        </div>
         <div style="display:flex; align-items:center; gap:12px; margin-top:12px;">
-          <button type="submit" class="btn btn-primary"><i data-lucide="save" style="width:14px;height:14px;"></i> Enregistrer les relais partagés</button>
-          <span class="dim" style="font-size:12px;"><%= (relays || []).length %> relais actuellement partagé(s)</span>
+          <button type="submit" class="btn btn-primary"><i data-lucide="save" style="width:14px;height:14px;"></i> Enregistrer</button>
+          <span class="dim" style="font-size:12px;"><%= (relays || []).length %> relais partagé(s)<% if (relayOccupancy && relayOccupancy.capacity > 0) { %> · <%= relayOccupancy.totalDevices %> / <%= relayOccupancy.relays.length * relayOccupancy.capacity %> appareils<% } %></span>
         </div>
       </form>
+      <% if (relayOccupancy && relayOccupancy.capacity > 0 && relayOccupancy.relays.length) { %>
+      <div style="margin-top:14px;">
+        <div class="dim" style="font-size:12px; margin-bottom:6px;">Occupation par relais :</div>
+        <div style="display:flex; flex-direction:column; gap:6px;">
+          <% relayOccupancy.relays.forEach((r) => { const pc = Math.min(100, Math.round(r.used / r.capacity * 100)); %>
+          <div style="display:flex; align-items:center; gap:10px;">
+            <code class="mono" style="font-size:12px; flex:0 0 auto; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; max-width:55%;"><%= r.host %></code>
+            <div style="flex:1; height:8px; background:var(--surface-alt); border-radius:6px; overflow:hidden;"><span style="display:block; height:100%; width:<%= pc %>%; background:<%= r.used >= r.capacity ? 'var(--danger,#e5484d)' : 'var(--accent)' %>;"></span></div>
+            <span class="mono dim" style="font-size:12px; flex:0 0 auto;"><%= r.used %>/<%= r.capacity %></span>
+          </div>
+          <% }) %>
+        </div>
+      </div>
+      <% } %>
     </div>
 
     <!-- Quick Broadcast Panel -->

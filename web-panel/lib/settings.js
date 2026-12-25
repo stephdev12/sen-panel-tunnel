@@ -28,4 +28,15 @@ function setV2rayRelays(text) {
   return list;
 }
 
-module.exports = { get, set, cleanHost, v2rayRelays, setV2rayRelays };
+/** Appareils max par relais V2Ray (0 = pas de limite : rotation simple). */
+function v2rayRelayCapacity() {
+  const n = parseInt(get('v2ray_relay_capacity', '0'), 10);
+  return Number.isFinite(n) && n > 0 ? n : 0;
+}
+function setV2rayRelayCapacity(n) {
+  const v = Math.max(0, Math.min(1000, parseInt(n, 10) || 0));
+  set('v2ray_relay_capacity', String(v));
+  return v;
+}
+
+module.exports = { get, set, cleanHost, v2rayRelays, setV2rayRelays, v2rayRelayCapacity, setV2rayRelayCapacity };
