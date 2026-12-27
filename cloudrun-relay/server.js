@@ -9,14 +9,18 @@
 // Variables :
 //   PORT          fourni par Cloud Run (8080 par défaut)
 //   ROUTES        JSON { "/chemin": { "target": "wss://serveur/vless", "pin": "AA:BB:..." } }
+//   ROUTES_FILE   fichier JSON au même format (prioritaire sur ROUTES) - utilisé sur un VPS
+//   HOST          adresse d'écoute (défaut 0.0.0.0 ; 127.0.0.1 sur un VPS derrière HAProxy)
 //   WORKERS       processus Node (défaut 1 ; mettre le nombre de vCPU Cloud Run)
 //   LOG_LEVEL     "info" (défaut) ou "debug" (une ligne par connexion)
 import http from "node:http";
 import net from "node:net";
 import tls from "node:tls";
 import cluster from "node:cluster";
+import fs from "node:fs";
 
 const PORT = Number(process.env.PORT) || 8080;
+const HOST = process.env.HOST || "0.0.0.0";
 const WORKERS = Math.max(1, Number(process.env.WORKERS) || 1);
 const DEBUG = process.env.LOG_LEVEL === "debug";
 const HANDSHAKE_TIMEOUT = 10_000;
@@ -35,7 +39,11 @@ const DEFAULT_ROUTES = {
 
 function loadRoutes() {
   let raw = DEFAULT_ROUTES;
-  if (process.env.ROUTES) {
+  if (process.env.ROUTES_FILE) {
+    try { raw = JSON.parse(fs.readFileSync(process.env.ROUTES_FILE, "utf8")); } catch (e) {
+      console.error(`ROUTES_FILE illisible (${e.message}) : routes par défaut utilisées`);
+    }
+  } else if (process.env.ROUTES) {
     try { raw = JSON.parse(process.env.ROUTES); } catch (e) {
       console.error(`ROUTES illisible (${e.message}) : routes par défaut utilisées`);
     }
@@ -65,7 +73,7 @@ function routeFor(url) {
 }
 
 function logRoutes(workers) {
-  console.log(`sen-relay : port ${PORT} | ${workers} processus`);
+  console.log(`sen-relay : ${HOST}:${PORT} | ${workers} processus`);
   for (const r of routes) console.log(`  ${r.path} -> ${r.target}${r.pin ? " (certificat épinglé)" : ""}`);
 }
 
@@ -198,7 +206,7 @@ function startWorker() {
 
   server.on("clientError", (err, socket) => { socket.destroy(); });
 
-  server.listen(PORT, () => { if (!cluster.isWorker) logRoutes(1); });
+  server.listen(PORT, HOST, () => { if (!cluster.isWorker) logRoutes(1); });
 
   // Cloud Run envoie SIGTERM avant d'arrêter l'instance : plus de nouvelles connexions
   process.on("SIGTERM", () => {
