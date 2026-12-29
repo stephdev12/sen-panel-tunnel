@@ -22,9 +22,15 @@ function v2rayRelays() {
     return Array.isArray(a) ? a.map(cleanHost).filter(Boolean) : [];
   } catch { return []; }
 }
+/** Révision des relais : +1 à chaque changement (global ou revendeur), ajoutée à la version de
+ *  config envoyée à l'appli pour qu'elle recharge sa config. */
+function relaysRev() { return parseInt(get('relays_rev', '0'), 10) || 0; }
+function bumpRelaysRev() { const n = relaysRev() + 1; set('relays_rev', String(n)); return n; }
+
 function setV2rayRelays(text) {
   const list = [...new Set(String(text || '').split(/[\s,;]+/).map(cleanHost).filter(Boolean))];
   set('v2ray_relays', JSON.stringify(list));
+  bumpRelaysRev();
   return list;
 }
 
@@ -36,7 +42,8 @@ function v2rayRelayCapacity() {
 function setV2rayRelayCapacity(n) {
   const v = Math.max(0, Math.min(1000, parseInt(n, 10) || 0));
   set('v2ray_relay_capacity', String(v));
+  bumpRelaysRev();
   return v;
 }
 
-module.exports = { get, set, cleanHost, v2rayRelays, setV2rayRelays, v2rayRelayCapacity, setV2rayRelayCapacity };
+module.exports = { get, set, cleanHost, v2rayRelays, setV2rayRelays, v2rayRelayCapacity, setV2rayRelayCapacity, relaysRev, bumpRelaysRev };

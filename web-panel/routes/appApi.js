@@ -15,7 +15,10 @@ const router = express.Router();
 // CONFIG_SCHEMA makes every installed app download its config again (e.g. when a new
 // field such as ssh.parallel is added), without touching the profiles.
 const CONFIG_SCHEMA = 100;
-function cfgVersion(profile) { return (parseInt(profile && profile.version, 10) || 1) + CONFIG_SCHEMA; }
+// + révision des relais : ajouter/retirer un host (admin ou revendeur) fait recharger la config.
+function cfgVersion(profile) {
+  return (parseInt(profile && profile.version, 10) || 1) + CONFIG_SCHEMA + require('../lib/settings').relaysRev();
+}
 
 // Rate limiting state for activation attempts (IP and DeviceId -> { count, resetAt })
 const rateLimitMap = new Map();
@@ -360,6 +363,12 @@ router.post('/activate', express.json(), (req, res) => {
 
     const relaysLib = require('../lib/relays');
     let assignedRelay = null;
+    // Les hosts ne concernent que les profils V2Ray (un appareil SSH n'occupe aucune place)
+    const relayOn = (() => {
+      const p = appAccount.profile_id ? db.prepare('SELECT type FROM connection_profiles WHERE id = ?').get(appAccount.profile_id)
+        : db.prepare('SELECT type FROM connection_profiles WHERE is_active = 1 ORDER BY id ASC LIMIT 1').get();
+      return !!(p && p.type === 'v2ray');
+    })();
 
     if (!existingDevice) {
       // Check current device count
@@ -374,16 +383,20 @@ router.post('/activate', express.json(), (req, res) => {
         });
       }
 
-      // Répartition par relais : refuser un NOUVEL appareil si tous les relais sont pleins
-      // (8 appareils/relais par défaut). host = null quand la limite n'est pas activée (rotation).
-      const pick = relaysLib.relayForDevice({ relay_host: null }, { isNew: true });
-      if (pick.full) {
-        return res.status(503).json({
-          error: 'relays_full',
-          message: 'Réseau saturé : tous les relais sont pleins. Réessayez plus tard ou contactez votre revendeur.'
-        });
+      // Répartition par host (V2Ray seulement) : hosts du revendeur s'il en a, sinon relais
+      // partagés. Refuser un NOUVEL appareil si tous les hosts sont pleins.
+      if (relayOn) {
+        const pick = relaysLib.relayForDevice({ relay_host: null }, { isNew: true, resellerId: appAccount.reseller_id });
+        if (pick.full) {
+          return res.status(503).json({
+            error: 'relays_full',
+            message: pick.own
+              ? 'Tous les hosts de votre revendeur sont pleins. Contactez-le pour qu\'il ajoute un host.'
+              : 'Réseau saturé : tous les relais sont pleins. Réessayez plus tard ou contactez votre revendeur.'
+          });
+        }
+        assignedRelay = pick.host || null;
       }
-      assignedRelay = pick.host || null;
 
       // Register new device (avec son relais assigné)
       db.prepare(`
@@ -397,10 +410,13 @@ router.post('/activate', express.json(), (req, res) => {
         SET last_active_at = datetime('now'), app_version = ?, device_platform = ?
         WHERE id = ?
       `).run(appVersion || '1.0.0', devPlatform, existingDevice.id);
-      // Garde son relais, ou en réattribue un si le sien a été retiré du pool (jamais sans relais)
-      assignedRelay = relaysLib.relayForDevice(
-        db.prepare('SELECT * FROM app_account_devices WHERE id = ?').get(existingDevice.id)
-      ).host || null;
+      // Garde son host, ou en réattribue un si le sien a été retiré (jamais sans host)
+      if (relayOn) {
+        assignedRelay = relaysLib.relayForDevice(
+          db.prepare('SELECT * FROM app_account_devices WHERE id = ?').get(existingDevice.id),
+          { resellerId: appAccount.reseller_id }
+        ).host || null;
+      }
     }
 
     // Update account state and keys
@@ -560,7 +576,9 @@ router.get('/config', requireDeviceAuth, (req, res) => {
       return res.status(304).end();
     }
 
-    const relay = require('../lib/relays').relayForDevice(req.deviceRecord || null);
+    const relay = profile.type === 'v2ray'
+      ? require('../lib/relays').relayForDevice(req.deviceRecord || null, { resellerId: appAccount.reseller_id })
+      : { host: null };
     const configObj = buildConfigPayload(profile, appAccount, relay.host || null);
     const jsonStr = JSON.stringify(configObj);
     try {

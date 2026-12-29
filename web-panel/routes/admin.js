@@ -222,6 +222,7 @@ router.get('/resellers/:id', (req, res) => {
   const autoSheetId = req.session.sheetClientId || null;
   req.session.sheetClientId = null;
   res.render('admin/reseller_detail', {
+    resellerRelays: require('../lib/relays').resellerOccupancy(reseller.id),
     reseller, stats, clients: clientsWithUsage, deletedClients, activity, protocols: config.PROTOCOLS,
     resellerTypes: typesLib.namesForReseller(reseller), serverTypes: typesLib.serversForReseller(reseller),
     resellerServer: typesLib.resellerServerTypes(reseller), nodes: require('../lib/nodes').listWithStats(),

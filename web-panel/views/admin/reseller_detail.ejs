@@ -56,6 +56,18 @@
           <form method="POST" action="/admin/resellers/<%= reseller.id %>/reset-surfeo-quota" data-confirm="Remettre à zéro le compteur Surfeo de ce revendeur ?"><button class="adm-link" type="submit">Remettre à zéro</button></form>
         </div>
       </div>
+      <% if (typeof resellerRelays !== 'undefined' && resellerRelays.relays.length) { %>
+      <div style="margin-top:14px;">
+        <span class="dim" style="font-size:12px;">Hosts V2Ray du revendeur · <%= resellerRelays.used %> / <%= resellerRelays.capacity %> appareils</span>
+        <% resellerRelays.relays.forEach((r) => { const pc = Math.min(100, Math.round(r.used / r.capacity * 100)); %>
+        <div style="display:flex; align-items:center; gap:10px; margin-top:6px;">
+          <code class="mono" style="font-size:12px; flex:0 1 auto; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; max-width:55%;"><%= r.host %></code>
+          <div class="rs-bar <%= lvl(pc) %>" style="flex:1; margin:0;"><span style="width:<%= pc %>%"></span></div>
+          <span class="mono dim" style="font-size:12px;"><%= r.used %>/<%= r.capacity %></span>
+        </div>
+        <% }) %>
+      </div>
+      <% } %>
     </section>
 
     <div class="tabs" data-tabs="detail" role="tablist">

@@ -143,6 +143,44 @@ Installez l'application Surfeo, puis collez cette clé à l'écran d'activation.
         <label class="rs-search"><i data-lucide="search"></i><input type="search" placeholder="Rechercher un nom" data-search-for="surfeo-list" aria-label="Rechercher"></label>
         <% if (surfeo.length < maxSurfeo && reseller.status === 'active') { %><button class="rs-btn" type="button" data-open="dlg-surfeo-new" aria-label="Nouvelle clé Surfeo"><i data-lucide="plus"></i></button><% } %>
       </div>
+
+      <!-- Hosts V2Ray du revendeur : ses propres relais, max <%= maxPerHost %> appareils par host -->
+      <details class="rs-card" style="margin-bottom:12px;"<%= myRelays.relays.length ? '' : ' open' %>>
+        <summary style="cursor:pointer; font-weight:600; display:flex; justify-content:space-between; gap:8px;">
+          <span><i data-lucide="network" style="width:16px;height:16px;vertical-align:-3px;"></i> Mes hosts V2Ray</span>
+          <small style="font-weight:400;"><%= myRelays.relays.length ? myRelays.used + ' / ' + myRelays.capacity + ' appareils' : 'aucun' %></small>
+        </summary>
+        <p style="font-size:12.5px; opacity:.8; margin:10px 0;">
+          Vos clients V2Ray sont répartis sur vos hosts : chaque host accepte au plus le nombre d'appareils que vous fixez (<%= maxPerHost %> maximum).
+          Quand tous vos hosts sont pleins, un nouvel appareil est refusé : ajoutez un host.
+          Sans host, vos clients utilisent les relais de l'administrateur.
+        </p>
+        <% myRelays.relays.forEach((r) => { const pc = Math.min(100, Math.round(r.used / r.capacity * 100)); %>
+        <div style="padding:8px 0; border-top:1px solid rgba(127,127,127,.18);">
+          <div class="rs-row"><span class="k" style="word-break:break-all;"><%= r.host %></span><span class="v"><%= r.used %> <small>/ <%= r.capacity %></small></span></div>
+          <div class="rs-bar <%= lvl(pc) %>"><span style="width:<%= pc %>%"></span></div>
+          <div style="display:flex; gap:8px; margin-top:8px; align-items:center;">
+            <form method="POST" action="/reseller/relays/<%= r.id %>/capacity" style="display:flex; gap:6px; align-items:center; flex:1;">
+              <input type="number" name="capacity" min="1" max="<%= maxPerHost %>" value="<%= r.capacity %>" style="width:70px;" aria-label="Appareils max">
+              <button class="rs-btn ghost sm" type="submit">OK</button>
+            </form>
+            <form method="POST" action="/reseller/relays/<%= r.id %>/delete" data-confirm="Supprimer le host <%= r.host %> ? Ses appareils passeront sur vos autres hosts.">
+              <button class="rs-btn red sm" type="submit" aria-label="Supprimer"><i data-lucide="trash-2"></i></button>
+            </form>
+          </div>
+        </div>
+        <% }) %>
+        <% if (reseller.status === 'active') { %>
+        <form method="POST" action="/reseller/relays" style="border-top:1px solid rgba(127,127,127,.18); padding-top:10px;">
+          <div class="form-grid two">
+            <div class="field"><label>Host</label><input type="text" name="host" required placeholder="d1234abcd.cloudfront.net" autocomplete="off" autocapitalize="off" spellcheck="false"></div>
+            <div class="field"><label>Appareils max</label><input type="number" name="capacity" min="1" max="<%= maxPerHost %>" value="<%= maxPerHost %>" required></div>
+          </div>
+          <button class="rs-btn block" type="submit" style="margin-top:10px;"><i data-lucide="plus"></i> Ajouter le host</button>
+        </form>
+        <% } %>
+      </details>
+
       <% if (!surfeo.length) { %>
         <div class="rs-empty"><i data-lucide="smartphone"></i><div>Aucun compte Surfeo.</div></div>
       <% } else { %>

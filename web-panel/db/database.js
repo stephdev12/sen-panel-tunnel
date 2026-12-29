@@ -383,5 +383,14 @@ try { db.exec("ALTER TABLE resellers ADD COLUMN allowed_types TEXT NOT NULL DEFA
 try { db.exec('CREATE INDEX IF NOT EXISTS idx_clients_node ON clients(node_id)'); } catch {}
 
 try { db.exec('ALTER TABLE app_account_devices ADD COLUMN relay_host TEXT'); } catch {}
+// Hosts V2Ray d'un revendeur : ses propres relais, chacun limité à "capacity" appareils (max 8)
+db.exec(`CREATE TABLE IF NOT EXISTS reseller_relays (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  reseller_id INTEGER NOT NULL REFERENCES resellers(id) ON DELETE CASCADE,
+  host TEXT NOT NULL,
+  capacity INTEGER NOT NULL DEFAULT 8,
+  created_at TEXT DEFAULT (datetime('now')),
+  UNIQUE (reseller_id, host)
+)`);
 
 module.exports = db;

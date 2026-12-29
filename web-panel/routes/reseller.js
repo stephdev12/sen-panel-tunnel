@@ -245,6 +245,8 @@ router.get('/', (req, res) => {
 
   res.render('reseller/home', {
     reseller, stats, accounts, surfeo, maxSurfeo, expiringSoon,
+    myRelays: require('../lib/relays').resellerOccupancy(reseller.id),
+    maxPerHost: require('../lib/relays').MAX_PER_HOST,
     server: typesLib.resellerServerTypes(reseller),
     profiles: profilesForNode(reseller.node_id),
     accountEnd: fmtDate(reseller.expiry_date),
@@ -542,6 +544,43 @@ router.post('/surfeo/:id/regenerate-key', (req, res) => {
     serverCode: actKey.serverCode
   };
   res.redirect('/reseller?success=' + encodeURIComponent('Nouvelle clé Surfeo générée avec succès.'));
+});
+
+// ---- Hosts V2Ray du revendeur : ses propres relais, max 8 appareils par host
+router.post('/relays', (req, res) => {
+  const reseller = loadSelf(req);
+  if (!reseller) return res.redirect('/login');
+  try {
+    if (reseller.status !== 'active') throw new Error('Votre compte est verrouillé : modification impossible.');
+    const r = require('../lib/relays').saveResellerRelay(reseller.id, req.body.host, req.body.capacity);
+    audit.log('reseller', reseller.username, 'reseller_relay_save', `Host V2Ray ${r.updated ? 'modifié' : 'ajouté'} : ${r.host} (${r.capacity} appareils max)`, reseller.id);
+    res.redirect('/reseller?success=' + encodeURIComponent(`Host ${r.host} ${r.updated ? 'mis à jour' : 'ajouté'} (${r.capacity} appareils max). Vos clients V2Ray le reçoivent à leur prochaine synchronisation.`));
+  } catch (e) {
+    res.redirect('/reseller?error=' + encodeURIComponent(e.message));
+  }
+});
+
+router.post('/relays/:id/capacity', (req, res) => {
+  const reseller = loadSelf(req);
+  if (!reseller) return res.redirect('/login');
+  try {
+    const cap = require('../lib/relays').updateResellerRelayCapacity(reseller.id, parseInt(req.params.id, 10), req.body.capacity);
+    res.redirect('/reseller?success=' + encodeURIComponent(`Capacité mise à jour : ${cap} appareils max sur ce host.`));
+  } catch (e) {
+    res.redirect('/reseller?error=' + encodeURIComponent(e.message));
+  }
+});
+
+router.post('/relays/:id/delete', (req, res) => {
+  const reseller = loadSelf(req);
+  if (!reseller) return res.redirect('/login');
+  try {
+    const host = require('../lib/relays').deleteResellerRelay(reseller.id, parseInt(req.params.id, 10));
+    audit.log('reseller', reseller.username, 'reseller_relay_delete', `Host V2Ray supprimé : ${host}`, reseller.id);
+    res.redirect('/reseller?success=' + encodeURIComponent(`Host ${host} supprimé. Ses appareils passent sur vos autres hosts.`));
+  } catch (e) {
+    res.redirect('/reseller?error=' + encodeURIComponent(e.message));
+  }
 });
 
 // Modifier un compte Surfeo sans le recréer : quota, expiration, nombre d'appareils.
