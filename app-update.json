@@ -1,8 +1,8 @@
 {
-  "versionCode": 18,
-  "versionName": "2.2.0",
-  "title": "Surfeo v2.2.0 disponible !",
-  "changelog": "• Nouveau mode V2Ray (VLESS, VMess, Trojan, Shadowsocks) en plus du SSH\n• Connexion plus rapide et plus stable : moins de coupures, meilleur débit\n• Bascule automatique vers un autre serveur quand le premier est saturé\n• Compatible avec les relais et les configurations proxy + payload",
+  "versionCode": 19,
+  "versionName": "2.3.0",
+  "title": "Surfeo v2.3.0 disponible !",
+  "changelog": "• Plus besoin de clé : entrez le numéro WhatsApp de votre revendeur, il vous livre votre forfait directement dans l'appli\n• Bouton « Actualiser » : votre forfait et vos réglages se mettent à jour tout de suite\n• Code personnel : retrouvez votre forfait sur un nouveau téléphone\n• Contactez votre revendeur sur WhatsApp depuis l'appli pour renouveler",
   "downloadUrl": "https://github.com/stephdev12/sen-panel-tunnel/releases/download/surfeo-latest/Surfeo.apk",
   "forceUpdate": false
 }
