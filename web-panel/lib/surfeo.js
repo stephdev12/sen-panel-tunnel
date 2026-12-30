@@ -32,8 +32,9 @@ function assertNameFree(username, nodeId) {
     if (system.sshUserExistsOnSystem(username)) throw new Error(`L'utilisateur système "${username}" existe déjà.`);
     return;
   }
-  const taken = db.prepare('SELECT 1 FROM clients WHERE node_id = ? AND identifier = ? AND deleted = 0').get(nodeId, username)
-    || db.prepare('SELECT 1 FROM app_accounts WHERE node_id = ? AND username = ?').get(nodeId, username);
+  // casse ignorée : pour Xray « Aicha » et « aicha » sont le même utilisateur (il refuserait de démarrer)
+  const taken = db.prepare('SELECT 1 FROM clients WHERE node_id = ? AND identifier = ? COLLATE NOCASE AND deleted = 0').get(nodeId, username)
+    || db.prepare('SELECT 1 FROM app_accounts WHERE node_id = ? AND username = ? COLLATE NOCASE').get(nodeId, username);
   if (taken) throw new Error(`Le nom "${username}" est déjà utilisé sur ce serveur.`);
   const node = db.prepare('SELECT is_local FROM nodes WHERE id = ?').get(nodeId);
   if (node && node.is_local && system.sshUserExistsOnSystem(username)) {

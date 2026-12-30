@@ -28,8 +28,9 @@ function firstNonEmpty(v) {
 }
 
 function assertIdentifierFree(identifier) {
-  const taken = db.prepare('SELECT 1 FROM clients WHERE identifier = ? AND deleted = 0').get(identifier)
-    || db.prepare('SELECT 1 FROM app_accounts WHERE username = ?').get(identifier);
+  // casse ignorée : pour Xray « Aicha » et « aicha » sont le même utilisateur
+  const taken = db.prepare('SELECT 1 FROM clients WHERE identifier = ? COLLATE NOCASE AND deleted = 0').get(identifier)
+    || db.prepare('SELECT 1 FROM app_accounts WHERE username = ? COLLATE NOCASE').get(identifier);
   if (taken) throw new Error(`L'identifiant "${identifier}" est déjà utilisé.`);
 }
 

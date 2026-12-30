@@ -380,7 +380,14 @@ def apply_xray(state, accounts):
         managed[u] = 'xray'
     for u in [x for x, k in managed.items() if k == 'xray' and x not in wanted_all]:
         managed.pop(u, None)
-    users = sorted((a['user'], a['secret']) for a in accounts if a['active'])
+    # Xray refuse de démarrer si deux utilisateurs ont le même nom (casse ignorée) : on garde le premier
+    users, seen = [], set()
+    for u, x in sorted((a['user'], a['secret']) for a in accounts if a['active']):
+        if u.lower() in seen:
+            log(f'Xray : nom en double ignoré ({u}), renommez ce compte dans le panel')
+            continue
+        seen.add(u.lower())
+        users.append((u, x))
     applied = applied_xray_users()
     text = json.dumps(xray_config(users, s), indent=2)
     running = run(['systemctl', 'is-active', '--quiet', 'xray'])

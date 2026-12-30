@@ -35,20 +35,34 @@ router.get('/state', (req, res) => {
   const usable = (a) => (a.state === 'active' || a.state === 'pending')
     && !expiry.isExpired(a.expiry_date)
     && !(a.quota_gb > 0 && (a.usage_bytes || 0) >= a.quota_gb * 1024 ** 3);
-  res.json({
-    node: { id: req.node.id, name: req.node.name, wsPath: req.node.ws_path },
-    accounts: surfeo.map((a) => (a.profile_type === 'v2ray'
+  const accounts = surfeo.map((a) => (a.profile_type === 'v2ray'
       // V2Ray profile: an Xray user (VLESS / VMess / Trojan / Shadowsocks) instead of an SSH user
-      ? { user: a.username, kind: 'xray', secret: surfeoLib.v2rayUuid(a), maxConn: a.max_devices || 2, active: usable(a) }
+      ? { user: a.username, kind: 'xray', secret: surfeoLib.v2rayUuid(a), maxConn: a.max_devices || 2, active: usable(a), order: 1e9 + a.id }
       // each device opens PARALLEL sessions (lib/surfeo.js), so the limit is per device x PARALLEL
       : { user: a.username, kind: 'ssh', secret: a.password, maxConn: (a.max_devices || 2) * surfeoLib.PARALLEL, active: usable(a) }
-    )).concat(rows.map((r) => ({
+    )).concat(rows.map((r, i) => ({
+      order: i,
       user: r.identifier,
       kind: r.type,                 // ssh | xray
       secret: r.secret,             // SSH password or V2Ray UUID
       maxConn: r.max_connections || 1,
       active: r.status === 'active'
-    })))
+    })));
+  // Xray refuse de démarrer si deux utilisateurs ont le même nom (casse ignorée : « Aicha » = « aicha ») :
+  // un seul doublon couperait TOUT le V2Ray du serveur. Le premier garde sa place, les suivants
+  // sont mis en pause et signalés.
+  const seen = new Set();
+  const dupes = [];
+  for (const e of accounts.filter((x) => x.kind === 'xray' && x.active)
+    .sort((x, y) => (x.order || 0) - (y.order || 0))) {
+    const k = String(e.user).toLowerCase();
+    if (seen.has(k)) { e.active = false; dupes.push(e.user); } else seen.add(k);
+  }
+  accounts.forEach((e) => { delete e.order; });
+  if (dupes.length) console.warn(`[nodeApi] serveur ${req.node.id} : noms V2Ray en double mis en pause (Xray les refuse) : ${dupes.join(', ')}`);
+  res.json({
+    node: { id: req.node.id, name: req.node.name, wsPath: req.node.ws_path },
+    accounts
   });
 });
 
