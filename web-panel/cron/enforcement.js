@@ -36,6 +36,9 @@ function ensureLimiterRunning() {
 function runEnforcement() {
   ensureLimiterRunning();
 
+  // Demandes d'inscription jamais livrées depuis 30 jours : supprimées
+  try { require('../lib/clientLink').purgeOld(); } catch (e) { console.error('purge demandes:', e.message); }
+
   // Repair any legacy users.db rows broken by ':' in datetime-local expiry strings
   system.healUsersDb();
 

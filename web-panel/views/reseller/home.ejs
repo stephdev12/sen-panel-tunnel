@@ -89,7 +89,7 @@ Installez l'application Surfeo, puis collez cette clé à l'écran d'activation.
     <% if (surfeoOn) { %>
     <div class="rs-seg">
       <button type="button" data-pane="p-clients">Comptes · <%= accounts.length %></button>
-      <button type="button" data-pane="p-surfeo">Surfeo · <%= surfeo.length %></button>
+      <button type="button" data-pane="p-surfeo">Surfeo · <%= surfeo.length %><% if (requests.length) { %> <span class="rs-pill pending" style="margin-left:4px;"><%= requests.length %></span><% } %></button>
     </div>
     <% } %>
 
@@ -144,6 +144,32 @@ Installez l'application Surfeo, puis collez cette clé à l'écran d'activation.
         <% if (surfeo.length < maxSurfeo && reseller.status === 'active') { %><button class="rs-btn" type="button" data-open="dlg-surfeo-new" aria-label="Nouvelle clé Surfeo"><i data-lucide="plus"></i></button><% } %>
       </div>
 
+      <!-- Inscription sans clé : demandes des clients (ID d'appareil), à livrer -->
+      <% if (!reseller.whatsapp) { %>
+      <div class="rs-card" style="margin-bottom:12px; border-left:3px solid var(--warn, #f5a524);">
+        <b>Ajoutez votre numéro WhatsApp</b>
+        <p style="font-size:12.5px; opacity:.85; margin:6px 0 0;">Vos clients le tapent dans Surfeo pour s'inscrire chez vous, sans clé. Onglet <b>Mon</b> → « Mon numéro WhatsApp ».</p>
+      </div>
+      <% } %>
+      <% if (requests.length) { %>
+      <div class="rs-card" style="margin-bottom:12px;">
+        <div style="font-weight:600; margin-bottom:6px;"><i data-lucide="inbox" style="width:16px;height:16px;vertical-align:-3px;"></i> Demandes · <%= requests.length %></div>
+        <p style="font-size:12.5px; opacity:.8; margin:0 0 6px;">Ces clients se sont inscrits chez vous depuis Surfeo. Livrez-leur un forfait : ils appuient sur « Actualiser » et c'est prêt.</p>
+        <% requests.forEach((r) => { %>
+        <div style="padding:10px 0; border-top:1px solid rgba(127,127,127,.18);">
+          <div class="rs-row"><span class="k"><b><%= r.name %></b></span><span class="v"><small><%= r.created %></small></span></div>
+          <div class="rs-row"><span class="k">ID</span><span class="v mono"><%= r.deviceId %></span></div>
+          <% if (r.whatsapp) { %><div class="rs-row"><span class="k">WhatsApp</span><span class="v"><a href="https://wa.me/<%= r.whatsapp %>" target="_blank" rel="noopener">+<%= r.whatsapp %></a></span></div><% } %>
+          <div style="display:flex; gap:8px; margin-top:8px;">
+            <button class="rs-btn sm" type="button" style="flex:1;" data-deliver='<%= JSON.stringify({ id: r.id, name: r.name }) %>'><i data-lucide="send"></i> Livrer</button>
+            <% if (surfeo.length) { %><button class="rs-btn ghost sm" type="button" data-transfer='<%= JSON.stringify({ id: r.id, name: r.name }) %>'><i data-lucide="arrow-right-left"></i> Transférer</button><% } %>
+            <form method="POST" action="/reseller/requests/<%= r.id %>/delete" data-confirm="Supprimer la demande de <%= r.name %> ?"><button class="rs-btn red sm" type="submit" aria-label="Supprimer"><i data-lucide="trash-2"></i></button></form>
+          </div>
+        </div>
+        <% }) %>
+      </div>
+      <% } %>
+
       <!-- Hosts V2Ray du revendeur : ses propres relais, max <%= maxPerHost %> appareils par host -->
       <details class="rs-card" style="margin-bottom:12px;"<%= myRelays.relays.length ? '' : ' open' %>>
         <summary style="cursor:pointer; font-weight:600; display:flex; justify-content:space-between; gap:8px;">
@@ -192,6 +218,7 @@ Installez l'application Surfeo, puis collez cette clé à l'écran d'activation.
             <span class="rs-pill <%= a.status %>"><%= statusText[a.status] || a.status %></span>
           </div>
           <div class="rs-acc-type"><%= a.profile %></div>
+          <% if (a.clientName) { %><div class="rs-row"><span class="k">Client</span><span class="v"><%= a.clientName %><% if (a.clientWhatsapp) { %> · <a href="https://wa.me/<%= a.clientWhatsapp %>" target="_blank" rel="noopener">WhatsApp</a><% } %></span></div><% } %>
           <div class="rs-row"><span class="k">Fin</span><span class="v"><%= a.end %> <small>· <%= a.left %></small></span></div>
           <div class="rs-row"><span class="k">Appareils</span><span class="v"><%= a.devices.length %> <small>/ <%= a.maxDevices %></small></span></div>
           <div class="rs-data">
@@ -218,6 +245,14 @@ Installez l'application Surfeo, puis collez cette clé à l'écran d'activation.
     <div class="rs-card rs-me">
       <div class="rs-avatar"><%= reseller.username.charAt(0).toUpperCase() %></div>
       <div><b><%= reseller.username %></b><span><%= isSub ? 'Sous-admin' : 'Revendeur' %> · accès jusqu'au <%= accountEnd %></span></div>
+    </div>
+    <div class="rs-card">
+      <h2>Mon numéro WhatsApp</h2>
+      <p style="font-size:12.5px; opacity:.8; margin:4px 0 10px;">Donnez ce numéro à vos clients : ils le tapent dans Surfeo, s'inscrivent chez vous et vous envoient leur ID. Vous leur livrez le forfait ici, sans clé.</p>
+      <form method="POST" action="/reseller/whatsapp">
+        <div class="field"><input type="tel" name="whatsapp" value="<%= reseller.whatsapp ? '+' + reseller.whatsapp : '' %>" placeholder="+237 6 99 12 34 56" autocomplete="tel"></div>
+        <button class="rs-btn block" type="submit" style="margin-top:10px;">Enregistrer</button>
+      </form>
     </div>
     <div class="rs-card">
       <h2>Changer mon mot de passe</h2>
@@ -352,6 +387,44 @@ Installez l'application Surfeo, puis collez cette clé à l'écran d'activation.
 </dialog>
 <% } %>
 
+<dialog class="sheet" id="dlg-deliver">
+  <div class="sheet-body">
+    <div class="sheet-grip"></div>
+    <div class="sheet-head"><h3 id="dv-title">Livrer un forfait</h3><button type="button" class="icon-btn" data-close aria-label="Fermer"><i data-lucide="x"></i></button></div>
+    <form method="POST" id="dv-form">
+      <div class="form-grid two">
+        <div class="field"><label>Profil</label>
+          <select name="profile_id" required><% profiles.forEach((p) => { %><option value="<%= p.id %>"><%= p.name %></option><% }) %></select>
+        </div>
+        <div class="field"><label>Durée (jours)</label><input type="number" name="days" value="30" min="1" max="3650" required></div>
+        <div class="field"><label>Data (Go)</label><input type="number" step="0.1" min="0" name="quota_gb" placeholder="vide = illimité"></div>
+        <div class="field"><label>Appareils</label><input type="number" name="max_devices" value="1" min="1" max="10"></div>
+      </div>
+      <div class="sheet-foot">
+        <button type="button" class="btn subtle" data-close>Annuler</button>
+        <button class="btn" type="submit">Livrer</button>
+      </div>
+    </form>
+  </div>
+</dialog>
+
+<dialog class="sheet" id="dlg-transfer">
+  <div class="sheet-body">
+    <div class="sheet-grip"></div>
+    <div class="sheet-head"><h3 id="tr-title">Transférer un forfait</h3><button type="button" class="icon-btn" data-close aria-label="Fermer"><i data-lucide="x"></i></button></div>
+    <p style="font-size:12.5px; opacity:.8;">Nouveau téléphone d'un client : son forfait (Go et jours restants) passe sur ce téléphone, l'ancien est retiré.</p>
+    <form method="POST" id="tr-form">
+      <div class="field"><label>Forfait à transférer</label>
+        <select name="account_id" required><% surfeo.forEach((a) => { %><option value="<%= a.id %>"><%= a.clientName ? a.clientName + ' · ' : '' %><%= a.name %> (<%= a.end %>)</option><% }) %></select>
+      </div>
+      <div class="sheet-foot">
+        <button type="button" class="btn subtle" data-close>Annuler</button>
+        <button class="btn" type="submit">Transférer</button>
+      </div>
+    </form>
+  </div>
+</dialog>
+
 <dialog class="sheet" id="dlg-smanage">
   <div class="sheet-body">
     <div class="sheet-grip"></div>
@@ -468,6 +541,24 @@ Installez l'application Surfeo, puis collez cette clé à l'écran d'activation.
       cur = new Date(cur.getTime() + (+b.dataset.sadd) * 86400000);
       var p = function (n) { return ('0' + n).slice(-2); };
       inp.value = cur.getFullYear() + '-' + p(cur.getMonth() + 1) + '-' + p(cur.getDate()) + 'T' + p(cur.getHours()) + ':' + p(cur.getMinutes());
+    });
+  });
+
+  // ---- Demandes : livrer / transférer
+  document.querySelectorAll('[data-deliver]').forEach(function (b) {
+    b.addEventListener('click', function () {
+      var r = JSON.parse(b.dataset.deliver);
+      $('dv-title').textContent = 'Livrer un forfait à ' + r.name;
+      $('dv-form').action = '/reseller/requests/' + r.id + '/deliver';
+      show($('dlg-deliver'));
+    });
+  });
+  document.querySelectorAll('[data-transfer]').forEach(function (b) {
+    b.addEventListener('click', function () {
+      var r = JSON.parse(b.dataset.transfer);
+      $('tr-title').textContent = 'Transférer vers le téléphone de ' + r.name;
+      $('tr-form').action = '/reseller/requests/' + r.id + '/transfer';
+      show($('dlg-transfer'));
     });
   });
 

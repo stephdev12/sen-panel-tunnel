@@ -234,6 +234,8 @@ router.get('/', (req, res) => {
       quotaGb: quotaGb > 0 ? quotaGb : null,
       pct: quotaGb > 0 ? Math.min(100, Math.round((usedGb / quotaGb) * 100)) : 0,
       key4: a.key_last4 || '',
+      clientName: a.client_name || '',
+      clientWhatsapp: a.client_whatsapp || '',
       url: a.status_token ? panelBaseUrl + '/client/' + a.status_token : ''
     };
   });
@@ -246,6 +248,10 @@ router.get('/', (req, res) => {
   res.render('reseller/home', {
     reseller, stats, accounts, surfeo, maxSurfeo, expiringSoon,
     myRelays: require('../lib/relays').resellerOccupancy(reseller.id),
+    requests: require('../lib/clientLink').pendingFor(reseller.id).map((r) => ({
+      id: r.id, name: r.client_name, whatsapp: r.client_whatsapp || '', deviceId: r.device_id,
+      created: fmtDate(String(r.created_at || '').replace(' ', 'T')), platform: r.platform || ''
+    })),
     maxPerHost: require('../lib/relays').MAX_PER_HOST,
     server: typesLib.resellerServerTypes(reseller),
     profiles: profilesForNode(reseller.node_id),
@@ -544,6 +550,61 @@ router.post('/surfeo/:id/regenerate-key', (req, res) => {
     serverCode: actKey.serverCode
   };
   res.redirect('/reseller?success=' + encodeURIComponent('Nouvelle clé Surfeo générée avec succès.'));
+});
+
+// ---- Inscription sans clé : numéro WhatsApp du revendeur, demandes des clients, livraison
+router.post('/whatsapp', (req, res) => {
+  const reseller = loadSelf(req);
+  if (!reseller) return res.redirect('/login');
+  try {
+    const d = require('../lib/clientLink').setResellerWhatsapp(reseller.id, req.body.whatsapp);
+    audit.log('reseller', reseller.username, 'reseller_whatsapp', d ? `Numéro WhatsApp enregistré : +${d}` : 'Numéro WhatsApp retiré', reseller.id);
+    res.redirect('/reseller?success=' + encodeURIComponent(d
+      ? `Numéro enregistré : +${d}. Vos clients le tapent dans Surfeo pour s'inscrire chez vous.`
+      : 'Numéro retiré : plus aucun client ne peut s\'inscrire chez vous.'));
+  } catch (e) {
+    res.redirect('/reseller?error=' + encodeURIComponent(e.message));
+  }
+});
+
+router.post('/requests/:id/deliver', (req, res) => {
+  const reseller = loadSelf(req);
+  if (!reseller) return res.redirect('/login');
+  try {
+    const allowed = profilesForNode(reseller.node_id).some((p) => String(p.id) === String(req.body.profile_id));
+    const profile = allowed ? db.prepare('SELECT * FROM connection_profiles WHERE id = ?').get(req.body.profile_id) : null;
+    const acc = require('../lib/clientLink').deliver(reseller, parseInt(req.params.id, 10), {
+      profile, quotaGb: req.body.quota_gb, days: req.body.days, maxDevices: req.body.max_devices
+    });
+    audit.log('reseller', reseller.username, 'app_account_deliver',
+      `Forfait livré à ${acc.client_name} (${acc.device_id}) : compte "${acc.username}", ${acc.quota_gb || 'illimité'} Go, jusqu'au ${acc.expiry_date}`, acc.id);
+    res.redirect('/reseller?success=' + encodeURIComponent(`Forfait livré à ${acc.client_name}. Il appuie sur « Actualiser » dans Surfeo et c'est prêt.`));
+  } catch (e) {
+    res.redirect('/reseller?error=' + encodeURIComponent(e.message));
+  }
+});
+
+router.post('/requests/:id/transfer', (req, res) => {
+  const reseller = loadSelf(req);
+  if (!reseller) return res.redirect('/login');
+  try {
+    const acc = require('../lib/clientLink').transfer(reseller, parseInt(req.params.id, 10), parseInt(req.body.account_id, 10));
+    audit.log('reseller', reseller.username, 'app_account_transfer', `Forfait "${acc.username}" transféré vers le téléphone ${acc.device_id}`, acc.id);
+    res.redirect('/reseller?success=' + encodeURIComponent(`Forfait transféré sur le nouveau téléphone de ${acc.client_name || acc.username}. Il appuie sur « Actualiser ».`));
+  } catch (e) {
+    res.redirect('/reseller?error=' + encodeURIComponent(e.message));
+  }
+});
+
+router.post('/requests/:id/delete', (req, res) => {
+  const reseller = loadSelf(req);
+  if (!reseller) return res.redirect('/login');
+  try {
+    const reg = require('../lib/clientLink').deleteRegistration(reseller, parseInt(req.params.id, 10));
+    res.redirect('/reseller?success=' + encodeURIComponent(`Demande de ${reg.client_name} supprimée.`));
+  } catch (e) {
+    res.redirect('/reseller?error=' + encodeURIComponent(e.message));
+  }
 });
 
 // ---- Hosts V2Ray du revendeur : ses propres relais, max 8 appareils par host

@@ -393,4 +393,31 @@ db.exec(`CREATE TABLE IF NOT EXISTS reseller_relays (
   UNIQUE (reseller_id, host)
 )`);
 
+// ---- Inscription sans clé : le client s'inscrit chez son revendeur (numéro WhatsApp), le
+// revendeur lui livre un forfait sur son ID d'appareil. Code personnel pour changer de téléphone.
+try { db.exec('ALTER TABLE resellers ADD COLUMN whatsapp TEXT'); } catch {}
+try { db.exec('CREATE UNIQUE INDEX IF NOT EXISTS idx_resellers_whatsapp ON resellers(whatsapp) WHERE whatsapp IS NOT NULL'); } catch {}
+try { db.exec('ALTER TABLE app_accounts ADD COLUMN client_name TEXT'); } catch {}
+try { db.exec('ALTER TABLE app_accounts ADD COLUMN client_whatsapp TEXT'); } catch {}
+try { db.exec('ALTER TABLE app_accounts ADD COLUMN recovery_hash TEXT'); } catch {}
+try { db.exec('CREATE INDEX IF NOT EXISTS idx_app_accounts_recovery ON app_accounts(recovery_hash)'); } catch {}
+// +1 quand la config d'un compte change (profil, appareil...) : l'appli recharge sa config
+try { db.exec('ALTER TABLE app_accounts ADD COLUMN config_rev INTEGER NOT NULL DEFAULT 0'); } catch {}
+// Clé publique par appareil (avant : une seule par compte, écrasée par le dernier appareil)
+try { db.exec('ALTER TABLE app_account_devices ADD COLUMN public_key TEXT'); } catch {}
+db.exec(`CREATE TABLE IF NOT EXISTS app_registrations (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  reseller_id INTEGER NOT NULL REFERENCES resellers(id) ON DELETE CASCADE,
+  device_id TEXT NOT NULL UNIQUE,
+  public_key TEXT,
+  client_name TEXT NOT NULL,
+  client_whatsapp TEXT,
+  recovery_hash TEXT,
+  platform TEXT,
+  app_version TEXT,
+  created_at TEXT DEFAULT (datetime('now')),
+  last_seen_at TEXT DEFAULT (datetime('now'))
+)`);
+try { db.exec('CREATE INDEX IF NOT EXISTS idx_app_registrations_reseller ON app_registrations(reseller_id)'); } catch {}
+
 module.exports = db;

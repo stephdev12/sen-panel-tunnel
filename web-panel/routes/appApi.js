@@ -16,8 +16,9 @@ const router = express.Router();
 // field such as ssh.parallel is added), without touching the profiles.
 const CONFIG_SCHEMA = 100;
 // + révision des relais : ajouter/retirer un host (admin ou revendeur) fait recharger la config.
-function cfgVersion(profile) {
-  return (parseInt(profile && profile.version, 10) || 1) + CONFIG_SCHEMA + require('../lib/settings').relaysRev();
+function cfgVersion(profile, appAccount) {
+  return (parseInt(profile && profile.version, 10) || 1) + CONFIG_SCHEMA + require('../lib/settings').relaysRev()
+    + ((appAccount && parseInt(appAccount.config_rev, 10)) || 0);
 }
 
 // Rate limiting state for activation attempts (IP and DeviceId -> { count, resetAt })
@@ -145,7 +146,7 @@ function buildConfigPayload(profile, appAccount, assignedRelay) {
     const address = parsedParams.address || '127.0.0.1';
     return {
       type: 'v2ray',
-      configVersion: cfgVersion(profile),
+      configVersion: cfgVersion(profile, appAccount),
       v2ray: {
         protocol,
         address,
@@ -181,7 +182,7 @@ function buildConfigPayload(profile, appAccount, assignedRelay) {
   if (profile.type === 'ssh') {
     return {
       type: 'ssh',
-      configVersion: cfgVersion(profile),
+      configVersion: cfgVersion(profile, appAccount),
       ssh: {
         host: parsedParams.host || '127.0.0.1',
         port: parseInt(parsedParams.port, 10) || 80,
@@ -200,7 +201,7 @@ function buildConfigPayload(profile, appAccount, assignedRelay) {
   } else {
     return {
       type: 'udp',
-      configVersion: cfgVersion(profile),
+      configVersion: cfgVersion(profile, appAccount),
       udp: {
         server: parsedParams.server || '127.0.0.1',
         port: parseInt(parsedParams.port, 10) || 7300,
@@ -297,6 +298,115 @@ router.get('/servers', (req, res) => {
 // POST /api/app/v1/activate
 // Activates key and binds device public key (Multi-device support with max_devices quota)
 // -------------------------------------------------------------
+// -------------------------------------------------------------
+// Inscription sans clé : le client se lie à son revendeur (numéro WhatsApp), le revendeur
+// livre un forfait sur l'ID du téléphone. Voir lib/clientLink.js.
+// -------------------------------------------------------------
+function resellerInfo(appAccount) {
+  if (!appAccount || !appAccount.reseller_id) return { clientName: appAccount && appAccount.client_name || null };
+  const r = db.prepare('SELECT username, whatsapp FROM resellers WHERE id = ?').get(appAccount.reseller_id);
+  return { clientName: appAccount.client_name || null, reseller: r ? { name: r.username, whatsapp: r.whatsapp || null } : null };
+}
+
+function sendSigned(res, payload, status = 200) {
+  const jsonStr = JSON.stringify(payload);
+  try { res.setHeader('X-Server-Signature', signResponse(jsonStr)); } catch {}
+  return res.status(status).json(payload);
+}
+
+/** Forfait + config d'un compte, comme la réponse de /activate (appareil déjà lié). */
+function accountPayload(appAccount, deviceId) {
+  let profile = appAccount.profile_id ? db.prepare('SELECT * FROM connection_profiles WHERE id = ?').get(appAccount.profile_id) : null;
+  if (!profile) profile = db.prepare('SELECT * FROM connection_profiles WHERE is_active = 1 ORDER BY id ASC LIMIT 1').get();
+  if (!profile) throw Object.assign(new Error('Aucun profil de connexion actif configuré sur le serveur.'), { code: 'profile_missing', status: 500 });
+  const device = db.prepare('SELECT * FROM app_account_devices WHERE device_id = ?').get(deviceId);
+  const relay = profile.type === 'v2ray'
+    ? require('../lib/relays').relayForDevice(device || null, { resellerId: appAccount.reseller_id })
+    : { host: null };
+  return {
+    subscription: buildSubscriptionInfo(appAccount),
+    config: buildConfigPayload(profile, appAccount, relay.host || null),
+    configVersion: cfgVersion(profile, appAccount),
+    ...resellerInfo(appAccount)
+  };
+}
+
+function awaitingPayload(reg, extra = {}) {
+  return {
+    subscription: { state: 'awaiting', quotaBytes: 0, usedBytes: 0, expiresAt: null, activeSessions: 0, serverTime: new Date().toISOString() },
+    config: null,
+    configVersion: 0,
+    clientName: reg.client_name,
+    reseller: { name: reg.reseller_name, whatsapp: reg.reseller_whatsapp || null },
+    ...extra
+  };
+}
+
+function linkError(res, e) {
+  if (e && e.code && e.status !== 500) return res.status(e.status || 400).json({ error: e.code, message: e.message });
+  console.error('[AppApi] inscription :', e);
+  return res.status(500).json({ error: 'server_error', message: e.message });
+}
+
+/** /status d'un téléphone inscrit mais pas encore livré : « en attente du forfait ». */
+function awaitingStatus(req, res, next) {
+  try {
+    const id = String(req.headers['x-device-id'] || '').trim();
+    if (!id || db.prepare('SELECT 1 FROM app_account_devices WHERE device_id = ?').get(id)) return next();
+    const reg = require('../lib/clientLink').registrationOfDevice(id);
+    if (!reg) return next();
+    if (reg.public_key) {
+      const auth = verifyDeviceRequest(req, reg.public_key);
+      if (!auth.valid) return res.status(401).json({ error: 'bad_signature', message: auth.error || 'Signature invalide.' });
+    }
+    require('../lib/clientLink').touchRegistration(reg.id);
+    const p = awaitingPayload(reg);
+    return sendSigned(res, { ...p.subscription, configVersion: 0, minAppVersion: '1.0.0', clientName: p.clientName, reseller: p.reseller });
+  } catch (e) { return next(); }
+}
+
+// GET /api/app/v1/reseller-lookup?phone=...  -> nom du revendeur (confirmation avant inscription)
+router.get('/reseller-lookup', (req, res) => {
+  const ip = req.ip || 'unknown';
+  const lim = checkRateLimit(`lookup:${ip}`, 30);
+  if (lim.limited) { res.setHeader('Retry-After', lim.retryAfter); return res.status(429).json({ error: 'rate_limited', message: `Trop d'essais. Réessayez dans ${lim.retryAfter}s.` }); }
+  const r = require('../lib/clientLink').findResellerByPhone(req.query.phone);
+  if (!r) return res.status(404).json({ error: 'reseller_not_found', message: 'Aucun revendeur actif avec ce numéro.' });
+  return sendSigned(res, { reseller: { name: r.username, whatsapp: r.whatsapp } });
+});
+
+// POST /api/app/v1/register { deviceId, publicKey, resellerPhone, name, whatsapp, platform, appVersion }
+router.post('/register', express.json(), (req, res) => {
+  try {
+    const ip = req.ip || 'unknown';
+    const b = req.body || {};
+    const lim = checkRateLimit(`register:${ip}`, 10);
+    const limDev = checkRateLimit(`register-dev:${b.deviceId || ''}`, 10);
+    if (lim.limited || limDev.limited) return res.status(429).json({ error: 'rate_limited', message: 'Trop d\'essais. Réessayez dans quelques minutes.' });
+    const link = require('../lib/clientLink');
+    const r = link.register({ deviceId: b.deviceId, publicKey: b.publicKey, resellerPhone: b.resellerPhone, name: b.name,
+      whatsapp: b.whatsapp, platform: b.platform, appVersion: b.appVersion });
+    if (r.linked) return sendSigned(res, accountPayload(r.account, String(b.deviceId).trim()));
+    const reg = link.registrationOfDevice(r.registration.device_id);
+    return sendSigned(res, awaitingPayload(reg, { recoveryCode: r.recoveryCode }));
+  } catch (e) { return linkError(res, e); }
+});
+
+// POST /api/app/v1/recover { code, deviceId, publicKey, platform, appVersion }  (nouveau téléphone)
+router.post('/recover', express.json(), (req, res) => {
+  try {
+    const ip = req.ip || 'unknown';
+    const b = req.body || {};
+    const lim = checkRateLimit(`recover:${ip}`, 8);
+    const limDev = checkRateLimit(`recover-dev:${b.deviceId || ''}`, 8);
+    if (lim.limited || limDev.limited) return res.status(429).json({ error: 'rate_limited', message: 'Trop d\'essais. Réessayez dans quelques minutes.' });
+    const link = require('../lib/clientLink');
+    const r = link.recover({ code: b.code, deviceId: b.deviceId, publicKey: b.publicKey, platform: b.platform, appVersion: b.appVersion });
+    if (r.account) return sendSigned(res, accountPayload(r.account, String(b.deviceId).trim()));
+    return sendSigned(res, awaitingPayload(r.registration));
+  } catch (e) { return linkError(res, e); }
+});
+
 router.post('/activate', express.json(), (req, res) => {
   try {
     const ip = req.ip || req.connection.remoteAddress || 'unknown';
@@ -400,16 +510,16 @@ router.post('/activate', express.json(), (req, res) => {
 
       // Register new device (avec son relais assigné)
       db.prepare(`
-        INSERT INTO app_account_devices (app_account_id, device_id, device_platform, app_version, relay_host, activated_at, last_active_at)
-        VALUES (?, ?, ?, ?, ?, datetime('now'), datetime('now'))
-      `).run(appAccount.id, cleanDeviceId, devPlatform, appVersion || '1.0.0', assignedRelay);
+        INSERT INTO app_account_devices (app_account_id, device_id, device_platform, app_version, relay_host, public_key, activated_at, last_active_at)
+        VALUES (?, ?, ?, ?, ?, ?, datetime('now'), datetime('now'))
+      `).run(appAccount.id, cleanDeviceId, devPlatform, appVersion || '1.0.0', assignedRelay, publicKey || null);
     } else {
       // Existing device: update timestamps and platform
       db.prepare(`
         UPDATE app_account_devices
-        SET last_active_at = datetime('now'), app_version = ?, device_platform = ?
+        SET last_active_at = datetime('now'), app_version = ?, device_platform = ?, public_key = COALESCE(NULLIF(?, ''), public_key)
         WHERE id = ?
-      `).run(appVersion || '1.0.0', devPlatform, existingDevice.id);
+      `).run(appVersion || '1.0.0', devPlatform, publicKey || '', existingDevice.id);
       // Garde son host, ou en réattribue un si le sien a été retiré (jamais sans host)
       if (relayOn) {
         assignedRelay = relaysLib.relayForDevice(
@@ -452,7 +562,7 @@ router.post('/activate', express.json(), (req, res) => {
     const responsePayload = {
       subscription,
       config: configObj,
-      configVersion: cfgVersion(profile)
+      configVersion: cfgVersion(profile, appAccount)
     };
 
     const jsonStr = JSON.stringify(responsePayload);
@@ -501,9 +611,10 @@ function requireDeviceAuth(req, res, next) {
       return res.status(410).json({ error: 'expired_or_revoked', message: 'Ce forfait a été révoqué ou supprimé.' });
     }
 
-    // Check signature if public key is present
-    if (appAccount.public_key) {
-      const auth = verifyDeviceRequest(req, appAccount.public_key);
+    // Signature : clé de CET appareil (plusieurs appareils par compte), sinon celle du compte
+    const devicePk = (deviceRecord && deviceRecord.public_key) || appAccount.public_key;
+    if (devicePk) {
+      const auth = verifyDeviceRequest(req, devicePk);
       if (!auth.valid) {
         return res.status(401).json({ error: 'bad_signature', message: auth.error || 'Signature invalide.' });
       }
@@ -522,7 +633,7 @@ function requireDeviceAuth(req, res, next) {
 // GET /api/app/v1/status
 // Polled every 15 seconds during active VPN session
 // -------------------------------------------------------------
-router.get('/status', requireDeviceAuth, (req, res) => {
+router.get('/status', awaitingStatus, requireDeviceAuth, (req, res) => {
   try {
     const appAccount = req.appAccount;
     const now = new Date().toISOString();
@@ -538,8 +649,9 @@ router.get('/status', requireDeviceAuth, (req, res) => {
 
     const responsePayload = {
       ...subscription,
-      configVersion: profile ? cfgVersion(profile) : CONFIG_SCHEMA + 1,
-      minAppVersion: '1.0.0'
+      configVersion: profile ? cfgVersion(profile, appAccount) : CONFIG_SCHEMA + 1,
+      minAppVersion: '1.0.0',
+      ...resellerInfo(appAccount)
     };
 
     const jsonStr = JSON.stringify(responsePayload);
@@ -572,7 +684,7 @@ router.get('/config', requireDeviceAuth, (req, res) => {
     }
 
     const since = parseInt(req.query.since, 10);
-    if (!isNaN(since) && since >= cfgVersion(profile)) {
+    if (!isNaN(since) && since >= cfgVersion(profile, appAccount)) {
       return res.status(304).end();
     }
 

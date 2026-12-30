@@ -51,7 +51,8 @@ function v2rayProxy(v) {
 // "Apply to every account": a V2Ray profile only goes to accounts living on a server (agent).
 function assignToAll(profile) {
   const where = profile.type === 'v2ray' ? ' WHERE node_id IS NOT NULL' : '';
-  return db.prepare('UPDATE app_accounts SET profile_id = ?' + where).run(profile.id);
+  // config_rev + 1 : les appareils rechargent leur config (le nouveau profil peut avoir une version plus basse)
+  return db.prepare('UPDATE app_accounts SET profile_id = ?, config_rev = config_rev + 1' + where).run(profile.id);
 }
 
 // List profiles
