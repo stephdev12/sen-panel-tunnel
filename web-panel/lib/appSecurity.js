@@ -98,8 +98,16 @@ function verifyDeviceRequest(req, devicePublicKey) {
     return { valid: true };
   }
 
-  const bodyStr = req.rawBody || JSON.stringify(req.body || {});
-  const canonical = buildCanonicalString(req.method, req.path, timestamp, nonce, bodyStr);
+  // L'appli signe le chemin COMPLET (/api/app/v1/status) et le corps exact envoyé ("" pour un GET).
+  // Dans un routeur Express, req.path vaut "/status" et req.body {} : on reconstruit donc le chemin
+  // complet et on prend le corps brut (capturé par express.json), sinon "".
+  const fullPath = (req.baseUrl || '') + (req.path || '');
+  const paths = [...new Set([fullPath, req.path].filter(Boolean))];
+  const hasBody = req.body && typeof req.body === 'object' && Object.keys(req.body).length > 0;
+  const bodies = [...new Set([
+    typeof req.rawBody === 'string' ? req.rawBody : null,
+    hasBody ? JSON.stringify(req.body) : '',
+  ].filter(b => b !== null))];
 
   try {
     // Supports EC / Ed25519 PEM public key or base64 DER
@@ -107,10 +115,14 @@ function verifyDeviceRequest(req, devicePublicKey) {
     if (!keyToUse.includes('-----BEGIN')) {
       keyToUse = `-----BEGIN PUBLIC KEY-----\n${devicePublicKey}\n-----END PUBLIC KEY-----`;
     }
-    const verifier = crypto.createVerify('SHA256');
-    verifier.update(canonical);
-    const isValid = verifier.verify(keyToUse, signature, 'base64');
-    return { valid: isValid, error: isValid ? null : 'bad_signature' };
+    for (const p of paths) {
+      for (const b of bodies) {
+        const verifier = crypto.createVerify('SHA256');
+        verifier.update(buildCanonicalString(req.method, p, timestamp, nonce, b));
+        if (verifier.verify(keyToUse, signature, 'base64')) return { valid: true, error: null };
+      }
+    }
+    return { valid: false, error: 'bad_signature' };
   } catch (err) {
     return { valid: false, error: `Signature verification error: ${err.message}` };
   }
