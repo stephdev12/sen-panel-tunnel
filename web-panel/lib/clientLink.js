@@ -95,9 +95,50 @@ function checkDevice(deviceId, publicKey) {
   return id;
 }
 
+/** Forfait utilisable maintenant : actif, pas expiré, quota pas épuisé. */
+function usable(acc) {
+  if (!acc || acc.state !== 'active') return false;
+  if (require('./expiry').isExpired(acc.expiry_date || null, new Date())) return false;
+  const q = parseFloat(acc.quota_gb) || 0;
+  if (q > 0) {
+    let used = 0;
+    try { used = require('./system').appAccountUsageBytes(acc); } catch {}
+    if (used >= q * 1024 * 1024 * 1024) return false;
+  }
+  return true;
+}
+
+/**
+ * Le compte d'un téléphone. Un même ID peut être lié à plusieurs comptes (ID saisi à la création,
+ * plusieurs clés activées) : on prend TOUJOURS le même, jamais « au hasard » :
+ * un forfait utilisable d'abord, puis le plus récemment lié.
+ * -> { account, deviceRecord } ou null
+ */
+function deviceBinding(deviceId) {
+  const rows = db.prepare(`SELECT d.id AS binding_id, d.activated_at AS bound_at, a.*
+                           FROM app_account_devices d JOIN app_accounts a ON a.id = d.app_account_id
+                           WHERE d.device_id = ? AND a.state != 'deleted'`).all(deviceId);
+  if (!rows.length) return null;
+  rows.forEach(r => { r._usable = usable(r) ? 1 : 0; });
+  rows.sort((x, y) => (y._usable - x._usable)
+    || String(y.bound_at || '').localeCompare(String(x.bound_at || ''))
+    || (y.binding_id - x.binding_id));
+  const best = rows[0];
+  return {
+    account: db.prepare('SELECT * FROM app_accounts WHERE id = ?').get(best.id),
+    deviceRecord: db.prepare('SELECT * FROM app_account_devices WHERE id = ?').get(best.binding_id)
+  };
+}
+
 function accountOfDevice(deviceId) {
-  const d = db.prepare('SELECT app_account_id FROM app_account_devices WHERE device_id = ?').get(deviceId);
-  return d ? db.prepare('SELECT * FROM app_accounts WHERE id = ?').get(d.app_account_id) : null;
+  const b = deviceBinding(deviceId);
+  return b ? b.account : null;
+}
+
+/** Un téléphone = un forfait : retire ce téléphone de ses AUTRES comptes (leur place se libère). */
+function unbindOthers(deviceId, keepAccountId) {
+  return db.prepare('DELETE FROM app_account_devices WHERE device_id = ? AND app_account_id != ?')
+    .run(deviceId, keepAccountId || 0).changes;
 }
 
 function cleanName(v) {
@@ -119,8 +160,10 @@ function register({ deviceId, publicKey, resellerPhone, name, whatsapp, platform
   const wa = normalizePhone(whatsapp);
   if (!validPhone(wa)) throw fail('bad_phone', 'Votre numéro WhatsApp est invalide.');
 
+  // Déjà un forfait utilisable chez ce revendeur : rien à demander. Sinon (pas de forfait, forfait
+  // expiré / épuisé / pas activé, ou forfait d'un autre revendeur) la demande apparaît chez le revendeur.
   const acc = accountOfDevice(id);
-  if (acc) return { linked: true, account: acc, reseller };
+  if (acc && usable(acc) && acc.reseller_id === reseller.id) return { linked: true, account: acc, reseller };
 
   const existing = db.prepare('SELECT * FROM app_registrations WHERE device_id = ?').get(id);
   if (existing) {
@@ -160,17 +203,17 @@ function recover({ code, deviceId, publicKey, platform, appVersion }) {
 
   const acc = db.prepare('SELECT * FROM app_accounts WHERE recovery_hash = ?').get(h);
   if (acc) {
-    const other = accountOfDevice(id);
-    if (other && other.id !== acc.id) throw fail('device_in_use', 'Ce téléphone a déjà un autre forfait Surfeo.', 409);
+    const mine = db.prepare('SELECT 1 FROM app_account_devices WHERE app_account_id = ? AND device_id = ?').get(acc.id, id);
     db.transaction(() => {
       // Changement de téléphone : l'ancien appareil est retiré (sa place se libère)
       db.prepare('DELETE FROM app_account_devices WHERE app_account_id = ? AND device_id != ?').run(acc.id, id);
-      if (!other) {
+      unbindOthers(id, acc.id);
+      if (!mine) {
         db.prepare(`INSERT INTO app_account_devices (app_account_id, device_id, device_platform, app_version, public_key, activated_at, last_active_at)
                     VALUES (?, ?, ?, ?, ?, datetime('now'), datetime('now'))`)
           .run(acc.id, id, platform || 'unknown', appVersion || '1.0.0', publicKey);
       } else {
-        db.prepare('UPDATE app_account_devices SET public_key = ? WHERE device_id = ?').run(publicKey, id);
+        db.prepare('UPDATE app_account_devices SET public_key = ? WHERE device_id = ? AND app_account_id = ?').run(publicKey, id, acc.id);
       }
       db.prepare("UPDATE app_accounts SET public_key = ?, device_id = ?, config_rev = config_rev + 1, last_active_at = datetime('now') WHERE id = ?")
         .run(publicKey, id, acc.id);
@@ -181,7 +224,6 @@ function recover({ code, deviceId, publicKey, platform, appVersion }) {
 
   const reg = db.prepare('SELECT * FROM app_registrations WHERE recovery_hash = ?').get(h);
   if (reg) {
-    if (accountOfDevice(id)) throw fail('device_in_use', 'Ce téléphone a déjà un autre forfait Surfeo.', 409);
     db.transaction(() => {
       db.prepare('DELETE FROM app_registrations WHERE device_id = ? AND id != ?').run(id, reg.id);
       db.prepare(`UPDATE app_registrations SET device_id = ?, public_key = ?, platform = ?, app_version = ?,
@@ -246,7 +288,6 @@ function deliver(reseller, regId, { profile, quotaGb, days, maxDevices }) {
   if (q < 0) throw fail('bad_quota', 'Quota invalide.');
   const maxDev = Math.max(1, Math.min(10, parseInt(maxDevices, 10) || 1));
   quota.assertCanCreateSurfeoAccount(reseller, q);
-  if (accountOfDevice(reg.device_id)) throw fail('already', 'Ce téléphone a déjà un forfait.');
 
   const nodeId = reseller.node_id || null;
   surfeo.assertProfileFits(profile, nodeId);
@@ -273,6 +314,7 @@ function deliver(reseller, regId, { profile, quotaGb, days, maxDevices }) {
       VALUES (?, 'ssh', ?, ?, ?, 'active', ?, ?, ?, ?, ?, ?, ?, datetime('now'), ?, ?, ?)
     `).run(username, profile.id, reg.device_id, reg.public_key, q, expiryDate, password, reseller.id, maxDev, statusToken,
       nodeId, reg.client_name, reg.client_whatsapp, reg.recovery_hash);
+    unbindOthers(reg.device_id, info.lastInsertRowid); // ce téléphone n'utilise plus que ce forfait
     db.prepare(`INSERT INTO app_account_devices (app_account_id, device_id, device_platform, app_version, public_key, relay_host, activated_at, last_active_at)
                 VALUES (?, ?, ?, ?, ?, ?, datetime('now'), datetime('now'))`)
       .run(info.lastInsertRowid, reg.device_id, reg.platform || 'unknown', reg.app_version || '1.0.0', reg.public_key, relayHost);
@@ -287,9 +329,9 @@ function transfer(reseller, regId, accountId) {
   const reg = ownRegistration(reseller, regId);
   const acc = db.prepare('SELECT * FROM app_accounts WHERE id = ? AND reseller_id = ?').get(accountId, reseller.id);
   if (!acc) throw fail('not_found', 'Forfait introuvable.', 404);
-  if (accountOfDevice(reg.device_id)) throw fail('already', 'Ce téléphone a déjà un forfait.');
   db.transaction(() => {
     db.prepare('DELETE FROM app_account_devices WHERE app_account_id = ?').run(acc.id);
+    unbindOthers(reg.device_id, acc.id);
     db.prepare(`INSERT INTO app_account_devices (app_account_id, device_id, device_platform, app_version, public_key, activated_at, last_active_at)
                 VALUES (?, ?, ?, ?, ?, datetime('now'), datetime('now'))`)
       .run(acc.id, reg.device_id, reg.platform || 'unknown', reg.app_version || '1.0.0', reg.public_key);
@@ -311,5 +353,6 @@ function purgeOld() {
 module.exports = {
   normalizePhone, validPhone, findResellerByPhone, setResellerWhatsapp,
   normalizeCode, hashCode, register, registrationOfDevice, touchRegistration, recover,
+  usable, deviceBinding, accountOfDevice, unbindOthers,
   pendingFor, deleteRegistration, deliver, transfer, purgeOld, PENDING_DAYS
 };

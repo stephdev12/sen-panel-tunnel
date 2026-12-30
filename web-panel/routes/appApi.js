@@ -319,7 +319,7 @@ function accountPayload(appAccount, deviceId) {
   let profile = appAccount.profile_id ? db.prepare('SELECT * FROM connection_profiles WHERE id = ?').get(appAccount.profile_id) : null;
   if (!profile) profile = db.prepare('SELECT * FROM connection_profiles WHERE is_active = 1 ORDER BY id ASC LIMIT 1').get();
   if (!profile) throw Object.assign(new Error('Aucun profil de connexion actif configuré sur le serveur.'), { code: 'profile_missing', status: 500 });
-  const device = db.prepare('SELECT * FROM app_account_devices WHERE device_id = ?').get(deviceId);
+  const device = db.prepare('SELECT * FROM app_account_devices WHERE device_id = ? AND app_account_id = ?').get(deviceId, appAccount.id);
   const relay = profile.type === 'v2ray'
     ? require('../lib/relays').relayForDevice(device || null, { resellerId: appAccount.reseller_id })
     : { host: null };
@@ -351,15 +351,19 @@ function linkError(res, e) {
 /** /status d'un téléphone inscrit mais pas encore livré : « en attente du forfait ». */
 function awaitingStatus(req, res, next) {
   try {
+    const link = require('../lib/clientLink');
     const id = String(req.headers['x-device-id'] || '').trim();
-    if (!id || db.prepare('SELECT 1 FROM app_account_devices WHERE device_id = ?').get(id)) return next();
-    const reg = require('../lib/clientLink').registrationOfDevice(id);
+    if (!id) return next();
+    const reg = link.registrationOfDevice(id);
     if (!reg) return next();
+    // Forfait utilisable sur ce téléphone : on l'affiche (la demande reste chez le revendeur)
+    const cur = link.accountOfDevice(id);
+    if (cur && link.usable(cur)) return next();
     if (reg.public_key) {
       const auth = verifyDeviceRequest(req, reg.public_key);
       if (!auth.valid) return res.status(401).json({ error: 'bad_signature', message: auth.error || 'Signature invalide.' });
     }
-    require('../lib/clientLink').touchRegistration(reg.id);
+    link.touchRegistration(reg.id);
     const p = awaitingPayload(reg);
     return sendSigned(res, { ...p.subscription, configVersion: 0, minAppVersion: '1.0.0', clientName: p.clientName, reseller: p.reseller });
   } catch (e) { return next(); }
@@ -538,6 +542,13 @@ router.post('/activate', express.json(), (req, res) => {
     `).run(publicKey || '', now, now, appVersion || '1.0.0', appAccount.id);
     appAccount.state = 'active';
 
+    // Un téléphone = un forfait : la clé activée remplace les autres forfaits liés à ce téléphone,
+    // et sa demande éventuelle chez un revendeur n'a plus lieu d'être.
+    try {
+      require('../lib/clientLink').unbindOthers(cleanDeviceId, appAccount.id);
+      db.prepare('DELETE FROM app_registrations WHERE device_id = ?').run(cleanDeviceId);
+    } catch (e) { console.warn('[AppApi] activate: nettoyage liaisons :', e.message); }
+
     db.prepare(`
       UPDATE activation_keys
       SET status = 'used'
@@ -592,15 +603,17 @@ function requireDeviceAuth(req, res, next) {
     const cleanDeviceId = String(deviceIdHeader).trim();
 
     // 1. Look up in app_account_devices table
+    // (un ID lié à plusieurs comptes -> toujours le même : forfait utilisable, sinon le plus récent)
     let appAccount = null;
-    const deviceRecord = db.prepare('SELECT * FROM app_account_devices WHERE device_id = ?').get(cleanDeviceId);
+    const binding = require('../lib/clientLink').deviceBinding(cleanDeviceId);
+    const deviceRecord = binding ? binding.deviceRecord : null;
     if (deviceRecord) {
-      appAccount = db.prepare('SELECT * FROM app_accounts WHERE id = ?').get(deviceRecord.app_account_id);
+      appAccount = binding.account;
       db.prepare("UPDATE app_account_devices SET last_active_at = datetime('now') WHERE id = ?").run(deviceRecord.id);
     } else {
       // Fallback for legacy Crockford device_id in app_accounts
       const formattedId = formatDeviceId(cleanDeviceId);
-      appAccount = db.prepare('SELECT * FROM app_accounts WHERE device_id = ?').get(formattedId);
+      appAccount = db.prepare('SELECT * FROM app_accounts WHERE device_id = ? ORDER BY id DESC').get(formattedId);
     }
 
     if (!appAccount) {
