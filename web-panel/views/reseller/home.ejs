@@ -54,6 +54,25 @@ Installez l'application Surfeo, puis collez cette clé à l'écran d'activation.
       <div class="rs-note"><i data-lucide="server-off"></i><span>Votre serveur est plein ou en maintenance. Contactez l'administrateur.</span></div>
     <% } %>
 
+    <% if (surfeoOn) { %>
+    <!-- Demandes Surfeo (inscription sans clé) : bien visibles dès l'accueil -->
+    <div class="rs-card" id="req-banner" style="margin-bottom:12px; border-left:3px solid var(--warn, #f5a524);<%= requests.length ? '' : ' display:none;' %>">
+      <div style="display:flex; justify-content:space-between; align-items:center; gap:8px;">
+        <div>
+          <b id="req-banner-title"><%= requests.length %> demande<%= requests.length > 1 ? 's' : '' %> Surfeo en attente</b>
+          <div id="req-banner-names" style="font-size:12.5px; opacity:.85; margin-top:2px;"><%= requests.slice(0, 3).map((r) => r.name).join(', ') %><%= requests.length > 3 ? '…' : '' %></div>
+        </div>
+        <button class="rs-btn sm" type="button" data-goto-requests><i data-lucide="inbox"></i> Voir</button>
+      </div>
+    </div>
+    <div class="rs-card" id="push-card" style="margin-bottom:12px;" hidden>
+      <div style="display:flex; justify-content:space-between; align-items:center; gap:8px;">
+        <div><b>Notifications</b><div id="push-msg" style="font-size:12.5px; opacity:.85; margin-top:2px;">Soyez prévenu sur ce téléphone à chaque nouvelle demande Surfeo.</div></div>
+        <button class="rs-btn sm" type="button" id="push-btn"><i data-lucide="bell"></i> <span>Activer</span></button>
+      </div>
+    </div>
+    <% } %>
+
     <div class="rs-stats">
       <div class="rs-stat ok"><div class="k">Comptes actifs</div><div class="v"><%= nActive %></div><div class="u">sur <%= accounts.length %></div></div>
       <div class="rs-stat"><div class="k">En ligne</div><div class="v" id="lv-online"><%= stats.onlineClientCount %></div><div class="u">appareils</div></div>
@@ -160,8 +179,15 @@ Installez l'application Surfeo, puis collez cette clé à l'écran d'activation.
           <div class="rs-row"><span class="k"><b><%= r.name %></b></span><span class="v"><small><%= r.created %></small></span></div>
           <div class="rs-row"><span class="k">ID</span><span class="v mono"><%= r.deviceId %></span></div>
           <% if (r.whatsapp) { %><div class="rs-row"><span class="k">WhatsApp</span><span class="v"><a href="https://wa.me/<%= r.whatsapp %>" target="_blank" rel="noopener">+<%= r.whatsapp %></a></span></div><% } %>
+          <% if (r.current) { %>
+          <div class="rs-row"><span class="k">Forfait actuel</span><span class="v"><%= r.current.name %> · <%= r.current.usable ? "jusqu'au " + r.current.end : 'expiré / épuisé' %></span></div>
+          <p style="font-size:12px; opacity:.8; margin:4px 0 0;">Renouveler = prolonger ce forfait. Livrer = un nouveau forfait qui le remplace.</p>
+          <% } else if (r.elsewhere) { %>
+          <p style="font-size:12px; opacity:.8; margin:4px 0 0;">Ce client a encore un forfait ailleurs : il passera sur le vôtre dès la livraison.</p>
+          <% } %>
           <div style="display:flex; gap:8px; margin-top:8px;">
-            <button class="rs-btn sm" type="button" style="flex:1;" data-deliver='<%= JSON.stringify({ id: r.id, name: r.name }) %>'><i data-lucide="send"></i> Livrer</button>
+            <% if (r.current) { %><button class="rs-btn sm" type="button" style="flex:1;" data-renew="<%= r.current.id %>"><i data-lucide="refresh-cw"></i> Renouveler</button><% } %>
+            <button class="rs-btn <%= r.current ? 'ghost ' : '' %>sm" type="button" style="flex:1;" data-deliver='<%= JSON.stringify({ id: r.id, name: r.name }) %>'><i data-lucide="send"></i> Livrer</button>
             <% if (surfeo.length) { %><button class="rs-btn ghost sm" type="button" data-transfer='<%= JSON.stringify({ id: r.id, name: r.name }) %>'><i data-lucide="arrow-right-left"></i> Transférer</button><% } %>
             <form method="POST" action="/reseller/requests/<%= r.id %>/delete" data-confirm="Supprimer la demande de <%= r.name %> ?"><button class="rs-btn red sm" type="submit" aria-label="Supprimer"><i data-lucide="trash-2"></i></button></form>
           </div>
@@ -268,7 +294,7 @@ Installez l'application Surfeo, puis collez cette clé à l'écran d'activation.
 
   <nav class="rs-nav">
     <button type="button" data-view="v-home"><i data-lucide="layout-dashboard"></i>Tableau</button>
-    <button type="button" data-view="v-accounts"><i data-lucide="users"></i>Comptes</button>
+    <button type="button" data-view="v-accounts" style="position:relative;"><i data-lucide="users"></i>Comptes<span id="req-badge" class="rs-pill pending" style="position:absolute; top:2px; right:10%; font-size:10px; padding:1px 6px;<%= requests.length ? '' : ' display:none;' %>"><%= requests.length %></span></button>
     <% if (isSub) { %><button type="button" data-view="v-resellers"><i data-lucide="briefcase"></i>Revendeurs</button><% } %>
     <button type="button" data-view="v-me"><i data-lucide="user"></i>Mon</button>
   </nav>
@@ -561,6 +587,74 @@ Installez l'application Surfeo, puis collez cette clé à l'écran d'activation.
       show($('dlg-transfer'));
     });
   });
+
+  // ---- Demandes Surfeo : accès direct, renouvellement, actualisation auto, notifications
+  function gotoRequests() { view('v-accounts'); pane('p-surfeo'); }
+  document.querySelectorAll('[data-goto-requests]').forEach(function (b) { b.addEventListener('click', gotoRequests); });
+  document.querySelectorAll('[data-renew]').forEach(function (b) {
+    b.addEventListener('click', function () {
+      var id = String(b.dataset.renew);
+      var m = Array.prototype.find.call(document.querySelectorAll('[data-smanage]'), function (x) {
+        try { return String(JSON.parse(x.dataset.smanage).id) === id; } catch (e) { return false; }
+      });
+      if (m) m.click();
+    });
+  });
+  (function poll() {
+    var banner = $('req-banner'), badge = $('req-badge');
+    if (!banner) return;
+    var known = <%= requests.length ? requests[0].id : 0 %>, count = <%= requests.length %>;
+    setInterval(function () {
+      if (document.hidden) return;
+      fetch('/reseller/requests/poll', { cache: 'no-store', credentials: 'same-origin' }).then(function (r) { return r.ok ? r.json() : null; }).then(function (d) {
+        if (!d) return;
+        banner.style.display = d.count ? '' : 'none';
+        badge.style.display = d.count ? '' : 'none';
+        badge.textContent = d.count;
+        $('req-banner-title').textContent = d.count + ' demande' + (d.count > 1 ? 's' : '') + ' Surfeo en attente';
+        $('req-banner-names').textContent = d.latest.join(', ') + (d.count > 3 ? '…' : '');
+        if (d.newest > known && d.count >= count && !document.querySelector('dialog[open]')) {
+          // nouvelle demande pendant que la page est ouverte : on recharge pour l'afficher
+          try { sessionStorage.setItem('rs:view', 'v-accounts'); sessionStorage.setItem('rs:pane', 'p-surfeo'); } catch (e) {}
+          if (navigator.vibrate) navigator.vibrate(200);
+          location.reload();
+        }
+        known = Math.max(known, d.newest); count = d.count;
+      }).catch(function () {});
+    }, 30000);
+  })();
+  (function pushSetup() {
+    var card = $('push-card'), btn = $('push-btn'), msg = $('push-msg');
+    if (!card || !('serviceWorker' in navigator) || !('PushManager' in window) || !('Notification' in window)) return;
+    function keyBytes(b64) { var p = '='.repeat((4 - b64.length % 4) % 4), s = atob((b64 + p).replace(/-/g, '+').replace(/_/g, '/')), a = new Uint8Array(s.length); for (var i = 0; i < s.length; i++) a[i] = s.charCodeAt(i); return a; }
+    function post(u, body) { return fetch(u, { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }); }
+    function setOn(on) { btn.querySelector('span').textContent = on ? 'Désactiver' : 'Activer'; msg.textContent = on ? 'Activées sur ce téléphone : vous êtes prévenu à chaque nouvelle demande.' : 'Soyez prévenu sur ce téléphone à chaque nouvelle demande Surfeo.'; }
+    fetch('/reseller/push', { cache: 'no-store', credentials: 'same-origin' }).then(function (r) { return r.ok ? r.json() : null; }).then(function (info) {
+      if (!info || !info.available) return;
+      card.hidden = false;
+      navigator.serviceWorker.register('/sw-client.js', { scope: '/reseller' }).then(function () { return navigator.serviceWorker.ready; }).then(function (reg) {
+        return reg.pushManager.getSubscription().then(function (s) {
+          setOn(!!s && Notification.permission === 'granted');
+          btn.addEventListener('click', function () {
+            btn.disabled = true;
+            reg.pushManager.getSubscription().then(function (cur) {
+              if (cur) return post('/reseller/push/unsubscribe', { endpoint: cur.endpoint }).then(function () { return cur.unsubscribe(); }).then(function () { setOn(false); });
+              return Notification.requestPermission().then(function (perm) {
+                if (perm !== 'granted') { msg.textContent = 'Notifications bloquées pour ce site : autorisez-les dans les réglages du navigateur.'; return; }
+                return reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: keyBytes(info.publicKey) }).then(function (ns) {
+                  return post('/reseller/push/subscribe', { subscription: ns.toJSON() }).then(function (r) {
+                    if (r.status === 429) { ns.unsubscribe(); msg.textContent = 'Déjà activées sur 5 appareils.'; return; }
+                    if (!r.ok) throw new Error('subscribe');
+                    setOn(true);
+                  });
+                });
+              });
+            }).catch(function () { msg.textContent = 'Activation impossible pour le moment. Réessayez.'; }).then(function () { btn.disabled = false; });
+          });
+        });
+      }).catch(function () { card.hidden = true; });
+    }).catch(function () {});
+  })();
 
   // ---- Gérer (Surfeo)
   document.querySelectorAll('[data-smanage]').forEach(function (b) {

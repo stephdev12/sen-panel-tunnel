@@ -419,5 +419,15 @@ db.exec(`CREATE TABLE IF NOT EXISTS app_registrations (
   last_seen_at TEXT DEFAULT (datetime('now'))
 )`);
 try { db.exec('CREATE INDEX IF NOT EXISTS idx_app_registrations_reseller ON app_registrations(reseller_id)'); } catch {}
+try { db.exec('ALTER TABLE app_registrations ADD COLUMN notified_at TEXT'); } catch {}
+// Notifications des revendeurs (nouvelle demande Surfeo), séparées des alertes data des clients
+db.exec(`CREATE TABLE IF NOT EXISTS reseller_push_subscriptions (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  reseller_id INTEGER NOT NULL REFERENCES resellers(id) ON DELETE CASCADE,
+  endpoint TEXT NOT NULL UNIQUE,
+  p256dh TEXT NOT NULL,
+  auth TEXT NOT NULL,
+  created_at TEXT DEFAULT (datetime('now'))
+)`);
 
 module.exports = db;

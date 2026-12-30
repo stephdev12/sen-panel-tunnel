@@ -95,9 +95,13 @@ function checkDevice(deviceId, publicKey) {
   return id;
 }
 
-/** Forfait utilisable maintenant : actif, pas expiré, quota pas épuisé. */
+/**
+ * Forfait utilisable maintenant : actif ou en attente d'activation (créé avec l'ID du téléphone,
+ * clé pas encore activée), pas expiré, quota pas épuisé. MÊME règle que les serveurs
+ * (/api/node/v1/state) : un compte que le serveur laisse passer n'est jamais « en attente ».
+ */
 function usable(acc) {
-  if (!acc || acc.state !== 'active') return false;
+  if (!acc || !(acc.state === 'active' || acc.state === 'pending')) return false;
   if (require('./expiry').isExpired(acc.expiry_date || null, new Date())) return false;
   const q = parseFloat(acc.quota_gb) || 0;
   if (q > 0) {
@@ -160,27 +164,78 @@ function register({ deviceId, publicKey, resellerPhone, name, whatsapp, platform
   const wa = normalizePhone(whatsapp);
   if (!validPhone(wa)) throw fail('bad_phone', 'Votre numéro WhatsApp est invalide.');
 
-  // Déjà un forfait utilisable chez ce revendeur : rien à demander. Sinon (pas de forfait, forfait
-  // expiré / épuisé / pas activé, ou forfait d'un autre revendeur) la demande apparaît chez le revendeur.
+  // La demande est TOUJOURS enregistrée chez le revendeur choisi, même si le client a déjà un forfait
+  // chez lui (renouvellement) : il la voit et la traite. En attendant, le client garde son forfait.
   const acc = accountOfDevice(id);
-  if (acc && usable(acc) && acc.reseller_id === reseller.id) return { linked: true, account: acc, reseller };
+  const linked = !!(acc && usable(acc) && acc.reseller_id === reseller.id);
 
   const existing = db.prepare('SELECT * FROM app_registrations WHERE device_id = ?').get(id);
+  let regId, code = null;
+  const moved = !!(existing && existing.reseller_id !== reseller.id);
   if (existing) {
     db.prepare(`UPDATE app_registrations SET reseller_id = ?, client_name = ?, client_whatsapp = ?, public_key = ?,
                 platform = ?, app_version = ?, last_seen_at = datetime('now') WHERE id = ?`)
       .run(reseller.id, clientName, wa, publicKey, platform || null, appVersion || null, existing.id);
-    return { registration: { ...existing, reseller_id: reseller.id }, reseller, recoveryCode: null };
+    regId = existing.id;
+  } else {
+    const pending = db.prepare('SELECT COUNT(*) AS n FROM app_registrations WHERE reseller_id = ?').get(reseller.id).n;
+    if (pending >= MAX_PENDING_PER_RESELLER) {
+      throw fail('too_many_requests', 'Ce revendeur a trop de demandes en attente. Contactez-le directement.', 429);
+    }
+    // Renouvellement d'un forfait qui a déjà un code personnel : on garde le même code
+    const keepHash = linked && acc.recovery_hash ? acc.recovery_hash : null;
+    if (!keepHash) code = newRecoveryCode();
+    const info = db.prepare(`INSERT INTO app_registrations (reseller_id, device_id, public_key, client_name, client_whatsapp,
+                             recovery_hash, platform, app_version) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`)
+      .run(reseller.id, id, publicKey, clientName, wa, keepHash || hashCode(code), platform || null, appVersion || null);
+    regId = info.lastInsertRowid;
   }
-  const pending = db.prepare('SELECT COUNT(*) AS n FROM app_registrations WHERE reseller_id = ?').get(reseller.id).n;
-  if (pending >= MAX_PENDING_PER_RESELLER) {
-    throw fail('too_many_requests', 'Ce revendeur a trop de demandes en attente. Contactez-le directement.', 429);
+  const registration = db.prepare('SELECT * FROM app_registrations WHERE id = ?').get(regId);
+  notifyReseller(reseller, registration, { force: !existing || moved, renewal: linked });
+  if (linked) return { linked: true, account: acc, reseller, registration, recoveryCode: code };
+  return { registration, reseller, recoveryCode: code };
+}
+
+// ---------------------------------------------------------------- notifications revendeur
+const NOTIFY_EVERY_MIN = 15; // un client qui relance : au plus une notification par quart d'heure
+
+/** Notification sur le téléphone du revendeur (Web Push) : nouvelle demande, ou relance. */
+function notifyReseller(reseller, reg, { force = false, renewal = false } = {}) {
+  try {
+    const last = reg.notified_at ? Date.parse(reg.notified_at.replace(' ', 'T') + 'Z') : 0;
+    if (!force && last && Date.now() - last < NOTIFY_EVERY_MIN * 60000) return;
+    db.prepare("UPDATE app_registrations SET notified_at = datetime('now') WHERE id = ?").run(reg.id);
+    const subs = db.prepare('SELECT * FROM reseller_push_subscriptions WHERE reseller_id = ?').all(reseller.id);
+    if (!subs.length) return;
+    const push = require('./push');
+    const payload = {
+      title: renewal ? 'Renouvellement Surfeo' : 'Nouvelle demande Surfeo',
+      body: `${reg.client_name} ${renewal ? 'veut renouveler son forfait' : 'attend son forfait'}. ID ${reg.device_id}`,
+      url: '/reseller', tag: 'surfeo-req-' + reg.id
+    };
+    for (const s of subs) {
+      Promise.resolve(push.send(s, payload)).then((r) => {
+        if (r === 'gone') db.prepare('DELETE FROM reseller_push_subscriptions WHERE id = ?').run(s.id);
+      }).catch(() => {});
+    }
+  } catch (e) { console.warn('[clientLink] notification revendeur :', e.message); }
+}
+
+/**
+ * Le revendeur a renouvelé (modifié) le forfait d'un client qui avait fait une demande :
+ * la demande est traitée (supprimée) ; nom, WhatsApp et code personnel passent sur le compte.
+ */
+function settleRequestsFor(accountId, resellerId) {
+  const acc = db.prepare('SELECT * FROM app_accounts WHERE id = ?').get(accountId);
+  if (!acc) return 0;
+  const regs = db.prepare(`SELECT r.* FROM app_registrations r JOIN app_account_devices d ON d.device_id = r.device_id
+                           WHERE d.app_account_id = ? AND r.reseller_id = ?`).all(accountId, resellerId);
+  for (const r of regs) {
+    db.prepare(`UPDATE app_accounts SET client_name = COALESCE(client_name, ?), client_whatsapp = COALESCE(client_whatsapp, ?),
+                recovery_hash = COALESCE(recovery_hash, ?) WHERE id = ?`).run(r.client_name, r.client_whatsapp, r.recovery_hash, accountId);
+    db.prepare('DELETE FROM app_registrations WHERE id = ?').run(r.id);
   }
-  const code = newRecoveryCode();
-  const info = db.prepare(`INSERT INTO app_registrations (reseller_id, device_id, public_key, client_name, client_whatsapp,
-                           recovery_hash, platform, app_version) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`)
-    .run(reseller.id, id, publicKey, clientName, wa, hashCode(code), platform || null, appVersion || null);
-  return { registration: db.prepare('SELECT * FROM app_registrations WHERE id = ?').get(info.lastInsertRowid), reseller, recoveryCode: code };
+  return regs.length;
 }
 
 /** Demande en attente d'un appareil (avec son revendeur), ou null. */
@@ -353,6 +408,6 @@ function purgeOld() {
 module.exports = {
   normalizePhone, validPhone, findResellerByPhone, setResellerWhatsapp,
   normalizeCode, hashCode, register, registrationOfDevice, touchRegistration, recover,
-  usable, deviceBinding, accountOfDevice, unbindOthers,
+  usable, deviceBinding, accountOfDevice, unbindOthers, notifyReseller, settleRequestsFor,
   pendingFor, deleteRegistration, deliver, transfer, purgeOld, PENDING_DAYS
 };

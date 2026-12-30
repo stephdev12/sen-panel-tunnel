@@ -248,10 +248,18 @@ router.get('/', (req, res) => {
   res.render('reseller/home', {
     reseller, stats, accounts, surfeo, maxSurfeo, expiringSoon,
     myRelays: require('../lib/relays').resellerOccupancy(reseller.id),
-    requests: require('../lib/clientLink').pendingFor(reseller.id).map((r) => ({
-      id: r.id, name: r.client_name, whatsapp: r.client_whatsapp || '', deviceId: r.device_id,
-      created: fmtDate(String(r.created_at || '').replace(' ', 'T')), platform: r.platform || ''
-    })),
+    requests: require('../lib/clientLink').pendingFor(reseller.id).map((r) => {
+      // Forfait actuel du téléphone : chez ce revendeur -> « Renouveler » ; ailleurs -> simple mention
+      const link = require('../lib/clientLink');
+      const cur = link.accountOfDevice(r.device_id);
+      const mine = cur && cur.reseller_id === reseller.id;
+      return {
+        id: r.id, name: r.client_name, whatsapp: r.client_whatsapp || '', deviceId: r.device_id,
+        created: fmtDate(String(r.created_at || '').replace(' ', 'T')), platform: r.platform || '',
+        current: mine ? { id: cur.id, name: cur.username, end: fmtDate(cur.expiry_date), usable: link.usable(cur) } : null,
+        elsewhere: !!(cur && !mine && link.usable(cur))
+      };
+    }),
     maxPerHost: require('../lib/relays').MAX_PER_HOST,
     server: typesLib.resellerServerTypes(reseller),
     profiles: profilesForNode(reseller.node_id),
@@ -567,6 +575,49 @@ router.post('/whatsapp', (req, res) => {
   }
 });
 
+router.get('/requests/poll', (req, res) => {
+  const reseller = loadSelf(req);
+  const rows = require('../lib/clientLink').pendingFor(reseller.id);
+  res.set('Cache-Control', 'no-store');
+  res.json({ count: rows.length, latest: rows.slice(0, 3).map((r) => r.client_name), newest: rows.length ? rows[0].id : 0 });
+});
+
+// ---- Notifications (Web Push) sur le téléphone du revendeur : nouvelle demande Surfeo
+router.get('/push', (req, res) => {
+  const push = require('../lib/push');
+  res.set('Cache-Control', 'no-store');
+  res.json({ available: push.available(), publicKey: push.publicKey() });
+});
+
+router.post('/push/subscribe', (req, res) => {
+  const reseller = loadSelf(req);
+  const sub = req.body && req.body.subscription;
+  const ok = sub && typeof sub.endpoint === 'string' && /^https:\/\//.test(sub.endpoint) && sub.endpoint.length < 1000
+    && sub.keys && typeof sub.keys.p256dh === 'string' && typeof sub.keys.auth === 'string'
+    && sub.keys.p256dh.length < 200 && sub.keys.auth.length < 100;
+  if (!ok) return res.status(400).json({ error: 'bad_subscription' });
+  const count = db.prepare('SELECT COUNT(*) AS n FROM reseller_push_subscriptions WHERE reseller_id = ?').get(reseller.id).n;
+  const exists = db.prepare('SELECT id FROM reseller_push_subscriptions WHERE endpoint = ?').get(sub.endpoint);
+  if (!exists && count >= 5) return res.status(429).json({ error: 'too_many_devices' });
+  db.prepare(`INSERT INTO reseller_push_subscriptions (reseller_id, endpoint, p256dh, auth) VALUES (?, ?, ?, ?)
+    ON CONFLICT(endpoint) DO UPDATE SET reseller_id = excluded.reseller_id, p256dh = excluded.p256dh, auth = excluded.auth`)
+    .run(reseller.id, sub.endpoint, sub.keys.p256dh, sub.keys.auth);
+  // notification de test : le revendeur voit tout de suite que ça marche
+  const push = require('../lib/push');
+  Promise.resolve(push.send({ endpoint: sub.endpoint, p256dh: sub.keys.p256dh, auth: sub.keys.auth },
+    { title: 'Notifications activées', body: 'Vous serez prévenu à chaque nouvelle demande Surfeo.', url: '/reseller', tag: 'surfeo-test' })).catch(() => {});
+  res.json({ ok: true });
+});
+
+router.post('/push/unsubscribe', (req, res) => {
+  const reseller = loadSelf(req);
+  const endpoint = req.body && req.body.endpoint;
+  if (typeof endpoint === 'string') {
+    db.prepare('DELETE FROM reseller_push_subscriptions WHERE endpoint = ? AND reseller_id = ?').run(endpoint, reseller.id);
+  }
+  res.json({ ok: true });
+});
+
 router.post('/requests/:id/deliver', (req, res) => {
   const reseller = loadSelf(req);
   if (!reseller) return res.redirect('/login');
@@ -674,6 +725,12 @@ router.post('/surfeo/:id/edit', (req, res) => {
 
     audit.log('reseller', reseller.username, 'app_account_edit',
       `Compte Surfeo "${acc.username}" modifié (expiration ${expiryDate || 'jamais'}, quota ${quotaGb || 'illimité'} Go, ${maxDev} appareils)`, acc.reseller_id || null);
+    // Le client avait demandé un renouvellement : demande traitée ; son appli relit le forfait
+    try {
+      if (require('../lib/clientLink').settleRequestsFor(acc.id, reseller.id)) {
+        db.prepare('UPDATE app_accounts SET config_rev = config_rev + 1 WHERE id = ?').run(acc.id);
+      }
+    } catch (e) { console.warn('[reseller] demande de renouvellement :', e.message); }
     res.redirect('/reseller?success=' + encodeURIComponent(`Compte ${acc.username} mis à jour.`));
   } catch (e) {
     res.redirect('/reseller?error=' + encodeURIComponent(e.message));

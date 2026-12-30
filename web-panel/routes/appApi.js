@@ -390,7 +390,11 @@ router.post('/register', express.json(), (req, res) => {
     const link = require('../lib/clientLink');
     const r = link.register({ deviceId: b.deviceId, publicKey: b.publicKey, resellerPhone: b.resellerPhone, name: b.name,
       whatsapp: b.whatsapp, platform: b.platform, appVersion: b.appVersion });
-    if (r.linked) return sendSigned(res, accountPayload(r.account, String(b.deviceId).trim()));
+    if (r.linked) {
+      const payload = accountPayload(r.account, String(b.deviceId).trim());
+      if (r.recoveryCode) payload.recoveryCode = r.recoveryCode;
+      return sendSigned(res, payload);
+    }
     const reg = link.registrationOfDevice(r.registration.device_id);
     return sendSigned(res, awaitingPayload(reg, { recoveryCode: r.recoveryCode }));
   } catch (e) { return linkError(res, e); }
