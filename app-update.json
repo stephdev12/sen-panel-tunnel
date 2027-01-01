@@ -1,8 +1,8 @@
 {
-  "versionCode": 19,
-  "versionName": "2.3.0",
-  "title": "Surfeo v2.3.0 disponible !",
-  "changelog": "• Plus besoin de clé : entrez le numéro WhatsApp de votre revendeur, il vous livre votre forfait directement dans l'appli\n• Bouton « Actualiser » : votre forfait et vos réglages se mettent à jour tout de suite\n• Code personnel : retrouvez votre forfait sur un nouveau téléphone\n• Contactez votre revendeur sur WhatsApp depuis l'appli pour renouveler",
+  "versionCode": 20,
+  "versionName": "2.3.1",
+  "title": "Surfeo v2.3.1 disponible !",
+  "changelog": "• Votre forfait reste sur le téléphone après une déconnexion, même sans internet\n• Consommation plus juste (plus comptée deux fois)\n• Connexion plus fiable : dernière configuration qui marchait gardée en secours\n• Accueil : consommé / total, forfait en pause, renouvellement demandé\n• Toujours sans clé : entrez le numéro WhatsApp de votre revendeur",
   "downloadUrl": "https://github.com/stephdev12/sen-panel-tunnel/releases/download/surfeo-latest/Surfeo.apk",
   "forceUpdate": false
 }
