@@ -102,8 +102,9 @@ app.use((req, res, next) => {
 });
 
 app.use(sameOrigin);
-// Page publique du client : sans session ni cookie
+// Pages publiques du client (suivi, fichier et abonnement NPV Tunnel) : sans session ni cookie
 app.use('/client', require('./routes/client'));
+app.use(require('./routes/npv'));
 
 app.use(session({
   name: 'surfeo.sid',
@@ -159,6 +160,7 @@ app.use('/admin/profiles', require('./routes/profiles'));
 app.use('/admin/servers', require('./routes/servers'));
 app.use('/admin/nodes', require('./routes/nodes'));
 app.use('/admin/types', require('./routes/types'));
+app.use('/admin/npv', require('./routes/npvAdmin'));
 app.use('/admin/app-accounts', require('./routes/appAccounts'));
 app.use('/admin', require('./routes/admin'));
 app.use('/reseller', require('./routes/reseller'));

@@ -198,6 +198,11 @@ function move(fromId, toId, { remove = false, actor }) {
   const eq = equivalents(from, report);
   const legacy = []; // comptes Surfeo créés directement sur cette machine, à retirer du système ensuite
 
+  // Hosts propres aux revendeurs : ils pointent vers l'ancien serveur, à eux de les rediriger
+  report.ownHosts = count(`SELECT COUNT(*) AS n FROM (
+    SELECT r.id FROM resellers r JOIN reseller_relays h ON h.reseller_id = r.id WHERE r.node_id = ?
+    UNION SELECT reseller_id FROM clients WHERE node_id = ? AND deleted = 0 AND ws_host IS NOT NULL)`, from.id, from.id);
+
   db.transaction(() => {
     const nameFor = namer(to);
     const owners = new Map(db.prepare('SELECT id, username FROM resellers').all().map((r) => [r.id, r.username]));
@@ -227,7 +232,6 @@ function move(fromId, toId, { remove = false, actor }) {
     }
 
     // Revendeurs et sous-admins : ils créent désormais là-bas, avec les mêmes types et connexions
-    report.ownHosts = count('SELECT COUNT(DISTINCT r.id) AS n FROM resellers r JOIN reseller_relays h ON h.reseller_id = r.id WHERE r.node_id = ?', from.id);
     if (db.prepare('UPDATE resellers SET node_id = ? WHERE node_id = ?').run(to.id, from.id).changes) {
       for (const t of typeOf.values()) if (t.node_id === from.id && t.is_active) eq.typeFor(t, to);
       for (const p of profileOf.values()) if (p.node_id === from.id && p.is_active) eq.profileFor(p, to);

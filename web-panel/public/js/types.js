@@ -42,7 +42,7 @@
       if (kind().indexOf('v2ray') === 0) {
         var val = function (k) { return fill(form.elements['v2_' + k].value, v); }, tls = box(form, 'v2_tls').checked, path = val('path') || conf.paths[kind()];
         if (path[0] !== '/') path = '/' + path;
-        v.path = path;
+        v.path = path; v.host = val('host');
         v.link = (kind() === 'v2ray_vless' ? 'vless' : 'trojan') + '://5f1c…e2@' + val('address') + ':' + val('port') + '?security=' + (tls ? 'tls&sni=' + val('sni') : 'none') + '&type=ws&host=' + val('host') + '&path=' + path;
       }
       return v;

@@ -1,5 +1,6 @@
 <% const list = server.types.slice(); const none = !list.length && !zivpn; const KI = { ssh: 'globe', udp_custom: 'radio', v2ray_vless: 'zap', v2ray_trojan: 'shield-check' };
-   const freeDev = Math.max(0, r.max_users - st.allocatedConnections); %>
+   const freeDev = Math.max(0, r.max_users - st.allocatedConnections);
+   const ask = list.filter((t) => t.ask); const withPwd = [...list.filter((t) => !t.kind.startsWith('v2ray')).map((t) => t.id), ...(zivpn ? ['zivpn'] : [])]; %>
 <%- include('sheet_head', { title: 'Nouveau client' }) %>
 <div class="sheet-b">
 <% if (none || (server.node && server.full) || r.status !== 'active') { %>
@@ -21,11 +22,13 @@
     <% if (list.length) { %>
     <div class="field"<% if (zivpn) { %> data-when="type_id=<%= list.map((t) => t.id).join('|') %>"<% } %>><label for="un">Nom du client</label><input id="un" name="username" required minlength="3" maxlength="32" pattern="[a-zA-Z][a-zA-Z0-9_\-]{2,31}" title="3 à 32 caractères : lettres sans accent, chiffres, tiret. Commence par une lettre." autocomplete="off" autocapitalize="none" autocorrect="off" spellcheck="false" placeholder="aicha2026"><p class="hint">Sans espace ni accent.</p></div>
     <% } %>
+    <% if (ask.length) { %><div class="form" data-when="type_id=<%= ask.map((t) => t.id).join('|') %>"><%- include('ws_fields', { host: hosts[0] || '', path: '', defaultPath: [...new Set(ask.map((t) => t.path))].join(' ou '), hosts }) %>
+      <div class="field"><label for="uu">UUID <span class="opt">facultatif</span></label><input id="uu" name="uuid" class="mono" autocomplete="off" autocapitalize="none" spellcheck="false" placeholder="Vide : créé pour vous"></div></div><% } %>
+    <% if (withPwd.length) { %><div class="field" data-when="type_id=<%= withPwd.join('|') %>"><label for="pw">Mot de passe <span class="opt">facultatif</span></label><input id="pw" name="password" autocomplete="off" autocapitalize="none" spellcheck="false" placeholder="Vide : choisi pour vous"></div><% } %>
     <%- include('duration', { dateName: 'expiryDate' }) %>
     <%- include('gb', { name: 'quotaGb', label: 'Quota de données', value: null, hint: st.remainingRealGb != null ? `Il reste ${size(st.remainingRealGb)} dans l'enveloppe.` : '' }) %>
     <details class="more"><summary><%- icon('settings') %>Options<%- icon('chevron-down') %></summary><div class="in-more">
       <% if (list.length) { %><div class="field"<% if (zivpn) { %> data-when="type_id=<%= list.map((t) => t.id).join('|') %>"<% } %>><label for="mx">Nombre d'appareils</label><input id="mx" name="maxConnections" type="number" inputmode="numeric" min="1" value="1"><p class="hint">Combien de téléphones à la fois. SSH : encore <%= freeDev %> disponible<%= freeDev > 1 ? 's' : '' %>.</p></div><% } %>
-      <div class="field"><label for="pw">Mot de passe</label><input id="pw" name="password" autocomplete="off" autocapitalize="none" spellcheck="false" placeholder="Laissez vide : choisi pour vous"></div>
     </div></details>
     <div class="note bad form-err" role="alert"><%- icon('circle-alert') %><span></span></div>
     <button class="btn main-btn full" type="submit">Créer le client</button>

@@ -41,7 +41,8 @@ const DEFAULT_LINES = {
 };
 
 // path: WebSocket path of the type (e.g. /s1/vless through a relay); empty = server default
-const DEFAULT_V2 = { address: '{cdn}', port: '443', host: '{cdn}', sni: '{cdn}', tls: '1', path: '' };
+const DEFAULT_V2 = { address: '{cdn}', port: '443', host: '{cdn}', sni: '{cdn}', tls: '1', path: '', ask: '' };
+// ask : '1' = le revendeur donne lui-même le host, le chemin et l'UUID en créant le client
 const V2_DEFAULT_PATH = { v2ray_vless: '/vless', v2ray_trojan: '/trojan' };
 
 /** "/s1/vless" from "s1/vless", "" stays "" (server default). */
@@ -86,7 +87,8 @@ function save({ id, nodeId, name, kind, lines, v2, note, isActive }) {
       host: (v2 && v2.host) || DEFAULT_V2.host,
       sni: (v2 && v2.sni) || DEFAULT_V2.sni,
       tls: v2 && v2.tls === '0' ? '0' : '1',
-      path: cleanPath(v2 && v2.path)
+      path: cleanPath(v2 && v2.path),
+      ask: v2 && v2.ask === '1' ? '1' : ''
     } : undefined
   });
   if (id) {
@@ -196,7 +198,10 @@ function resellerServerTypes(reseller) {
   if (!node) return { node: null, types: [], full: false };
   const types = db.prepare('SELECT * FROM client_types WHERE node_id = ? AND is_active = 1 ORDER BY name COLLATE NOCASE')
     .all(node.id)
-    .map((t) => ({ id: t.id, name: t.name, kind: t.kind, kindLabel: KINDS[t.kind] ? KINDS[t.kind].label : t.kind }));
+    .map((t) => {
+      const v2 = t.kind.startsWith('v2ray') ? parseFields(t).v2 : {};
+      return { id: t.id, name: t.name, kind: t.kind, kindLabel: KINDS[t.kind] ? KINDS[t.kind].label : t.kind, ask: v2.ask === '1', path: v2.path || V2_DEFAULT_PATH[t.kind] || '' };
+    });
   const full = node.status !== 'active' || node.accounts >= node.max_accounts;
   return { node, types, full };
 }
@@ -209,6 +214,29 @@ function resolveForClient(client) {
   const onServer = db.prepare('SELECT * FROM client_types WHERE name = ? AND node_id = ?').get(original.name, client.node_id);
   const t = onServer || original;
   return { ...t, ...parseFields(t) };
+}
+
+/**
+ * Réglages SSH écrits dans les lignes du type : host, port, payload(s), proxy et SNI. Les libellés
+ * sont libres (« Host », « Hôte SSH », « Payload Orange »…) et « adresse:port » est accepté.
+ */
+function sshSettings(type, fill) {
+  const rows = type.lines.split('\n').map((l) => { const i = l.indexOf(':'); return i > 0 ? { label: l.slice(0, i).trim(), value: String(fill(l.slice(i + 1).trim())).trim() } : null; }).filter((r) => r && r.value);
+  const all = (re) => rows.filter((r) => re.test(r.label));
+  const split = (v) => { const m = String(v || '').match(/^(?:https?:\/\/)?([^:\s/@]+)(?::(\d{1,5}))?(?:[/@]|$)/); return m ? { host: m[1], port: parseInt(m[2], 10) || null } : { host: '', port: null }; };
+  const proxyRe = /proxy/i;
+  const payloads = all(/payload/i).map((r) => ({ name: r.label.replace(/payload/i, '').replace(/^[\s:·()-]+|[\s:·()-]+$/g, ''), value: r.value }));
+  // « Host » d'abord, puis les autres façons de le dire, puis une ligne « adresse:port@nom:passe »
+  const at = [/^host|^h[oô]te/i, /host|h[oô]te/i, /adresse|\bip\b/i, /serveur|server|ssh/i].flatMap(all).concat(rows.filter((r) => /^[\w.-]+:\d+@/.test(r.value))).filter((r) => !proxyRe.test(r.label) && !/payload/i.test(r.label))
+    .map((r) => split(r.value)).find((x) => x.host.includes('.')) || split(fill('{cdn}'));
+  const portRow = all(/\bport\b/i).find((r) => !proxyRe.test(r.label) && /^\d/.test(r.value));
+  const proxyPort = all(proxyRe).find((r) => /port/i.test(r.label));
+  const px = split((all(proxyRe).find((r) => !/port|payload/i.test(r.label)) || {}).value);
+  return {
+    host: at.host, port: (portRow && parseInt(portRow.value, 10)) || at.port || 80,
+    sni: (all(/\bsni\b/i)[0] || { value: '' }).value, payloads, payload: payloads.length ? payloads[0].value : '',
+    proxy: px.host && (px.port || proxyPort) ? { host: px.host, port: px.port || parseInt(proxyPort.value, 10) || 8080 } : null
+  };
 }
 
 /**
@@ -230,15 +258,11 @@ function toSurfeoProfile(type, node) {
     } };
   }
   if (type.kind !== 'ssh') return null;
-  const f = {};
-  for (const l of type.lines.split('\n')) { const i = l.indexOf(':'); if (i > 0) f[l.slice(0, i).trim().toLowerCase()] = l.slice(i + 1).trim(); }
-  const host = fill(f.host || f['hôte'] || f.serveur || '{cdn}');
-  if (!host) return null;
-  const port = parseInt(f.port, 10) || 80;
-  const proxy = String(fill(f.proxy)).match(/^([^:\s]+):(\d+)/);
+  const s = sshSettings(type, fill);
+  if (!s.host) return null;
   return { type: 'ssh', params: {
-    host, port, tls: port === 443, sni: fill(f.sni) || null,
-    payload: fill(f.payload) || null, proxy: proxy ? { enabled: true, host: proxy[1], port: parseInt(proxy[2], 10) } : { enabled: false, host: null, port: null },
+    host: s.host, port: s.port, tls: s.port === 443, sni: s.sni || null,
+    payload: s.payload || null, proxy: s.proxy ? { enabled: true, ...s.proxy } : { enabled: false, host: null, port: null },
     udpgwPort: 7300, dns
   } };
 }
@@ -250,8 +274,8 @@ function fmtExpiry(v) {
   return `${m[3]}/${m[2]}/${m[1]}${m[4] ? ` ${m[4]}:${m[5]}` : ''}`;
 }
 
-/** Everything the reseller copies into NPV / HTTP Custom / v2rayNG. */
-function buildSheet(client) {
+/** Le client, son type et son serveur, avec de quoi remplir {host}, {user}, {pass}… */
+function contextOf(client) {
   const node = client.node_id ? db.prepare('SELECT * FROM nodes WHERE id = ?').get(client.node_id) : null;
   const type = resolveForClient(client);
   const vars = {
@@ -263,17 +287,29 @@ function buildSheet(client) {
     conn: String(client.max_connections || 1)
   };
   const fill = (s) => String(s || '').replace(/\{(\w+)\}/g, (all, k) => (k in vars ? vars[k] : all));
+  return { node, type, vars, fill };
+}
 
+/** Lien vless:// ou trojan:// du client ; le host et le chemin donnés par le revendeur passent avant ceux du type. */
+function v2Link({ type, vars, fill }, client, name) {
+  const v = type.v2;
+  const tls = v.tls !== '0';
+  const wsPath = client.ws_path || fill(v.path) || V2_DEFAULT_PATH[type.kind] || '/vless';
+  vars.path = wsPath; // {path} = this type's WebSocket path on its sheet
+  vars.host = client.ws_host || fill(v.host);
+  const q = new URLSearchParams({ security: tls ? 'tls' : 'none', type: 'ws', host: vars.host, path: wsPath });
+  if (tls) q.set('sni', fill(v.sni));
+  if (type.kind === 'v2ray_vless') q.set('encryption', 'none');
+  const scheme = type.kind === 'v2ray_vless' ? 'vless' : 'trojan';
+  return `${scheme}://${client.secret}@${fill(v.address)}:${fill(v.port)}?${q.toString()}#${encodeURIComponent(name)}`;
+}
+
+/** Everything the reseller copies into NPV / HTTP Custom / v2rayNG. */
+function buildSheet(client) {
+  const ctx = contextOf(client);
+  const { node, type, vars, fill } = ctx;
   if (type && type.kind && type.kind.startsWith('v2ray')) {
-    const v = type.v2;
-    const tls = v.tls !== '0';
-    const wsPath = fill(v.path) || V2_DEFAULT_PATH[type.kind] || '/vless';
-    vars.path = wsPath;   // {path} = this type's WebSocket path on its sheet
-    const q = new URLSearchParams({ security: tls ? 'tls' : 'none', type: 'ws', host: fill(v.host), path: wsPath });
-    if (tls) q.set('sni', fill(v.sni));
-    if (type.kind === 'v2ray_vless') q.set('encryption', 'none');
-    const scheme = type.kind === 'v2ray_vless' ? 'vless' : 'trojan';
-    vars.link = `${scheme}://${client.secret}@${fill(v.address)}:${fill(v.port)}?${q.toString()}#${encodeURIComponent(type.name + '-' + client.identifier)}`;
+    vars.link = v2Link(ctx, client, type.name + '-' + client.identifier);
   }
 
   const template = type ? type.lines : (client.type === 'xray' ? DEFAULT_LINES.v2ray_vless : DEFAULT_LINES.ssh);
@@ -289,4 +325,4 @@ function buildSheet(client) {
   return { title, typeName: type ? type.name : null, kind: type ? type.kind : null, server: node ? node.name : null, link: vars.link || null, lines, copyAll };
 }
 
-module.exports = { KINDS, DEFAULT_LINES, DEFAULT_V2, V2_DEFAULT_PATH, list, get, save, remove, namesForReseller, serversForReseller, resellerServerTypes, allNames, pickForCreation, resolveForClient, toSurfeoProfile, buildSheet };
+module.exports = { KINDS, DEFAULT_LINES, DEFAULT_V2, V2_DEFAULT_PATH, list, get, save, remove, namesForReseller, serversForReseller, resellerServerTypes, allNames, pickForCreation, resolveForClient, toSurfeoProfile, buildSheet, contextOf, sshSettings, v2Link, cleanPath };

@@ -19,7 +19,7 @@
   <div class="grab"></div>
   <div class="sheet-h"><h2 id="plus-t">Plus</h2><button class="round" type="button" data-close aria-label="Fermer"><%- icon('x') %></button></div>
   <div class="sheet-b"><div class="rows">
-    <% [['/admin/types', 'plug', 'Connexions', 'Types de compte et profils Surfeo'], ['/admin/system', 'gauge', 'Système', 'État du serveur principal'], ['/admin/activity', 'activity', 'Activité', 'Qui a fait quoi'], ['/admin/servers', 'waypoints', 'Annuaire Surfeo', 'Panels que l\'appli peut trouver'], ['/admin/account', 'settings', 'Mon compte', 'Mot de passe et apparence']].forEach(([href, ic, t, d]) => { %>
+    <% [['/admin/types', 'plug', 'Connexions', 'Types de compte, Surfeo et NPV Tunnel'], ['/admin/system', 'gauge', 'Système', 'État du serveur principal'], ['/admin/activity', 'activity', 'Activité', 'Qui a fait quoi'], ['/admin/servers', 'waypoints', 'Annuaire Surfeo', 'Panels que l\'appli peut trouver'], ['/admin/account', 'settings', 'Mon compte', 'Mot de passe et apparence']].forEach(([href, ic, t, d]) => { %>
       <a class="row" href="<%= href %>"><span class="tile-ic"><%- icon(ic) %></span><span class="grow"><span class="t"><%= t %></span><span class="d"><%= d %></span></span><%- icon('chevron-right') %></a>
     <% }) %>
   </div>
