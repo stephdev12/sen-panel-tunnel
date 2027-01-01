@@ -20,7 +20,7 @@ const usedBy = (id) => db.prepare('SELECT COUNT(*) AS n FROM clients WHERE type_
 function fromBody(body) {
   return {
     name: body.name, kind: body.kind, lines: body.lines, note: body.note,
-    v2: { address: body.v2_address, port: body.v2_port, host: body.v2_host, sni: body.v2_sni, tls: body.v2_tls, path: body.v2_path, ask: body.v2_ask }
+    v2: { address: body.v2_address, port: body.v2_port, host: body.v2_host, sni: body.v2_sni, tls: body.v2_tls, insecure: body.v2_insecure, path: body.v2_path, ask: body.v2_ask }
   };
 }
 

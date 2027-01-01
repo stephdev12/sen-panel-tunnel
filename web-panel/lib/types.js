@@ -41,7 +41,9 @@ const DEFAULT_LINES = {
 };
 
 // path: WebSocket path of the type (e.g. /s1/vless through a relay); empty = server default
-const DEFAULT_V2 = { address: '{cdn}', port: '443', host: '{cdn}', sni: '{cdn}', tls: '1', path: '', ask: '' };
+const DEFAULT_V2 = { address: '{cdn}', port: '443', host: '{cdn}', sni: '{cdn}', tls: '1', insecure: '1', path: '', ask: '' };
+// insecure : allowInsecure, allumé sauf '0' (aussi pour les types d'avant). Les applis au moteur Xray de mi-2026 ou
+// plus récent, comme v2rayNG, refusent un lien qui le contient : l'admin peut alors l'éteindre dans le type.
 // ask : '1' = le revendeur donne lui-même le host et l'UUID en créant le client ; le chemin reste celui du type
 const V2_DEFAULT_PATH = { v2ray_vless: '/vless', v2ray_trojan: '/trojan' };
 
@@ -87,6 +89,7 @@ function save({ id, nodeId, name, kind, lines, v2, note, isActive }) {
       host: (v2 && v2.host) || DEFAULT_V2.host,
       sni: (v2 && v2.sni) || DEFAULT_V2.sni,
       tls: v2 && v2.tls === '0' ? '0' : '1',
+      insecure: v2 && v2.insecure === '0' ? '0' : '1',
       path: cleanPath(v2 && v2.path),
       ask: v2 && v2.ask === '1' ? '1' : ''
     } : undefined
@@ -254,7 +257,7 @@ function toSurfeoProfile(type, node) {
     if (!address) return null;
     return { type: 'v2ray', params: {
       protocol, address, port: parseInt(fill(type.v2.port), 10) || (tls ? 443 : 80), tls, sni: fill(type.v2.sni) || null, host: fill(type.v2.host) || address,
-      hosts: [], path: fill(type.v2.path) || V2_DEFAULT_PATH[type.kind], insecure: false, pin: null, mux: 8, proxy: null, payload: null, dns
+      hosts: [], path: fill(type.v2.path) || V2_DEFAULT_PATH[type.kind], insecure: tls && type.v2.insecure !== '0', pin: null, mux: 8, proxy: null, payload: null, dns
     } };
   }
   if (type.kind !== 'ssh') return null;
@@ -299,6 +302,7 @@ function v2Link({ type, vars, fill }, client, name) {
   vars.host = client.ws_host || fill(v.host);
   const q = new URLSearchParams({ security: tls ? 'tls' : 'none', type: 'ws', host: vars.host, path: wsPath });
   if (tls) q.set('sni', fill(v.sni));
+  if (tls && v.insecure !== '0') { q.set('allowInsecure', '1'); q.set('insecure', '1'); } // les deux noms : chaque appli lit le sien
   if (type.kind === 'v2ray_vless') q.set('encryption', 'none');
   const scheme = type.kind === 'v2ray_vless' ? 'vless' : 'trojan';
   return `${scheme}://${client.secret}@${fill(v.address)}:${fill(v.port)}?${q.toString()}#${encodeURIComponent(name)}`;
