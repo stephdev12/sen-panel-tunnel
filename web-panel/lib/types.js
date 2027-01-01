@@ -98,6 +98,28 @@ function save({ id, nodeId, name, kind, lines, v2, note, isActive }) {
     .run(nodeId, String(name).trim(), kind, fields, note || '', isActive ? 1 : 0).lastInsertRowid;
 }
 
+/**
+ * Supprime un type. Si des clients l'utilisent encore : ceux dont le serveur a déjà un type du même
+ * nom passent sur celui-là (leur fiche ne change pas) ; s'il en reste, le type est seulement retiré
+ * de la vente, sinon leur fiche serait perdue. Renvoie le nombre de clients qui l'utilisent encore.
+ */
+function remove(id) {
+  return db.transaction(() => {
+    const t = db.prepare('SELECT * FROM client_types WHERE id = ?').get(id);
+    if (!t) return 0;
+    const twin = db.prepare('SELECT id FROM client_types WHERE name = ? AND node_id = ? AND id != ?');
+    const move = db.prepare('UPDATE clients SET type_id = ? WHERE id = ?');
+    let left = 0;
+    for (const c of db.prepare('SELECT id, node_id FROM clients WHERE type_id = ? AND deleted = 0').all(t.id)) {
+      const same = twin.get(t.name, c.node_id, t.id);
+      if (same && c.node_id !== t.node_id) move.run(same.id, c.id); else left += 1;
+    }
+    if (left) db.prepare('UPDATE client_types SET is_active = 0 WHERE id = ?').run(t.id);
+    else db.prepare('DELETE FROM client_types WHERE id = ?').run(t.id);
+    return left;
+  })();
+}
+
 /** Type names a reseller may use (allowed_types = list of names). */
 function allowedNames(reseller) {
   try { return JSON.parse(reseller.allowed_types || '[]'); } catch { return []; }
@@ -267,4 +289,4 @@ function buildSheet(client) {
   return { title, typeName: type ? type.name : null, kind: type ? type.kind : null, server: node ? node.name : null, link: vars.link || null, lines, copyAll };
 }
 
-module.exports = { KINDS, DEFAULT_LINES, DEFAULT_V2, V2_DEFAULT_PATH, list, get, save, namesForReseller, serversForReseller, resellerServerTypes, allNames, pickForCreation, resolveForClient, toSurfeoProfile, buildSheet };
+module.exports = { KINDS, DEFAULT_LINES, DEFAULT_V2, V2_DEFAULT_PATH, list, get, save, remove, namesForReseller, serversForReseller, resellerServerTypes, allNames, pickForCreation, resolveForClient, toSurfeoProfile, buildSheet };

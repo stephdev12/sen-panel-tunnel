@@ -222,7 +222,8 @@ def apply_ssh(state, wanted):
             log(f'{u} {"bloqué" if want_locked else "actif"}')
 
     # Accounts the master no longer wants here (deleted or migrated away)
-    for u in [x for x, k in managed.items() if k == 'ssh' and x not in wanted]:
+    gone = [x for x, k in managed.items() if k == 'ssh' and x not in wanted]
+    for u in gone:
         run(['pkill', '-KILL', '-u', u])
         run(['userdel', '-r', u])
         for f in [usage_file(u)]:
@@ -234,7 +235,7 @@ def apply_ssh(state, wanted):
             d.pop(u, None)
         log(f'compte SSH supprimé : {u}')
 
-    write_users_db(wanted, set(managed))
+    write_users_db(wanted, set(managed) | set(gone))   # their users.db lines go too
 
 
 def write_users_db(wanted, managed_users):

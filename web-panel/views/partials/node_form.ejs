@@ -12,7 +12,7 @@
 <form class="form" method="post" action="<%= n ? u + '/edit' : '/admin/nodes' %>">
   <div class="field"><label for="nn">Nom</label><input id="nn" name="name" required maxlength="60" value="<%= n ? n.name : '' %>" placeholder="Paris 1" autocomplete="off"></div>
   <% if (n) { %>
-  <div class="field"><span class="lab">Nouveaux comptes</span><div class="seg" role="radiogroup"><% [['active', 'Acceptés'], ['closed', 'Refusés'], ['disabled', 'Arrêté']].forEach(([v, t]) => { %><label><input type="radio" name="status" value="<%= v %>"<%= n.status === v ? ' checked' : '' %>><span><%= t %></span></label><% }) %></div><p class="hint">« Arrêté » coupe aussi les comptes déjà dessus.</p></div>
+  <div class="field"><span class="lab">Nouveaux comptes</span><div class="seg" role="radiogroup"><% [['active', 'Acceptés'], ['closed', 'Refusés'], ['disabled', 'Arrêté']].forEach(([v, t]) => { %><label><input type="radio" name="status" value="<%= v %>"<%= n.status === v ? ' checked' : '' %>><span><%= t %></span></label><% }) %></div><p class="hint">« Arrêté » : le panel ne le gère plus et ne compte plus sa consommation. Déplacez ses comptes avant.</p></div>
   <% } %>
   <div class="field"><label for="ni">Adresse IP</label><input id="ni" name="ip" value="<%= n ? n.ip || '' : '' %>" inputmode="decimal" autocomplete="off" placeholder="51.15.20.30"></div>
   <div class="field"><label for="nd">Domaine <span class="opt">facultatif</span></label><input id="nd" name="domain" value="<%= n ? n.domain || '' : '' %>" inputmode="url" autocapitalize="none" autocomplete="off" spellcheck="false" placeholder="paris.exemple.com"></div>
@@ -25,10 +25,15 @@
   <button class="btn main-btn full" type="submit"><%= n ? 'Enregistrer' : 'Ajouter et voir la commande' %></button>
 </form>
 <% if (n) { %>
-  <% if (n.accounts && others.length) { %><details class="more"><summary><%- icon('move-right') %>Déplacer ses comptes<%- icon('chevron-down') %></summary><div class="in-more"><form class="form" method="post" action="<%= u %>/migrate" data-confirm="Les clients devront recevoir leur nouvelle fiche : leur connexion actuelle s'arrête." data-confirm-title="Déplacer <%= plural(n.accounts, 'compte') %> ?" data-confirm-ok="Déplacer" data-confirm-soft><div class="field"><label for="nt">Vers</label><select id="nt" name="to_id"><% others.forEach((o) => { %><option value="<%= o.id %>"><%= o.name %></option><% }) %></select><p class="hint">Utile si ce serveur est en panne ou trop chargé.</p></div><div class="note bad form-err" role="alert"><%- icon('circle-alert') %><span></span></div><button class="btn full" type="submit">Déplacer</button></form></div></details><% } %>
-  <% if (!n.is_local) { %><div class="stack">
-    <form method="post" action="<%= u %>/token" data-confirm="La commande précédente ne marchera plus et le serveur devra être relié à nouveau." data-confirm-title="Nouvelle commande d'installation ?" data-confirm-ok="Créer la commande" data-confirm-soft><button class="btn full" type="submit"><%- icon('key-round') %>Nouvelle commande d'installation</button></form>
-    <form method="post" action="<%= u %>/delete" data-confirm="Le panel ne le gérera plus. Le serveur lui-même n'est pas effacé." data-confirm-title="Supprimer <%= n.name %> ?" data-confirm-ok="Supprimer"><button class="btn full danger" type="submit"><%- icon('trash-2') %>Supprimer ce serveur</button></form>
-  </div><% } %>
+  <details class="more"><summary><%- icon('cpu') %>Répartir badvpn sur les cœurs<%- icon('chevron-down') %></summary><div class="in-more">
+    <p class="hint">badvpn porte les appels et les jeux, un seul cœur par instance. Collez ceci sur <%= n.is_local ? 'ce serveur' : n.name %>, en root : une instance par cœur, rien ne change pour les clients.</p>
+    <div class="kv"><button type="button" data-copy="<%= udpgw %>" data-copied="Commande copiée"><span class="grow"><span class="v mono" style="font-size:13px"><%= udpgw %></span></span><%- icon('copy') %></button></div>
+    <% if (m.udpgw != null && m.cpus) { %><p class="hint">En ce moment : <%= m.udpgw ? plural(m.udpgw, 'instance') : 'badvpn arrêté' %> pour <%= plural(m.cpus, 'cœur') %>.</p><% } %>
+  </div></details>
+  <div class="stack">
+    <% if (!n.is_local) { %><form method="post" action="<%= u %>/token" data-confirm="La commande précédente ne marchera plus et le serveur devra être relié à nouveau." data-confirm-title="Nouvelle commande d'installation ?" data-confirm-ok="Créer la commande" data-confirm-soft><button class="btn full" type="submit"><%- icon('key-round') %>Nouvelle commande d'installation</button></form><% } %>
+    <% if (others) { %><a class="btn full" href="<%= u %>/move" data-load><%- icon('move-right') %>Tout déplacer ailleurs</a><% } %>
+    <% if (!n.is_local) { %><a class="btn full danger" href="<%= u %>/delete" data-load><%- icon('trash-2') %>Supprimer ce serveur</a><% } %>
+  </div>
 <% } %>
 </div>

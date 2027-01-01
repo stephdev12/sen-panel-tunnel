@@ -457,6 +457,20 @@ CREATE TABLE IF NOT EXISTS usage_forward (
   PRIMARY KEY (node_id, username)
 );
 `);
+// Serveurs supprimés : s'ils tournent encore, ils reçoivent une liste vide et se vident. Les clés
+// d'activation non utilisées et le code de serveur d'un ancien panel importé restent valables ici.
+db.exec(`
+CREATE TABLE IF NOT EXISTS retired_nodes (
+  id INTEGER PRIMARY KEY,          -- même numéro que dans nodes (jamais réutilisé)
+  name TEXT NOT NULL,
+  token_hash TEXT,
+  ws_path TEXT,
+  last_report_id TEXT,
+  key_secret TEXT,
+  server_code TEXT,
+  created_at TEXT DEFAULT (datetime('now'))
+);
+`);
 try { db.exec('CREATE INDEX IF NOT EXISTS idx_app_accounts_reseller ON app_accounts(reseller_id)'); } catch {}
 try { db.exec('CREATE INDEX IF NOT EXISTS idx_clients_status_token ON clients(status_token)'); } catch {}
 try { db.exec('CREATE INDEX IF NOT EXISTS idx_app_accounts_status_token ON app_accounts(status_token)'); } catch {}

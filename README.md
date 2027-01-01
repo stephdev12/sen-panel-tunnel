@@ -37,6 +37,11 @@ affichée et collez-la sur le nouveau serveur.
 | `menu` | Protocoles et comptes du serveur, dans le terminal |
 | `sudo bash /opt/nova-x-tunnel/sen-diag.sh` | Diagnostic de vitesse |
 | `sudo bash /opt/nova-x-tunnel/sen-master-move.sh` | Changer de serveur maître sans rien perdre |
+| `curl -fsSL https://raw.githubusercontent.com/stephdev12/sen-panel-tunnel/main/sen-udpgw.sh \| sudo bash -s -- install --instances $(nproc)` | Une instance badvpn par cœur (appels, jeux, DNS). Détail : `sudo sen-udpgw status` |
+
+**Retirer un serveur** : Serveurs, puis le serveur, puis Supprimer. Le panel propose d'abord de tout
+passer sur un autre serveur : revendeurs, sous-admins, clients SSH et V2Ray, comptes Surfeo. Ses types
+et ses connexions sont supprimés avec lui.
 
 ## Qui fait quoi
 

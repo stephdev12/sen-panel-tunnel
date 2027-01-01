@@ -1,11 +1,20 @@
 <%- include('../partials/top', { title: 'Connexions' }) %>
 <div class="head"><div><h1>Connexions</h1><p>Un type, c'est la recette que le client recopie dans HTTP Custom, v2rayNG ou NPV Tunnel. Vos revendeurs le choisissent en créant un client.</p></div>
-  <div class="acts"><a class="btn main-btn" href="/admin/types/new" data-load data-wide data-new><%- icon('plus') %>Nouveau type</a></div></div>
+  <div class="acts"><% if (types.length) { %><button class="btn on-bg" type="button" data-pick="types" aria-pressed="false">Sélectionner</button><% } %><a class="btn main-btn" href="/admin/types/new" data-load data-wide data-new><%- icon('plus') %>Nouveau type</a></div></div>
 <%- include('../partials/connections_nav', { on: 'types' }) %>
 <% if (types.length) { %>
 <% if (types.length > 6) { %><div class="tools"><label class="find"><%- icon('search') %><span class="sr">Chercher</span><input type="search" data-find="types" placeholder="Chercher un type ou un serveur" autocapitalize="none" enterkeyhint="search"></label></div><% } %>
-<div class="list"><div class="rows" data-list="types"><% types.forEach((t) => { const k = kinds[t.kind] || { label: t.kind, icon: 'plug' }; %>
-  <a class="row" href="/admin/types/<%= t.id %>" data-load data-wide data-name="<%= t.name %> <%= t.node_name %> <%= k.label %>"><span class="tile-ic"><%- icon(k.icon) %></span><span class="grow"><span class="t cut"><%= t.name %></span><span class="d cut"><%= k.label %> · <%= t.node_name %> · <%= plural(t.used, 'client') %></span></span><%- t.is_active ? '' : pill('off') %><%- icon('chevron-right') %></a>
-<% }) %></div></div><div class="empty" data-none="types" hidden><h2>Rien trouvé</h2><p>Essayez un autre mot.</p></div>
+<% if (servers.length > 1) { %><div class="filters" role="group" aria-label="Serveur"><button type="button" data-filter="types" data-value="" aria-pressed="true">Tous<span class="n"><%= types.length %></span></button><% servers.forEach((s) => { %><button type="button" data-filter="types" data-value="<%= s.key %>" aria-pressed="false"><%= s.name %><span class="n"><%= s.types.length %></span></button><% }) %></div><% } %>
+<form method="post" action="/admin/types/delete" data-picker="types" data-confirm="Les clients qui utilisent encore un type gardent leur accès et leur fiche." data-confirm-title="Supprimer ?" data-confirm-ok="Supprimer">
+<div data-list="types" class="stack" style="gap:22px"><% servers.filter((s) => s.types.length).forEach((s) => { %>
+  <section data-group><% if (servers.length > 1) { %><div class="sec-h" style="margin-bottom:4px"><h2 class="cut"><%= s.name %></h2></div><% } %>
+  <div class="list"><div class="rows"><% s.types.forEach((t) => { const k = kinds[t.kind] || { label: t.kind, icon: 'plug' }; %>
+    <div class="row pk" data-name="<%= t.name %> <%= s.name %> <%= k.label %>" data-state="<%= s.key %>"><label><input type="checkbox" name="type_ids" value="<%= t.id %>" aria-label="Choisir <%= t.name %>, <%= s.name %>"><span aria-hidden="true"><%- icon('check') %></span></label>
+      <a href="/admin/types/<%= t.id %>" data-load data-wide><span class="tile-ic"><%- icon(k.icon) %></span><span class="grow"><span class="t cut"><%= t.name %></span><span class="d cut"><%= k.label %> · <%= plural(t.used, 'client') %></span></span><%- t.is_active ? '' : pill('off') %><%- icon('chevron-right') %></a></div>
+  <% }) %></div></div></section>
+<% }) %></div>
+<div class="empty" data-none="types" hidden><h2>Aucun type ici</h2><p>Créez-en un, ou ouvrez un type existant puis « Copier sur un autre serveur ».</p></div>
+<div class="pickbar" hidden><button class="btn" type="button" data-pick-all>Tout cocher</button><button class="btn solid-danger" type="submit" disabled><%- icon('trash-2') %><span data-pick-n>Supprimer</span></button></div>
+</form>
 <% } else { %><div class="card empty"><%- icon('plug') %><h2>Aucun type de compte</h2><p>Choisissez une connexion, donnez-lui un nom : le reste est déjà rempli avec les réglages de votre serveur.</p><a class="btn main-btn" href="/admin/types/new" data-load data-wide>Créer un type</a></div><% } %>
 <%- include('../partials/bottom') %>

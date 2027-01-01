@@ -24,4 +24,21 @@
     <button class="btn full" type="button" data-close>J'ai copié la commande</button>
   </div>
 </dialog><% } %>
+<% if (moved) { const d = moved; const msg = `Vos clients sont passés sur le serveur « ${d.to} ». Ouvrez chaque client dans le panel et renvoyez-lui sa fiche.` + (d.surfeo ? ' Ceux de l\'appli Surfeo n\'ont rien à recopier.' : ''); %>
+<dialog class="sheet" id="moved" data-auto aria-labelledby="moved-t"><div class="grab"></div>
+  <div class="sheet-h"><h2 id="moved-t">Tout est sur <%= d.to %></h2><button class="round" type="button" data-close aria-label="Fermer"><%- icon('x') %></button></div>
+  <div class="sheet-b">
+    <p class="mute"><%= [d.resellers && plural(d.resellers, 'revendeur'), d.subadmins && plural(d.subadmins, 'sous-admin'), d.clients && plural(d.clients, 'client'), d.surfeo && plural(d.surfeo, 'compte') + ' Surfeo'].filter(Boolean).join(', ') %>.<%= d.removed ? ` « ${d.from} » est supprimé.` : '' %> Les accès marchent là-bas dans la minute.</p>
+    <% if (d.check.length) { %><div class="note warn"><%- icon('triangle-alert') %><span>À vérifier dans Connexions : <%= d.check.join(', ') %>. Leur adresse était écrite à la main, elle mène peut-être encore à « <%= d.from %> ».</span></div><% } %>
+    <% if (d.noDomain.length) { %><div class="note warn"><%- icon('triangle-alert') %><span><%= d.to %> n'a ni domaine ni CDN, or ces connexions sont chiffrées : <%= d.noDomain.join(', ') %>. Ajoutez-lui un domaine, puis vérifiez-les dans Connexions.</span></div><% } %>
+    <% if (d.ownHosts) { %><div class="note warn"><%- icon('triangle-alert') %><span><%= plural(d.ownHosts, 'revendeur') %> utilise<%= d.ownHosts > 1 ? 'nt leurs' : ' ses' %> propres hosts Surfeo : faites-les pointer vers <%= d.to %>.</span></div><% } %>
+    <% if (d.over) { %><div class="note warn"><%- icon('triangle-alert') %><span><%= d.to %> dépasse sa capacité de <%= plural(d.over, 'compte') %> : vos revendeurs n'y créeront plus rien tant que vous ne l'augmentez pas.</span></div><% } %>
+    <% if (d.clients) { %><div class="field"><span class="lab">Message pour vos revendeurs</span><div class="kv"><button type="button" data-copy="<%= msg %>" data-copied="Message copié"><span class="grow"><span class="v"><%= msg %></span></span><%- icon('copy') %></button></div>
+      <% if (d.oldHost) { %><p class="hint">Si vous faites pointer <%= d.oldHost %> vers <%= d.to %>, la plupart des fiches déjà envoyées continuent de marcher.</p><% } %></div><% } %>
+    <% if (d.surfeo) { %><p class="hint">L'appli Surfeo prend la nouvelle connexion toute seule, dès qu'elle arrive à joindre le panel.</p><% } %>
+    <% if (d.renamed.length) { %><details class="more"><summary><%- icon('pencil') %><%= plural(d.renamed.length, 'nom changé', 'noms changés') %><%- icon('chevron-down') %></summary><div class="in-more"><p class="hint">Ces noms étaient déjà pris sur <%= d.to %>.</p><div class="rows"><% d.renamed.forEach((r) => { %><div class="row" style="min-height:52px"><span class="grow"><span class="t"><%= r.after %></span><span class="d"><%= r.before %><%= r.owner ? ' · ' + r.owner : '' %></span></span></div><% }) %></div></div></details><% } %>
+    <% if (d.typesCopied.length || d.profilesCopied.length) { %><p class="hint">Recopié<%= d.typesCopied.length + d.profilesCopied.length > 1 ? 's' : '' %> sur <%= d.to %> : <%= [...d.typesCopied, ...d.profilesCopied].join(', ') %>.</p><% } %>
+    <button class="btn full" type="button" data-close>Terminé</button>
+  </div>
+</dialog><% } %>
 <%- include('../partials/bottom') %>

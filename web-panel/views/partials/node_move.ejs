@@ -1,0 +1,29 @@
+<% const people = has.resellers + has.subadmins; const gone = [has.types && plural(has.types, 'type'), has.profiles && plural(has.profiles, 'connexion') + ' Surfeo'].filter(Boolean).join(' et '); %>
+<%- include('sheet_head', { title: remove ? `Supprimer ${n.name}` : `Déplacer ${n.name}` }) %>
+<div class="sheet-b">
+<% if (has.empty) { %>
+  <p class="mute"><%= remove ? 'Personne n\'est sur ce serveur.' + (gone ? ` Ses réglages partent avec lui : ${gone}.` : '') : 'Ce serveur est vide : il n\'y a rien à déplacer.' %></p>
+  <% if (remove) { %><form class="form" method="post" action="/admin/nodes/<%= n.id %>/delete">
+    <div class="note bad form-err" role="alert"><%- icon('circle-alert') %><span></span></div>
+    <button class="btn full solid-danger" type="submit">Supprimer</button><button class="btn full" type="button" data-close>Annuler</button></form><% } %>
+<% } else { %>
+  <p class="mute"><%= remove ? 'Tout ce qui est dessus passe d\'abord sur un autre serveur.' : 'Tout ce qui est dessus passe sur un autre serveur. Celui-ci reste, vide.' %> Mots de passe, quotas et dates ne changent pas.</p>
+  <% const tiles = [['Revendeurs', has.resellers], ['Sous-admins', has.subadmins], ['SSH', has.ssh], ['V2Ray', has.v2ray], ['Surfeo', has.surfeo]].filter(([, v]) => v); %>
+  <dl class="facts2" style="grid-template-columns:repeat(<%= Math.min(3, tiles.length) %>,1fr)"><% tiles.forEach(([k, v]) => { %><div><dt><%= k %></dt><dd><%= nb(v, 0) %></dd></div><% }) %></dl>
+  <% if (!targets.length) { %>
+    <div class="note warn"><%- icon('triangle-alert') %><span>Il n'y a pas d'autre serveur pour les recevoir. Ajoutez-en un d'abord.</span></div>
+    <a class="btn main-btn full" href="/admin/nodes/new" data-load><%- icon('plus') %>Ajouter un serveur</a>
+  <% } else { %>
+  <form class="form" method="post" action="/admin/nodes/<%= n.id %>/<%= remove ? 'delete' : 'migrate' %>">
+    <div class="field"><span class="lab">Nouveau serveur</span><div class="pick">
+      <% targets.forEach((t, i) => { const miss = has.clients - t.free; const warn = !t.isOnline || miss > 0 || t.closed; %>
+      <label><input type="radio" name="to_id" value="<%= t.id %>"<%= i ? '' : ' checked' %>><span class="tile-ic<%= warn ? ' warn' : '' %>"><%- icon(warn ? 'triangle-alert' : 'server') %></span><span class="grow"><span class="t cut"><%= t.name %></span><span class="d"><%= [!t.isOnline && 'Hors ligne', t.closed && 'Refuse les nouveaux comptes', miss > 0 ? `Il manque ${plural(miss, 'place')}` : plural(Math.max(0, t.free), 'place') + (t.free > 1 ? ' libres' : ' libre')].filter(Boolean).join(' · ') %></span></span></label>
+      <% }) %></div></div>
+    <% if (remove && gone) { %><p class="hint">Ses réglages sont supprimés avec lui (<%= gone %>). Ceux qui manquent là-bas y sont recopiés.</p><% } %>
+    <% if (has.clients) { %><div class="note info"><%- icon('info') %><span><%= plural(has.clients, 'client') %> SSH ou V2Ray devr<%= has.clients > 1 ? 'ont' : 'a' %> recevoir <%= has.clients > 1 ? 'leur' : 'sa' %> nouvelle fiche.</span></div><% } %>
+    <div class="note bad form-err" role="alert"><%- icon('circle-alert') %><span></span></div>
+    <button class="btn full <%= remove ? 'solid-danger' : 'main-btn' %>" type="submit"><%= remove ? 'Déplacer et supprimer' : 'Tout déplacer' %></button>
+  </form>
+  <% } %>
+<% } %>
+</div>

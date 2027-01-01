@@ -8,7 +8,6 @@ const fs = require('fs');
 const crypto = require('crypto');
 const config = require('../config');
 const db = require('../db/database');
-const audit = require('./audit');
 
 const AGENT_CONF = '/etc/novaxtunnel/agent.conf';
 const ONLINE_WINDOW_SEC = 120;
@@ -43,7 +42,12 @@ function regenerateToken(id) {
 
 function authenticate(token) {
   if (!token) return null;
-  return db.prepare("SELECT * FROM nodes WHERE token_hash = ? AND status != 'disabled'").get(hashToken(token)) || null;
+  const hash = hashToken(token);
+  const node = db.prepare("SELECT * FROM nodes WHERE token_hash = ? AND status != 'disabled'").get(hash);
+  if (node) return node;
+  // Serveur supprimé du panel mais encore allumé : reconnu pour qu'il retire ses comptes (nodeApi)
+  const old = db.prepare('SELECT * FROM retired_nodes WHERE token_hash = ?').get(hash);
+  return old ? { ...old, retired: true } : null;
 }
 
 function accountCount(nodeId) {
@@ -120,31 +124,6 @@ function pickNodeForNewAccount() {
     throw new Error('Tous les serveurs sont pleins ou fermés : ajoutez un serveur ou augmentez sa capacité.');
   }
   return candidates[0];
-}
-
-/** Moves every account of one server to another (the agents create/remove them). */
-function migrateAccounts(fromId, toId, actor) {
-  const from = db.prepare('SELECT * FROM nodes WHERE id = ?').get(fromId);
-  const to = db.prepare('SELECT * FROM nodes WHERE id = ?').get(toId);
-  if (!from || !to) throw new Error('Serveur introuvable.');
-  if (from.id === to.id) throw new Error('Choisissez un serveur de destination différent.');
-  if (to.status === 'disabled') throw new Error('Le serveur de destination est désactivé.');
-  // Accounts whose name already exists on the destination stay where they are.
-  const moving = db.prepare(`
-    SELECT id, identifier, reseller_id FROM clients
-    WHERE node_id = ? AND deleted = 0 AND type IN ('ssh','xray')
-      AND identifier COLLATE NOCASE NOT IN (SELECT identifier FROM clients WHERE node_id = ? AND deleted = 0)
-      AND identifier COLLATE NOCASE NOT IN (SELECT username FROM app_accounts WHERE node_id = ?)
-  `).all(from.id, to.id, to.id);
-  const move = db.prepare('UPDATE clients SET node_id = ?, online = 0 WHERE id = ?');
-  db.transaction(() => {
-    for (const c of moving) { move.run(to.id, c.id); forwardUsage(from.id, c.identifier, 'client', c.id, c.reseller_id); }
-  })();
-  const moved = moving.length;
-  const left = accountCount(from.id);
-  audit.log(actor.type, actor.name, 'node_migrate',
-    `Migration de ${moved} compte(s) de "${from.name}" vers "${to.name}"` + (left ? ` (${left} non déplacé(s) : nom déjà pris sur la destination)` : ''), null);
-  return moved;
 }
 
 /** Values usable in client-type presets: {ip} {domain} {cdn} {path}. */
@@ -252,7 +231,6 @@ module.exports = {
   accountCount,
   listWithStats,
   pickNodeForNewAccount,
-  migrateAccounts,
   templateVars,
   ensureLocalNode,
   liveNodeIds,
