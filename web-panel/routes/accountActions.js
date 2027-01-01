@@ -54,12 +54,12 @@ function viewSurfeo(where = '1 = 1', ...params) {
   }));
 }
 
-/** Host et chemin propres au client : affichés si le revendeur les a remplis, ou si son type les demande. */
+/** Host propre au client : affiché si le revendeur l'a rempli, ou si son type le demande. */
 function wsOf(c) {
   if (c.type !== 'xray') return null;
   const t = types.resolveForClient(c);
   if (!c.ws_host && !(t && t.v2 && t.v2.ask === '1')) return null;
-  return { host: c.ws_host || '', path: c.ws_path || '', defaultPath: (t && (t.v2.path || types.V2_DEFAULT_PATH[t.kind])) || '/vless' };
+  return { host: c.ws_host || '' };
 }
 
 function clientActions(router, { find, home, actor, base }) {
@@ -81,13 +81,8 @@ function clientActions(router, { find, home, actor, base }) {
   router.get('/clients/:id', page('partials/client_detail', (c) => ({ c: viewClient(c), history: usage.last14('client', c), ws: wsOf(c) })));
   router.get('/clients/:id/sheet', page('partials/client_sheet', (c) => ({ c: viewClient(c), sheet: types.buildSheet(c) })));
 
-  // NPV Tunnel : fichier bloqué sur le téléphone du client, ou lien à partager
-  router.get('/clients/:id/npv', page('partials/npv_sheet', (c) => {
-    const file = npv.fileOf(c.id);
-    let text = null;
-    try { if (file && !file.recipients) text = npv.sshText(c); } catch { /* serveur sans adresse */ }
-    return { c, file, title: npv.titleOf(c), v2: npv.canSubscribe(c), pastable: !!file && npv.pastable(c, file), sshText: text };
-  }));
+  // NPV Tunnel : fichier bloqué sur le téléphone du client
+  router.get('/clients/:id/npv', page('partials/npv_sheet', (c) => ({ c, file: npv.fileOf(c.id), title: npv.titleOf(c), v2: npv.canSubscribe(c) })));
   const npvAction = (fn) => async (req, res) => {
     const c = find(req, req.params.id);
     const to = c ? home(req, c) : base;
@@ -99,7 +94,7 @@ function clientActions(router, { find, home, actor, base }) {
     } catch (e) { return res.fail(to, e); }
   };
   router.post('/clients/:id/npv', npvAction((c, req, res) => npv.make(c, {
-    kind: req.body.kind, audience: req.body.audience, keys: req.body.public_key, mobileOnly: req.body.mobile_only === '1'
+    kind: req.body.kind, keys: req.body.public_key, mobileOnly: req.body.mobile_only === '1'
   }, res.locals.panelBaseUrl, actor(req))));
   router.post('/clients/:id/npv/cancel', npvAction((c, req) => npv.cancel(c, actor(req))));
 

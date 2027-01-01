@@ -22,7 +22,7 @@
     <% if (list.length) { %>
     <div class="field"<% if (zivpn) { %> data-when="type_id=<%= list.map((t) => t.id).join('|') %>"<% } %>><label for="un">Nom du client</label><input id="un" name="username" required minlength="3" maxlength="32" pattern="[a-zA-Z][a-zA-Z0-9_\-]{2,31}" title="3 à 32 caractères : lettres sans accent, chiffres, tiret. Commence par une lettre." autocomplete="off" autocapitalize="none" autocorrect="off" spellcheck="false" placeholder="aicha2026"><p class="hint">Sans espace ni accent.</p></div>
     <% } %>
-    <% if (ask.length) { %><div class="form" data-when="type_id=<%= ask.map((t) => t.id).join('|') %>"><%- include('ws_fields', { host: hosts[0] || '', path: '', defaultPath: [...new Set(ask.map((t) => t.path))].join(' ou '), hosts }) %>
+    <% if (ask.length) { %><div class="form" data-when="type_id=<%= ask.map((t) => t.id).join('|') %>"><%- include('ws_host', { host: hosts[0] || '', hosts }) %>
       <div class="field"><label for="uu">UUID <span class="opt">facultatif</span></label><input id="uu" name="uuid" class="mono" autocomplete="off" autocapitalize="none" spellcheck="false" placeholder="Vide : créé pour vous"></div></div><% } %>
     <% if (withPwd.length) { %><div class="field" data-when="type_id=<%= withPwd.join('|') %>"><label for="pw">Mot de passe <span class="opt">facultatif</span></label><input id="pw" name="password" autocomplete="off" autocapitalize="none" spellcheck="false" placeholder="Vide : choisi pour vous"></div><% } %>
     <%- include('duration', { dateName: 'expiryDate' }) %>

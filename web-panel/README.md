@@ -31,18 +31,18 @@ L'ancien nom, `novaxpanel`, marche toujours.
 
 1. Admin : **Connexions → NPV Tunnel**, coller la clé API (gratuite sur npvtunnel.com/creators).
    Elle est essayée, enregistrée, puis plus jamais affichée.
-2. Admin, pour un type V2Ray : allumer **Rempli par le revendeur** si chaque client a son host,
-   son chemin ou son UUID. Le reste vient toujours du type.
-3. Revendeur : sur la fiche d'un client, **NPV Tunnel**. Il choisit la protection (lien à partager, ou
-   fichier bloqué sur son téléphone avec sa clé publique) et, en V2Ray, ce que le client voit (son
-   forfait, ou la connexion seule).
+2. Admin, pour un type V2Ray : allumer **Rempli par le revendeur** si chaque client a son host ou
+   son UUID. Le chemin et le reste viennent toujours du type.
+3. Revendeur : sur la fiche d'un client, **NPV Tunnel**. Il colle la clé publique du client
+   (dans l'application : More → My public key ; une par téléphone) et, en V2Ray, choisit ce que le
+   client voit : son forfait, ou la connexion seule.
 
 - Chaque clé a une limite de fichiers par jour, commune à tous les revendeurs. Un fichier est gardé et
   n'est refait que si la connexion du client a changé.
-- V2Ray : le lien `/npv/…` se colle dans NPV avec le bouton +, ou s'ouvre dans un navigateur pour avoir
-  le fichier. Collé, il donne la connexion en clair à l'application ; pour la cacher vraiment, bloquer
-  le fichier sur le téléphone du client.
-- SSH : toujours un fichier, jamais un abonnement. NPV Tunnel refuse le SSH dans un abonnement, donc il
+- Sans clé publique, aucun fichier : il ne s'ouvre que sur les téléphones choisis. Le client ouvre le lien
+  `/npv/…` dans son navigateur et télécharge le fichier. Un ancien lien créé sans clé ne donne plus rien ;
+  il remarche dès que le revendeur colle la clé.
+- SSH : jamais d'abonnement. NPV Tunnel refuse le SSH dans un abonnement, donc il
   n'affiche pas le forfait : le message d'ouverture donne la page de suivi.
 - L'abonnement (`/sub/…`) demande un panel ouvert par son nom de domaine, en https.
 - Le mode SSH de NPV se déduit des lignes du type (port, payload, proxy, SNI). Un type avec plusieurs

@@ -478,7 +478,7 @@ try { db.exec('CREATE INDEX IF NOT EXISTS idx_app_accounts_status_token ON app_a
 // ---- NPV Tunnel ---------------------------------------------------------------------------
 // Host et chemin WebSocket propres à un client (rempli par le revendeur, sinon ceux du type),
 // et adresse secrète de son abonnement (différente de sa page de suivi : elle contient ses accès)
-for (const col of ['ws_host TEXT', 'ws_path TEXT', 'sub_token TEXT']) { try { db.exec(`ALTER TABLE clients ADD COLUMN ${col}`); } catch {} }
+for (const col of ['ws_host TEXT', 'sub_token TEXT']) { try { db.exec(`ALTER TABLE clients ADD COLUMN ${col}`); } catch {} }
 for (const col of ['npv_brand TEXT', 'npv_message TEXT']) { try { db.exec(`ALTER TABLE resellers ADD COLUMN ${col}`); } catch {} }
 db.exec(`
 CREATE UNIQUE INDEX IF NOT EXISTS idx_clients_sub_token ON clients(sub_token);
@@ -486,7 +486,7 @@ CREATE TABLE IF NOT EXISTS npv_files (
   client_id INTEGER PRIMARY KEY REFERENCES clients(id) ON DELETE CASCADE,
   token TEXT NOT NULL UNIQUE,      -- page de téléchargement /npv/<token>
   kind TEXT NOT NULL,              -- 'subscription' (forfait affiché) | 'configs' (connexion seule)
-  recipients TEXT NOT NULL DEFAULT '', -- clés publiques NPV ; vide = s'ouvre sur tous les téléphones
+  recipients TEXT NOT NULL DEFAULT '', -- clés publiques NPV ; vide = ancien fichier sans clé, plus servi
   mobile_only INTEGER NOT NULL DEFAULT 0,
   base_url TEXT NOT NULL,
   fingerprint TEXT NOT NULL,       -- contenu scellé : un fichier n'est refait que s'il a changé
