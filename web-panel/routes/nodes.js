@@ -1,10 +1,10 @@
-// Serveurs : ajout, commande d'installation, capacité, déplacement des comptes.
+// Serveurs : ajout, commande d'installation, capacité, déplacement complet, suppression.
 const express = require('express');
 const db = require('../db/database');
 const nodes = require('../lib/nodes');
+const migration = require('../lib/migration');
 const audit = require('../lib/audit');
 const input = require('../lib/input');
-const ui = require('../lib/ui');
 const { takeOnce } = require('./accountActions');
 const { requireAdmin } = require('../middleware/auth');
 
@@ -13,8 +13,11 @@ router.use(requireAdmin);
 
 const HOME = '/admin/nodes';
 const RAW = 'https://raw.githubusercontent.com/stephdev12/sen-panel-tunnel/main';
+// badvpn n'utilise qu'un cœur par instance : une instance par cœur, même port pour les clients
+const UDPGW = `curl -fsSL ${RAW}/sen-udpgw.sh | sudo bash -s -- install --instances $(nproc)`;
 const act = (fn) => (req, res) => { try { res.done(HOME, fn(req)); } catch (e) { res.fail(HOME, e); } };
 const log = (req, action, text) => audit.log('admin', req.session.username, action, text, null);
+const who = (req) => ({ type: 'admin', name: req.session.username });
 const find = (id) => { const n = db.prepare('SELECT * FROM nodes WHERE id = ?').get(id); if (!n) throw new Error('Serveur introuvable.'); return n; };
 
 /** Nom de domaine ou adresse IP, sans https:// ni chemin. Ces valeurs vont dans la commande d'installation. */
@@ -39,7 +42,7 @@ router.get('/', (req, res) => {
     const base = `curl -fsSL ${RAW}/sen-node.sh | sudo bash -s -- --master ${res.locals.panelBaseUrl} --token ${once.token}`;
     install = { node, cmd: `${base} --ws-path ${node ? node.ws_path : '/sen'}`, relink: `${base} --relink`, renewed: !!once.renewed };
   }
-  res.render('admin/nodes', { nav: 'nodes', nodes: list, install });
+  res.render('admin/nodes', { nav: 'nodes', nodes: list, install, moved: takeOnce(req, 'nodeMoved') });
 });
 
 router.get('/new', (req, res) => res.sheet('partials/node_form', { nav: 'nodes', backTo: HOME, n: null }));
@@ -47,7 +50,7 @@ router.get('/:id(\\d+)', (req, res) => {
   const list = nodes.listWithStats();
   const n = list.find((x) => x.id === parseInt(req.params.id, 10));
   if (!n) return res.redirect(HOME);
-  return res.sheet('partials/node_form', { nav: 'nodes', backTo: HOME, n, others: list.filter((x) => x.id !== n.id && x.status !== 'disabled') });
+  return res.sheet('partials/node_form', { nav: 'nodes', backTo: HOME, n, udpgw: UDPGW, others: list.some((x) => x.id !== n.id && x.status !== 'disabled') });
 });
 
 router.post('/', act((req) => {
@@ -83,22 +86,29 @@ router.post('/:id/token', act((req) => {
   return null;
 }));
 
-router.post('/:id/migrate', act((req) => {
-  const from = find(req.params.id);
-  const to = find(parseInt(req.body.to_id, 10));
-  const moved = nodes.migrateAccounts(from.id, to.id, { type: 'admin', name: req.session.username });
-  return `${ui.plural(moved, 'compte')} déplacé${moved > 1 ? 's' : ''} vers ${to.name}. Renvoyez la nouvelle fiche aux clients.`;
-}));
+/** Écran « tout déplacer » / « supprimer » : ce qu'il y a dessus, et quel serveur le reprend. */
+const moveSheet = (remove) => (req, res) => {
+  const list = nodes.listWithStats();
+  const n = list.find((x) => x.id === parseInt(req.params.id, 10));
+  if (!n || (remove && n.is_local)) return res.redirect(HOME);
+  const has = migration.inventory(n);
+  // Le meilleur choix d'abord : en ligne, ouvert, avec assez de place
+  const rank = (t) => (t.isOnline ? 4 : 0) + (t.closed ? 0 : 2) + (t.free >= has.clients ? 1 : 0);
+  const targets = list.filter((x) => x.id !== n.id && x.status !== 'disabled')
+    .map((x) => ({ id: x.id, name: x.name, isOnline: x.isOnline, closed: x.status === 'closed', free: x.max_accounts - x.accounts }))
+    .sort((a, b) => (rank(b) - rank(a)) || (b.free - a.free));
+  return res.sheet('partials/node_move', { nav: 'nodes', backTo: HOME, n, has, targets, remove });
+};
+router.get('/:id(\\d+)/move', moveSheet(false));
+router.get('/:id(\\d+)/delete', moveSheet(true));
 
-router.post('/:id/delete', act((req) => {
-  const n = find(req.params.id);
-  if (n.is_local) throw new Error('Le serveur principal ne peut pas être supprimé.');
-  if (nodes.accountCount(n.id) > 0) throw new Error('Déplacez d\'abord ses comptes vers un autre serveur.');
-  const sfo = db.prepare('SELECT COUNT(*) AS n FROM app_accounts WHERE node_id = ?').get(n.id).n;
-  if (sfo > 0) throw new Error(`${ui.plural(sfo, 'compte')} Surfeo sont encore sur ce serveur : supprimez-les d'abord.`);
-  db.prepare('DELETE FROM nodes WHERE id = ?').run(n.id);
-  log(req, 'node_delete', `Serveur « ${n.name} » supprimé`);
-  return `« ${n.name} » est supprimé.`;
-}));
+const moveAll = (req, remove) => {
+  const toId = parseInt(req.body.to_id, 10);
+  if (!toId) throw new Error('Choisissez le serveur qui reprend ses comptes.');
+  req.session.nodeMoved = migration.move(find(req.params.id).id, toId, { remove, actor: who(req) });
+  return null; // le bilan s'ouvre au retour sur la page
+};
+router.post('/:id/migrate', act((req) => moveAll(req, false)));
+router.post('/:id/delete', act((req) => (req.body.to_id ? moveAll(req, true) : `« ${migration.removeEmpty(find(req.params.id).id, who(req))} » est supprimé.`)));
 
 module.exports = router;

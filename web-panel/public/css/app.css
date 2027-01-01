@@ -406,6 +406,22 @@ details.more .field input:not([type=checkbox]):not([type=radio]), details.more .
 .client { max-width: 480px; margin: 0 auto; padding: calc(16px + var(--safe-t)) 16px calc(36px + var(--safe-b)); display: grid; gap: 12px; }
 .client > * { min-width: 0; }
 
+/* liste où l'on peut cocher plusieurs lignes (bouton « Sélectionner ») */
+.pk { position: relative; padding: 0 !important; transition: padding-left 180ms var(--ease); }
+.pk > a { display: flex; align-items: center; gap: 14px; flex: 1; min-width: 0; padding: 14px 0; text-decoration: none; }
+.pk > a > .ic:last-child { color: var(--ink-2); width: 18px; height: 18px; }
+.pk > label { position: absolute; inset: 0; display: none; cursor: pointer; }
+.pk > label input { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; opacity: 0; cursor: pointer; }
+.pk > label span { position: absolute; left: 0; top: calc(50% - 13px); width: 26px; height: 26px; display: grid; place-items: center; border-radius: 50%; box-shadow: inset 0 0 0 2px var(--line-2); color: transparent; transition: background-color 140ms ease; }
+.pk > label span .ic { width: 16px; height: 16px; }
+.pk > label input:checked + span { background: var(--accent); color: var(--card); box-shadow: none; }
+.pk > label input:focus-visible + span { outline: 2px solid var(--accent); outline-offset: 2px; }
+.picking .pk { padding-left: 40px !important; }
+.picking .pk > label { display: block; }
+.picking .pk > a > .ic:last-child { visibility: hidden; }
+.pickbar { position: sticky; z-index: 15; bottom: calc(var(--tab-h) + 12px + var(--safe-b)); display: flex; justify-content: space-between; gap: 8px; margin-top: 16px; padding: 8px; border-radius: 30px; background: var(--card); box-shadow: 0 6px 24px rgba(0, 0, 0, .14); }
+@media (min-width: 900px) { .pickbar { bottom: 24px; } }
+
 @media (hover: hover) and (pointer: fine) {
   .btn:hover, .round:hover, .tile:hover { background: var(--press); }
   .btn.main-btn:hover, .round.ink:hover, .tile.key:hover { background: var(--btn); opacity: .88; }
@@ -413,7 +429,7 @@ details.more .field input:not([type=checkbox]):not([type=radio]), details.more .
   .btn.on-bg:hover { background: var(--card); opacity: .8; }
   .stat:hover .go { background: var(--btn); color: var(--btn-ink); }
   .stat.ink:hover .go { background: var(--accent); color: #fff; }
-  a.row:hover .t, button.row:hover .t { text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: 3px; }
+  a.row:hover .t, button.row:hover .t, .pk > a:hover .t { text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: 3px; }
   .side .it:not(.on):hover { background: var(--press); color: var(--ink); }
   .filters button:hover, .pick label:hover { color: var(--ink); }
   .days button:hover i { background: var(--accent); }

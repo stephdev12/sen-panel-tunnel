@@ -184,14 +184,44 @@
           var ok = (!s || norm(it.dataset.name).indexOf(s) >= 0) && (!f || (' ' + it.dataset.state + ' ').indexOf(' ' + f + ' ') >= 0);
           it.hidden = !ok; if (ok) n++;
         });
+        $$('[data-group]', list).forEach(function (g) { g.hidden = !$('[data-name]:not([hidden])', g); });
         if (none) none.hidden = n > 0 || !items.length;
         list.hidden = !n;
+        list.dispatchEvent(new Event('shown', { bubbles: true }));
       };
       if (q) q.addEventListener('input', run);
       btns.forEach(function (b) {
         b.addEventListener('click', function () { f = b.dataset.value; btns.forEach(function (x) { x.setAttribute('aria-pressed', x === b ? 'true' : 'false'); }); run(); });
         if (b.dataset.value && location.hash === '#' + b.dataset.value) b.click();
       });
+    });
+  }
+
+  /* ---------- cocher plusieurs lignes ---------- */
+  function picker(root) {
+    $$('form[data-picker]', root).forEach(function (form) {
+      var id = form.dataset.picker, btn = $('[data-pick="' + id + '"]'), bar = $('.pickbar', form), all = $('[data-pick-all]', bar), del = $('[type=submit]', bar);
+      if (!btn) return;
+      var rows = function () { return $$('.pk', form).filter(function (r) { return !r.hidden; }); };
+      var box = function (r) { return $('input[type=checkbox]', r); };
+      var show = function () {
+        // une ligne cachée par un filtre n'est jamais supprimée à l'insu de la personne
+        $$('.pk[hidden] input', form).forEach(function (i) { i.checked = false; });
+        var r = rows(), n = r.filter(function (x) { return box(x).checked; }).length;
+        del.disabled = !n; $('[data-pick-n]', del).textContent = n ? 'Supprimer (' + n + ')' : 'Supprimer';
+        all.textContent = r.length && n === r.length ? 'Tout décocher' : 'Tout cocher';
+        form.dataset.confirmTitle = 'Supprimer ' + n + (n > 1 ? ' types ?' : ' type ?');
+      };
+      var mode = function (on) {
+        form.classList.toggle('picking', on); bar.hidden = !on;
+        btn.setAttribute('aria-pressed', on ? 'true' : 'false'); btn.textContent = on ? 'Annuler' : 'Sélectionner';
+        $$('.pk > a', form).forEach(function (a) { a.inert = on; });
+        if (!on) $$('.pk input', form).forEach(function (i) { i.checked = false; });
+        show();
+      };
+      btn.addEventListener('click', function () { mode(!form.classList.contains('picking')); });
+      all.addEventListener('click', function () { var r = rows(), on = r.some(function (x) { return !box(x).checked; }); r.forEach(function (x) { box(x).checked = on; }); show(); });
+      form.addEventListener('change', show); form.addEventListener('shown', show);
     });
   }
 
@@ -226,7 +256,7 @@
   function init(root) {
     $$('dialog', root).forEach(wire); if (root.tagName === 'DIALOG') wire(root);
     $$('form', root).forEach(when);
-    lists(root);
+    lists(root); picker(root);
     var t = null; try { t = localStorage.getItem('surfeo-theme'); } catch (e) { /* stockage refusé */ }
     $$('input[name="surfeo-theme"]', root).forEach(function (i) { i.checked = i.value === (t || 'auto'); });
     S.ready.forEach(function (fn) { fn(root); });

@@ -255,7 +255,7 @@ router.get('/servers', (req, res) => {
     try {
       const master = rows.find((r) => r.is_master) || rows[0];
       const masterUrl = master ? master.api_url : 'https://panel.senstudio.space:2045';
-      for (const n of db.prepare("SELECT name, server_code FROM nodes WHERE import_done = 1 AND server_code IS NOT NULL AND server_code != ''").all()) {
+      for (const n of db.prepare("SELECT name, server_code FROM nodes WHERE import_done = 1 AND server_code IS NOT NULL AND server_code != '' UNION ALL SELECT name, server_code FROM retired_nodes WHERE server_code IS NOT NULL AND server_code != ''").all()) {
         const code = String(n.server_code).toUpperCase();
         if (master && code === String(master.code).toUpperCase()) continue;
         serverMap[code] = { name: (serverMap[code] && serverMap[code].name) || n.name, api: [masterUrl], isMaster: false };
@@ -444,7 +444,7 @@ router.post('/activate', express.json(), (req, res) => {
     if (!keyRecord) {
       // Keys created by an old panel imported into this one were hashed with its own secret
       const norm = String(key).trim().toUpperCase();
-      for (const n of db.prepare('SELECT key_secret FROM nodes WHERE key_secret IS NOT NULL').all()) {
+      for (const n of db.prepare('SELECT key_secret FROM nodes WHERE key_secret IS NOT NULL UNION SELECT key_secret FROM retired_nodes WHERE key_secret IS NOT NULL').all()) {
         const h = require('crypto').createHmac('sha256', n.key_secret).update(norm).digest('hex');
         keyRecord = db.prepare('SELECT * FROM activation_keys WHERE key_hash = ?').get(h);
         if (keyRecord) break;

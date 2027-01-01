@@ -17,6 +17,8 @@ router.use((req, res, next) => {
 
 // Accounts that must exist on this server.
 router.get('/state', (req, res) => {
+  // Supprimé du panel : ses comptes sont ailleurs, il ne doit plus en garder aucun
+  if (req.node.retired) return res.json({ node: { id: req.node.id, name: req.node.name, wsPath: req.node.ws_path }, accounts: [] });
   const rows = db.prepare(`
     SELECT id, identifier, type, secret, max_connections, status, expiry_date, quota_gb, usage_bytes, node_id
     FROM clients
@@ -75,7 +77,7 @@ router.post('/report', (req, res) => {
   // Scoped to this server: two imported servers may have accounts with the same name.
   const findClient = db.prepare('SELECT id, reseller_id FROM clients WHERE node_id = ? AND identifier = ? AND deleted = 0');
   const findApp = db.prepare('SELECT id, reseller_id FROM app_accounts WHERE node_id = ? AND username = ?');
-  const addClient = db.prepare('UPDATE clients SET usage_bytes = usage_bytes + ? WHERE id = ?');
+  const addClient = db.prepare('UPDATE clients SET usage_bytes = usage_bytes + ? WHERE id = ? AND deleted = 0');
   const addApp = db.prepare('UPDATE app_accounts SET usage_bytes = usage_bytes + ? WHERE id = ?');
   const findForward = db.prepare('SELECT * FROM usage_forward WHERE node_id = ? AND username = ?');
   const bumpDaily = db.prepare(`INSERT INTO usage_daily (owner_kind, owner_id, day, bytes) VALUES (?, ?, ?, ?)
@@ -84,12 +86,13 @@ router.post('/report', (req, res) => {
   const setAppOnline = db.prepare('UPDATE app_accounts SET online = ? WHERE node_id = ? AND username = ?');
   const today = require('../lib/usage').dayOf();
   const touched = { clientIds: new Set(), resellerIds: new Set() };
+  const table = req.node.retired ? 'retired_nodes' : 'nodes';
   let duplicate = false;
 
   db.transaction(() => {
     // Un serveur renvoie le MÊME rapport (même id) tant qu'il n'a pas reçu la réponse : si on
     // l'a déjà compté (réponse perdue en route), on ne l'ajoute pas une deuxième fois.
-    duplicate = !!(reportId && db.prepare('SELECT last_report_id FROM nodes WHERE id = ?').get(nodeId).last_report_id === reportId);
+    duplicate = !!(reportId && db.prepare(`SELECT last_report_id FROM ${table} WHERE id = ?`).get(nodeId).last_report_id === reportId);
     if (!duplicate) {
       for (const [user, bytes] of Object.entries(usage)) {
         const n = Math.floor(Number(bytes));
@@ -109,14 +112,20 @@ router.post('/report', (req, res) => {
         // Compte supprimé ou déplacé entre-temps : ses derniers octets comptent quand même
         const f = findForward.get(nodeId, user);
         if (!f) continue;
-        if (f.target_id && f.kind === 'client') {
-          addClient.run(n, f.target_id); bumpDaily.run('client', f.target_id, today, n); touched.clientIds.add(f.target_id);
+        // (un compte déplacé puis supprimé n'a plus de compteur : c'est celui du revendeur qui avance)
+        if (f.target_id && (f.kind === 'app' ? addApp : addClient).run(n, f.target_id).changes) {
+          bumpDaily.run(f.kind, f.target_id, today, n);
+          if (f.kind === 'client') touched.clientIds.add(f.target_id);
         } else if (f.reseller_id) {
           const col = f.kind === 'app' ? 'surfeo_consumed_quota_gb' : 'consumed_quota_gb';
           db.prepare(`UPDATE resellers SET ${col} = COALESCE(${col}, 0) + ? WHERE id = ?`).run(n / 1024 ** 3, f.reseller_id);
         }
         if (f.reseller_id) touched.resellerIds.add(f.reseller_id);
       }
+    }
+    if (req.node.retired) {
+      db.prepare('UPDATE retired_nodes SET last_report_id = COALESCE(?, last_report_id) WHERE id = ?').run(reportId, nodeId);
+      return;
     }
     db.prepare('UPDATE clients SET online = 0 WHERE node_id = ? AND online != 0').run(nodeId);
     db.prepare('UPDATE app_accounts SET online = 0 WHERE node_id = ? AND online != 0').run(nodeId);
@@ -205,6 +214,7 @@ function importSurfeo(node, surfeo, resellerMap, result) {
 // their username and password, its clients are attached to this server. Re-running it
 // skips what already exists, so it is safe to retry.
 router.post('/import', (req, res) => {
+  if (req.node.retired) return res.status(410).json({ error: 'Ce serveur a été supprimé du panel : ajoutez-le de nouveau, puis relancez la commande.' });
   const body = req.body || {};
   const resellers = Array.isArray(body.resellers) ? body.resellers : [];
   const clients = Array.isArray(body.clients) ? body.clients : [];
