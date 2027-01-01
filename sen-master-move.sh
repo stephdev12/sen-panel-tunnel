@@ -181,9 +181,10 @@ do_import() {
   info "2/6 Réglages du tunnel et certificats"
   if [[ -d $work/etc/novaxtunnel ]]; then
     mkdir -p /etc/novaxtunnel
-    # agent.conf est réécrit par le panel au démarrage (jeton du serveur principal)
-    rm -f "$work/etc/novaxtunnel/agent.conf"
     cp -a "$work/etc/novaxtunnel/." /etc/novaxtunnel/
+    # agent.conf : ni celui de l'ancien serveur ni celui de l'installation neuve (jeton d'une
+    # autre base -> 401). Le panel le réécrit au démarrage avec un jeton de la base restaurée.
+    rm -f /etc/novaxtunnel/agent.conf
   fi
   [[ -d $work/etc/letsencrypt ]] && cp -a "$work/etc/letsencrypt/." /etc/letsencrypt/
   [[ -d $work/etc/sen-relay ]]   && { mkdir -p /etc/sen-relay; cp -a "$work/etc/sen-relay/." /etc/sen-relay/; }
