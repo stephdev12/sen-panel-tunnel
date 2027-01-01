@@ -1,0 +1,36 @@
+<% const u = `${base}/${c.id}`; const keys = file && file.recipients ? file.recipients.split(' ') : [];
+   const url = file ? `${panelBaseUrl}/npv/${file.token}` : '';
+   const msg = `Bonjour ${c.identifier}, voici votre accès NPV Tunnel. Ouvrez ce lien et suivez les deux étapes : ${url}`;
+   const sub = !file || file.kind === 'subscription'; %>
+<%- include('sheet_head', { title: 'NPV Tunnel' }) %>
+<div class="sheet-b">
+<% if (file) { %>
+  <div class="note ok"><%- icon(keys.length ? 'lock' : 'circle-check') %><span><b><%= title %></b><br><%= keys.length ? `Ne s'ouvre que sur ${keys.length > 1 ? `ses ${keys.length} téléphones` : 'son téléphone'}.` : 'Connexion cachée. Celui qui a le lien peut s\'en servir.' %> <%= sub ? 'Son forfait s\'affiche dans NPV.' : '' %></span></div>
+  <div class="tiles">
+    <a class="tile key" href="https://wa.me/?text=<%= encodeURIComponent(msg) %>" target="_blank" rel="noopener noreferrer"><%- icon('message-circle') %>WhatsApp</a>
+    <button class="tile" type="button" data-copy="<%= url %>" data-copied="Lien copié"><%- icon('link') %>Copier le lien</button>
+    <a class="tile" href="<%= url %>/file" download><%- icon('arrow-down') %>Fichier .npvs</a>
+  </div>
+<% } %>
+<% const form = () => { %>
+  <form class="form" method="post" action="<%= u %>/npv">
+    <div class="field"><span class="lab">Dans NPV, il voit</span><div class="seg" role="radiogroup">
+      <label><input type="radio" name="kind" value="subscription"<%= sub ? ' checked' : '' %>><span>Son forfait</span></label>
+      <label><input type="radio" name="kind" value="configs"<%= sub ? '' : ' checked' %>><span>Connexion seule</span></label></div>
+      <p class="hint" data-when="kind=subscription">Données utilisées et jours restants, à son nom. Il lui faut un peu d'internet à la première ouverture.</p>
+      <p class="hint" data-when="kind=configs" hidden>Marche tout de suite, même sans internet. Sa consommation reste sur sa page de suivi.</p></div>
+    <div class="field"><span class="lab">Protection</span><div class="pick" role="radiogroup">
+      <label><input type="radio" name="audience" value="everyone"<%= keys.length ? '' : ' checked' %>><span class="tile-ic"><%- icon('link') %></span><span class="grow"><span class="t">Lien à partager</span><span class="d">La connexion est cachée. Rien à demander au client.</span></span></label>
+      <label><input type="radio" name="audience" value="recipients"<%= keys.length ? ' checked' : '' %>><span class="tile-ic"><%- icon('lock') %></span><span class="grow"><span class="t">Bloqué sur son téléphone</span><span class="d">Ailleurs, le fichier ne s'ouvre pas.</span></span></label></div></div>
+    <div class="field" data-when="audience=recipients"<%= keys.length ? '' : ' hidden' %>><label for="pk">Sa clé publique</label><textarea id="pk" name="public_key" class="mono" rows="2" required autocapitalize="none" autocomplete="off" spellcheck="false"><%= keys.join('\n') %></textarea><p class="hint">Il la copie dans NPV Tunnel : More → My public key. Une par ligne s'il a plusieurs téléphones.</p></div>
+    <input type="hidden" name="mobile_only" value="0"><label class="switch"><span class="grow"><span class="t">Données mobiles seulement</span><span class="d">Ne se connecte pas en Wi-Fi</span></span><input type="checkbox" name="mobile_only" value="1"<%= file && file.mobile_only ? ' checked' : '' %>><span class="sw" aria-hidden="true"></span></label>
+    <div class="note bad form-err" role="alert"><%- icon('circle-alert') %><span></span></div>
+    <button class="btn main-btn full" type="submit"><%= file ? 'Refaire' : 'Créer' %></button>
+  </form>
+<% }; %>
+<% if (file) { %>
+  <details class="more"><summary><%- icon('pencil') %>Changer<%- icon('chevron-down') %></summary><div class="in-more"><% form(); %></div></details>
+  <form method="post" action="<%= u %>/npv/cancel" data-confirm="Le lien ne s'ouvrira plus et le forfait ne s'affichera plus dans NPV. Une connexion déjà installée marche encore : pour la couper, changez aussi <%= c.type === 'xray' ? 'son UUID' : 'son mot de passe' %>." data-confirm-title="Annuler ce lien ?" data-confirm-ok="Annuler le lien"><button class="btn full danger" type="submit"><%- icon('trash-2') %>Annuler ce lien</button></form>
+  <button class="btn full" type="button" data-close>Terminé</button>
+<% } else { %><% form(); %><% } %>
+</div>

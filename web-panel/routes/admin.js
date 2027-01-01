@@ -195,7 +195,7 @@ router.get('/resellers/:id(\\d+)', (req, res) => {
   if (!r) return res.status(404).render('message', { title: 'Revendeur introuvable', text: 'Il a peut-être été supprimé.' });
   const full = withStats(r);
   const cache = {};
-  const sheetId = shared.takeOnce(req, 'sheetClientId');
+  const open = shared.takeOnce(req, 'openSheet');
   res.render('admin/reseller', {
     nav: 'resellers', r: full, st: full.stats,
     clients: full.stats.clients.map((c) => shared.viewClient(c, cache)).sort((a, b) => a.identifier.localeCompare(b.identifier)),
@@ -205,7 +205,7 @@ router.get('/resellers/:id(\\d+)', (req, res) => {
     server: types.resellerServerTypes(r), zivpn: JSON.parse(r.protocols || '[]').includes('zivpn') && zivpnInstalled(),
     relays: require('../lib/relays').resellerOccupancy(r.id),
     deleted: require('../lib/clients').getDeletedClients(r.id).slice(0, 50), activity: audit.recent(r.id, 8),
-    autoload: sheetId ? `/admin/clients/${sheetId}/sheet` : null,
+    autoload: open ? `/admin/clients/${open}` : null,
     createdKey: shared.takeOnce(req, 'createdKey')
   });
 });
@@ -221,7 +221,7 @@ router.get('/resellers/:id/clients/new', (req, res) => {
   if (!r) return res.redirect('/admin/resellers');
   res.sheet('partials/client_new', {
     nav: 'resellers', backTo: '/admin/resellers/' + r.id, action: `/admin/resellers/${r.id}/clients`, r, server: types.resellerServerTypes(r), st: quota.getResellerStats(r),
-    zivpn: JSON.parse(r.protocols || '[]').includes('zivpn') && zivpnInstalled()
+    zivpn: JSON.parse(r.protocols || '[]').includes('zivpn') && zivpnInstalled(), hosts: require('../lib/relays').recentHosts(r.id)
   });
 });
 

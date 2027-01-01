@@ -103,12 +103,24 @@ function resellerOccupancy(resellerId) {
   };
 }
 
-/** Ajoute ou modifie un host d'un revendeur. Retourne le host nettoyé. */
-function saveResellerRelay(resellerId, hostInput, capacityInput) {
-  const host = settings.cleanHost(hostInput).toLowerCase();
+/** Nom de domaine propre, ou une erreur claire. */
+function cleanRelayHost(v) {
+  const host = settings.cleanHost(v).toLowerCase();
   if (!/^(?=.{3,253}$)([a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z0-9-]{2,63}$/.test(host)) {
     throw new Error('Host invalide : un nom de domaine attendu (ex. d1234abcd.cloudfront.net), sans https:// ni chemin.');
   }
+  return host;
+}
+
+/** Derniers hosts utilisés par ce revendeur, puis ses hosts enregistrés : proposés à la création. */
+function recentHosts(resellerId) {
+  const used = db.prepare("SELECT ws_host AS h FROM clients WHERE reseller_id = ? AND ws_host IS NOT NULL AND ws_host != '' GROUP BY ws_host ORDER BY MAX(id) DESC LIMIT 4").all(resellerId);
+  return [...new Set([...used.map((r) => r.h), ...resellerPool(resellerId).map((r) => r.host)])].slice(0, 4);
+}
+
+/** Ajoute ou modifie un host d'un revendeur. Retourne le host nettoyé. */
+function saveResellerRelay(resellerId, hostInput, capacityInput) {
+  const host = cleanRelayHost(hostInput);
   const capacity = clampCapacity(capacityInput);
   const count = db.prepare('SELECT COUNT(*) AS n FROM reseller_relays WHERE reseller_id = ?').get(resellerId).n;
   const exists = db.prepare('SELECT id FROM reseller_relays WHERE reseller_id = ? AND host = ?').get(resellerId, host);
@@ -139,6 +151,6 @@ function deleteResellerRelay(resellerId, id) {
 }
 
 module.exports = {
-  MAX_PER_HOST, relayForDevice, occupancy, countsByRelay,
+  MAX_PER_HOST, cleanRelayHost, recentHosts, relayForDevice, occupancy, countsByRelay,
   resellerOccupancy, saveResellerRelay, updateResellerRelayCapacity, deleteResellerRelay
 };

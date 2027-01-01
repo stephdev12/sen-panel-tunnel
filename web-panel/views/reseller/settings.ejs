@@ -16,6 +16,10 @@
     <% if (!impersonator) { %><form method="post" action="/logout" data-plain><button class="btn on-bg full" type="submit"><%- icon('log-out') %>Se déconnecter</button></form><% } %>
   </div>
   <div class="stack">
+    <% if (npvOn) { %><div class="card"><div class="card-h"><span class="tile-ic blue"><%- icon('shield-check') %></span><h2>NPV Tunnel</h2></div><form class="form" method="post" action="/reseller/npv">
+      <div class="field"><label for="nb">Nom affiché</label><input id="nb" name="brand" maxlength="30" value="<%= r.npv_brand || '' %>" placeholder="<%= r.username %>" autocomplete="off"><p class="hint">Votre client lit « <%= r.npv_brand || r.username %> aicha (20 Go) » au-dessus de sa consommation.</p></div>
+      <div class="field"><label for="nm">Message à l'ouverture <span class="opt">facultatif</span></label><input id="nm" name="message" maxlength="200" value="<%= r.npv_message || '' %>" placeholder="Pour renouveler : WhatsApp…" autocomplete="off"></div>
+      <div class="note bad form-err" role="alert"><%- icon('circle-alert') %><span></span></div><button class="btn main-btn full" type="submit">Enregistrer</button></form></div><% } %>
     <%- include('../partials/password_card', { action: '/reseller/change-password' }) %>
     <details class="more" style="background:var(--card);border-radius:var(--r)"<%= relays.relays.length ? ' open' : '' %>><summary><%- icon('waypoints') %>Mes hosts V2Ray<%- icon('chevron-down') %></summary><div class="in-more">
       <p class="hint">Pour les revendeurs avancés. Ajoutez vos propres adresses CloudFront ou Cloudflare : vos clients Surfeo passent par elles, <%= maxPerHost %> appareils au maximum sur chacune.</p>

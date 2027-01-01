@@ -1,0 +1,22 @@
+<%- include('../partials/top', { title: 'NPV Tunnel' }) %>
+<div class="head"><div><h1>Connexions</h1><p>Avec votre clé, vos revendeurs créent un fichier NPV protégé pour chaque client, sans rien recopier.</p></div></div>
+<%- include('../partials/connections_nav', { on: 'npv' }) %>
+<% const keyForm = (label) => { %><form class="form" method="post" action="/admin/npv">
+  <div class="field"><label for="nk">Clé API</label><div class="with-eye"><input id="nk" name="api_key" type="password" class="mono" required autocomplete="off" autocapitalize="none" spellcheck="false" placeholder="npv_live_…"><button class="round" type="button" data-eye aria-label="Voir la clé"><%- icon('eye') %></button></div><p class="hint">Elle est essayée avant d'être enregistrée, puis elle ne s'affiche plus.</p></div>
+  <div class="note bad form-err" role="alert"><%- icon('circle-alert') %><span></span></div><button class="btn main-btn full" type="submit"><%= label %></button></form><% }; %>
+<% if (!npv.enabled) { %>
+<div class="card" style="max-width:560px"><div class="card-h"><span class="tile-ic blue"><%- icon('key-round') %></span><h2>Ajoutez votre clé</h2></div>
+  <p class="mute" style="margin-bottom:16px">Elle est gratuite : créez-la sur <a href="https://npvtunnel.com/creators/" target="_blank" rel="noopener noreferrer">npvtunnel.com/creators</a>, puis collez-la ici.</p>
+  <% keyForm('Activer'); %></div>
+<% } else { %>
+<div class="grid g2" style="align-items:start">
+  <div class="card stack" style="gap:16px"><div class="card-h" style="margin-bottom:0"><span class="tile-ic ok"><%- icon('check') %></span><h2>NPV Tunnel est activé</h2></div>
+    <div><div class="big"><%= nb(npv.used, 0) %><span class="u"><%= npv.limit ? `sur ${nb(npv.limit, 0)} fichiers aujourd'hui` : 'fichiers aujourd\'hui' %></span></div></div>
+    <% if (npv.limit) { %><%- meter(npv.used, npv.limit, { label: 'Fichiers créés aujourd\'hui' }) %><% } %>
+    <p class="hint">Limite fixée par NPV Tunnel, partagée entre tous vos revendeurs. Un fichier n'est refait que si la connexion change.</p></div>
+  <div class="card stack" style="gap:16px"><div class="kv"><div><span class="grow"><span class="k">Clé API</span><span class="v mono">•••• <%= npv.last4 %></span></span></div><div><span class="grow"><span class="k">Clients équipés</span><span class="v"><%= nb(npv.files, 0) %></span></span></div></div>
+    <details class="more"><summary><%- icon('key-round') %>Changer la clé<%- icon('chevron-down') %></summary><div class="in-more"><% keyForm('Remplacer'); %></div></details>
+    <form method="post" action="/admin/npv/remove" data-confirm="Vos revendeurs ne pourront plus créer de fichiers. Ceux déjà envoyés continuent de marcher." data-confirm-title="Retirer la clé ?" data-confirm-ok="Retirer"><button class="btn full danger" type="submit"><%- icon('trash-2') %>Retirer la clé</button></form></div>
+</div>
+<% } %>
+<%- include('../partials/bottom') %>

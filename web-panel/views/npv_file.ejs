@@ -1,0 +1,11 @@
+<%- include('partials/head', { title }) %>
+<body><main class="solo"><div class="box">
+  <img class="mark" src="/img/logo.png?v=<%= assetV %>" alt="" width="76" height="76">
+  <div class="stack"><h1><%= title %></h1><p class="mute">Votre accès pour NPV Tunnel.</p></div>
+  <a class="btn main-btn full" href="<%= file %>" download><%- icon('arrow-down') %>Télécharger mon fichier</a>
+  <ol class="stack" style="text-align:left;list-style:decimal;padding-left:22px">
+    <li>Installez <a href="https://npvtunnel.com/" target="_blank" rel="noopener noreferrer">NPV Tunnel</a>, si vous ne l'avez pas.</li>
+    <li>Ouvrez le fichier téléchargé avec NPV Tunnel, puis connectez-vous.</li>
+  </ol>
+  <% if (locked) { %><p class="hint">Il ne s'ouvre que sur le téléphone dont vous avez donné la clé publique.</p><% } %>
+</div></main></body></html>

@@ -27,6 +27,22 @@ surfeo domaine         # aussi : port, certificat, chemin, secret, journal, desi
 
 L'ancien nom, `novaxpanel`, marche toujours.
 
+## NPV Tunnel
+
+1. Admin : **Connexions → NPV Tunnel**, coller la clé API (gratuite sur npvtunnel.com/creators).
+   Elle est essayée, enregistrée, puis plus jamais affichée.
+2. Admin, pour un type V2Ray : allumer **Rempli par le revendeur** si chaque client a son host,
+   son chemin ou son UUID. Le reste vient toujours du type.
+3. Revendeur : sur la fiche d'un client, **NPV Tunnel**. Il choisit ce que le client voit (son forfait,
+   ou la connexion seule) et la protection (lien à partager, ou fichier bloqué sur son téléphone avec
+   sa clé publique).
+
+- Chaque clé a une limite de fichiers par jour, commune à tous les revendeurs. Un fichier est gardé et
+  n'est refait que si la connexion du client a changé.
+- L'abonnement (`/sub/…`) demande un panel ouvert par son nom de domaine, en https.
+- SSH : le mode NPV se déduit des lignes du type (port, payload, proxy, SNI). Un type avec plusieurs
+  lignes « Payload … » donne une connexion par payload.
+
 ## Organisation
 
 ```text

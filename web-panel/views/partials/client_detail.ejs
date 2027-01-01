@@ -18,6 +18,7 @@
 
   <div class="tiles">
     <% if (node) { %><a class="tile key" href="<%= u %>/sheet" data-load><%- icon('clipboard-paste') %>Fiche</a><% } %>
+    <% if (npvOn) { %><a class="tile" href="<%= u %>/npv" data-load><%- icon('shield-check') %>NPV Tunnel</a><% } %>
     <% if (c.status === 'active' || c.status === 'locked_manual') { const on = c.status === 'active'; %>
     <form method="post" action="<%= u %>/toggle-lock"<% if (on) { %> data-confirm="Il sera déconnecté tout de suite. Vous pourrez le réactiver quand vous voulez." data-confirm-title="Mettre <%= c.identifier %> en pause ?" data-confirm-ok="Mettre en pause" data-confirm-soft<% } %>><button class="tile" type="submit"><%- icon(on ? 'pause' : 'play') %><%= on ? 'Pause' : 'Réactiver' %></button></form>
     <% } %>
@@ -33,6 +34,7 @@
     <form class="form" method="post" action="<%= u %>/edit">
       <%- include('gb', { name: 'quotaGb', label: 'Quota de données', value: c.quota_gb }) %>
       <% if (node) { %><div class="field"><label for="mc">Nombre d'appareils</label><input id="mc" name="maxConnections" type="number" inputmode="numeric" min="1" value="<%= c.max_connections || '' %>"<%= c.type === 'ssh' ? ' required' : '' %>><% if (c.type === 'xray') { %><p class="hint">V2Ray : le panel vous prévient en cas de dépassement, sans couper.</p><% } %></div><% } %>
+      <% if (ws) { %><%- include('ws_fields', { host: ws.host, path: ws.path, defaultPath: ws.defaultPath, hosts: [], edit: true }) %><% } %>
       <div class="field"><label for="ed">Date de fin</label><input id="ed" name="expiryDate" type="datetime-local" value="<%= dateInput(c.expiry_date) %>"><p class="hint">Vide : sans fin.</p></div>
       <div class="note bad form-err" role="alert"><%- icon('circle-alert') %><span></span></div>
       <button class="btn main-btn full" type="submit">Enregistrer</button>
@@ -41,7 +43,7 @@
 
   <details class="more"><summary><%- icon('key-round') %><%= c.type === 'xray' ? 'Changer l\'identifiant V2Ray' : 'Changer le mot de passe' %><%- icon('chevron-down') %></summary><div class="in-more">
     <form class="form" method="post" action="<%= u %>/password">
-      <% if (c.type === 'xray') { %><p class="hint">L'ancien lien ne marchera plus. Envoyez la nouvelle fiche à votre client.</p>
+      <% if (c.type === 'xray') { %><div class="field"><label for="np">Nouvel UUID</label><input id="np" name="new_password" class="mono" autocomplete="off" autocapitalize="none" spellcheck="false" placeholder="Laissez vide : créé pour vous"><p class="hint">L'ancien lien ne marchera plus. Envoyez la nouvelle fiche à votre client.</p></div>
       <% } else { %><div class="field"><label for="np">Nouveau mot de passe</label><input id="np" name="new_password" autocomplete="off" autocapitalize="none" spellcheck="false" placeholder="Laissez vide : choisi pour vous"></div><% } %>
       <div class="note bad form-err" role="alert"><%- icon('circle-alert') %><span></span></div>
       <button class="btn main-btn full" type="submit">Changer</button>

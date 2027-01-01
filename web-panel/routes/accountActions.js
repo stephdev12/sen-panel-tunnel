@@ -9,6 +9,7 @@ const system = require('../lib/system');
 const types = require('../lib/types');
 const audit = require('../lib/audit');
 const usage = require('../lib/usage');
+const npv = require('../lib/npv');
 
 /** Client prêt à afficher : consommation, appareils en ligne, type et serveur. */
 function viewClient(c, cache = {}) {
@@ -53,6 +54,14 @@ function viewSurfeo(where = '1 = 1', ...params) {
   }));
 }
 
+/** Host et chemin propres au client : affichés si le revendeur les a remplis, ou si son type les demande. */
+function wsOf(c) {
+  if (c.type !== 'xray') return null;
+  const t = types.resolveForClient(c);
+  if (!c.ws_host && !(t && t.v2 && t.v2.ask === '1')) return null;
+  return { host: c.ws_host || '', path: c.ws_path || '', defaultPath: (t && (t.v2.path || types.V2_DEFAULT_PATH[t.kind])) || '/vless' };
+}
+
 function clientActions(router, { find, home, actor, base }) {
   const run = (fn) => (req, res) => {
     const c = find(req, req.params.id);
@@ -65,11 +74,29 @@ function clientActions(router, { find, home, actor, base }) {
   const page = (view, data) => (req, res) => {
     const c = find(req, req.params.id);
     if (!c) return res.status(404).render('message', { title: 'Client introuvable', text: 'Il a peut-être été supprimé.' });
-    return res.sheet(view, { nav: 'clients', backTo: home(req, c), base, ...data(c) });
+    const npvOn = npv.enabled() && npv.supported(c);
+    return res.sheet(view, { nav: 'clients', backTo: home(req, c), base, npvOn, ...data(c) });
   };
 
-  router.get('/clients/:id', page('partials/client_detail', (c) => ({ c: viewClient(c), history: usage.last14('client', c) })));
+  router.get('/clients/:id', page('partials/client_detail', (c) => ({ c: viewClient(c), history: usage.last14('client', c), ws: wsOf(c) })));
   router.get('/clients/:id/sheet', page('partials/client_sheet', (c) => ({ c: viewClient(c), sheet: types.buildSheet(c) })));
+
+  // NPV Tunnel : fichier bloqué sur le téléphone du client, ou lien à partager
+  router.get('/clients/:id/npv', page('partials/npv_sheet', (c) => ({ c, file: npv.fileOf(c.id), title: npv.titleOf(c) })));
+  const npvAction = (fn) => async (req, res) => {
+    const c = find(req, req.params.id);
+    const to = c ? home(req, c) : base;
+    try {
+      if (!c) throw new Error('Client introuvable ou déjà supprimé.');
+      await fn(c, req, res);
+      req.session.openSheet = `${c.id}/npv`;
+      return res.done(to, null);
+    } catch (e) { return res.fail(to, e); }
+  };
+  router.post('/clients/:id/npv', npvAction((c, req, res) => npv.make(c, {
+    kind: req.body.kind, audience: req.body.audience, keys: req.body.public_key, mobileOnly: req.body.mobile_only === '1'
+  }, res.locals.panelBaseUrl, actor(req))));
+  router.post('/clients/:id/npv/cancel', npvAction((c, req) => npv.cancel(c, actor(req))));
 
   router.post('/clients/:id/edit', run((c, req) => { clientsLib.editClient(c.id, req.body, actor(req)); return `« ${c.identifier} » enregistré.`; }));
   router.post('/clients/:id/renew', run((c, req) => {
@@ -78,7 +105,7 @@ function clientActions(router, { find, home, actor, base }) {
   }));
   router.post('/clients/:id/password', run((c, req) => {
     const pwd = clientsLib.changeClientPassword(c.id, req.body.new_password, actor(req));
-    req.session.sheetClientId = c.type === 'zivpn' ? null : c.id;
+    req.session.openSheet = c.type === 'zivpn' ? null : `${c.id}/sheet`;
     return c.type === 'zivpn' ? `Nouveau mot de passe : ${pwd}` : 'Mot de passe changé. Renvoyez la fiche à votre client.';
   }));
   router.post('/clients/:id/reset-usage', run((c, req) => { clientsLib.resetClientUsage(c.id, actor(req)); return `Compteur de « ${c.identifier} » remis à zéro.`; }));
@@ -188,7 +215,7 @@ function createClient(req, reseller, actor) {
     return `Compte ZiVPN créé. Mot de passe : ${r.identifier}`;
   }
   const created = clientsLib.createFromType(reseller.id, b, actor);
-  req.session.sheetClientId = created.id; // sa fiche s'ouvre au retour sur la page
+  req.session.openSheet = `${created.id}/sheet`; // sa fiche s'ouvre au retour sur la page
   return null;
 }
 

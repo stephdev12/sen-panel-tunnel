@@ -35,6 +35,27 @@ function assertIdentifierFree(identifier) {
   if (taken) throw new Error(`Le nom « ${identifier} » est déjà utilisé.`);
 }
 
+/** UUID choisi par le revendeur ; vide = tiré au hasard. */
+function readUuid(v, clientId = 0) {
+  const s = String(firstNonEmpty(v) || '').trim().toLowerCase();
+  if (!s) return crypto.randomUUID();
+  if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(s)) throw new Error('UUID invalide. Laissez vide : il est créé tout seul.');
+  const taken = db.prepare('SELECT 1 FROM clients WHERE secret = ? AND deleted = 0 AND id != ?').get(s, clientId)
+    || db.prepare('SELECT 1 FROM app_accounts WHERE v2ray_uuid = ?').get(s);
+  if (taken) throw new Error('Cet UUID sert déjà à un autre compte. Laissez vide : il est créé tout seul.');
+  return s;
+}
+
+/** Host et chemin WebSocket donnés par le revendeur (en modification, un host vide = celui du type). */
+function readWs(body, required) {
+  const types = require('./types');
+  if (required && input_.blank(body.ws_host)) throw new Error('Indiquez le host WebSocket.');
+  const host = input_.blank(body.ws_host) ? null : require('./relays').cleanRelayHost(body.ws_host);
+  const path = types.cleanPath(body.ws_path) || null;
+  if (path && !/^\/[^\s#"'<>\\]{0,199}$/.test(path)) throw new Error('Chemin invalide : écrivez par exemple /vless.');
+  return { host, path };
+}
+
 function createClient(resellerId, input, actor) {
   actor = actor || SYSTEM_ACTOR;
   const reseller = getReseller(resellerId);
@@ -72,7 +93,7 @@ function createClient(resellerId, input, actor) {
       const pwd = String(firstNonEmpty(input.password) || '').trim();
       secret = pwd ? system.checkTunnelPassword(pwd) : system.randomPassword();
     } else {
-      secret = crypto.randomUUID();
+      secret = readUuid(input.uuid);
     }
   } else if (type === 'zivpn') {
     const pwd = String(firstNonEmpty(input.password) || '').trim();
@@ -92,10 +113,10 @@ function createClient(resellerId, input, actor) {
   const statusToken = crypto.randomBytes(16).toString('hex');
   const info = db.prepare(`
     INSERT INTO clients (reseller_id, type, identifier, protocols, max_connections, quota_gb, expiry_date,
-                         status, status_token, secret, node_id, type_id)
-    VALUES (?, ?, ?, ?, ?, ?, ?, 'active', ?, ?, ?, ?)
+                         status, status_token, secret, node_id, type_id, ws_host, ws_path)
+    VALUES (?, ?, ?, ?, ?, ?, ?, 'active', ?, ?, ?, ?, ?, ?)
   `).run(resellerId, type, identifier, JSON.stringify(protocols), maxConnections, quotaGb,
-    expiryDate, statusToken, secret, nodeId, typeId);
+    expiryDate, statusToken, secret, nodeId, typeId, input.ws ? input.ws.host : null, input.ws ? input.ws.path : null);
 
   audit.log(actor.type, actor.name, 'client_create',
     `Client « ${identifier} » créé (${labelOf(type)})`, resellerId);
@@ -121,6 +142,7 @@ function createFromType(resellerId, body, actor) {
   if (!node || node.status !== 'active') throw new Error('Votre serveur n\'accepte plus de nouveaux comptes. Contactez l\'administrateur.');
   if (node.accounts >= node.max_accounts) throw new Error('Votre serveur est plein. Contactez l\'administrateur.');
 
+  const asks = type.kind.startsWith('v2ray') && type.v2.ask === '1';
   // duration_days : 0 ou vide = la date choisie (vide = sans fin)
   const days = input_.int(body.duration_days, { def: 0, min: 0, max: 3650, label: 'Durée' });
   const expiryDate = days > 0 ? input_.extend(null, days) : input_.date(body.expiryDate);
@@ -132,6 +154,8 @@ function createFromType(resellerId, body, actor) {
     quotaGb: body.quotaGb,
     expiryDate,
     protocols: [],
+    uuid: asks ? body.uuid : null,
+    ws: asks ? readWs(body, true) : null,
     typeId: type.id,
     nodeId: node.id
   }, actor);
@@ -268,8 +292,11 @@ function editClient(clientId, body, actor) {
     quota.assertQuotaFits(reseller, newQuotaGb, { alreadyUsedGb: clientUsageGb(client) || 0 });
   }
 
-  db.prepare('UPDATE clients SET quota_gb = ?, expiry_date = ?, max_connections = ? WHERE id = ?')
-    .run(newQuotaGb, newExpiry, newMaxConn, client.id);
+  // Host et chemin : présents seulement dans le formulaire d'un client V2Ray qui a les siens
+  const ws = client.type === 'xray' && body.ws_host !== undefined ? readWs(body) : { host: client.ws_host, path: client.ws_path };
+
+  db.prepare('UPDATE clients SET quota_gb = ?, expiry_date = ?, max_connections = ?, ws_host = ?, ws_path = ? WHERE id = ?')
+    .run(newQuotaGb, newExpiry, newMaxConn, ws.host, ws.path, client.id);
   if (client.type === 'zivpn') zivpn.editMeta(client.identifier, { expires: newExpiry || 'never', quotaGb: newQuotaGb });
   else if (!client.node_id && client.type === 'ssh') system.renewSshUser(client.identifier, newExpiry, newMaxConn, newQuotaGb || 0);
 
@@ -326,7 +353,7 @@ function changeClientPassword(clientId, newPassword, actor) {
     if (!client.node_id) system.changeSshPassword(client.identifier, finalPassword);
     db.prepare('UPDATE clients SET secret = ? WHERE id = ?').run(finalPassword, clientId);
   } else if (client.type === 'xray') {
-    finalPassword = crypto.randomUUID();
+    finalPassword = readUuid(newPassword, clientId);
     db.prepare('UPDATE clients SET secret = ? WHERE id = ?').run(finalPassword, clientId);
   } else if (client.type === 'zivpn') {
     if (!newPassword || newPassword.length < 3) throw new Error('Mot de passe ZiVPN trop court (min. 3 caractères).');

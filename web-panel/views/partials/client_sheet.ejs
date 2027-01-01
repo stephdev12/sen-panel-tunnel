@@ -2,6 +2,7 @@
 <%- include('sheet_head', { title: 'Fiche de ' + c.identifier }) %>
 <div class="sheet-b">
   <p class="mute">Envoyez ceci à votre client. Il recopie chaque ligne dans son appli. Le compte marche dans la minute.</p>
+  <% if (npvOn) { %><div class="pick"><a href="<%= base %>/<%= c.id %>/npv" data-load><span class="tile-ic blue"><%- icon('shield-check') %></span><span class="grow"><span class="t">NPV Tunnel</span><span class="d">Un fichier ou un lien protégé : rien à recopier</span></span><%- icon('chevron-right') %></a></div><% } %>
   <div class="tiles">
     <a class="tile key" href="https://wa.me/?text=<%= encodeURIComponent(all) %>" target="_blank" rel="noopener noreferrer"><%- icon('message-circle') %>WhatsApp</a>
     <button class="tile" type="button" data-copy="<%= all %>" data-copied="Fiche copiée"><%- icon('copy') %>Tout copier</button>

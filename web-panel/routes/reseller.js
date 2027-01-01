@@ -15,6 +15,7 @@ const relays = require('../lib/relays');
 const surfeo = require('../lib/surfeo');
 const link = require('../lib/clientLink');
 const ui = require('../lib/ui');
+const npv = require('../lib/npv');
 const shared = require('./accountActions');
 const { requireReseller, stamp } = require('../middleware/auth');
 
@@ -129,16 +130,16 @@ router.get('/clients', (req, res) => {
   const r = req.reseller;
   const st = quota.getResellerStats(r);
   const cache = {};
-  const sheetId = shared.takeOnce(req, 'sheetClientId');
+  const open = shared.takeOnce(req, 'openSheet');
   res.render('reseller/clients', {
     nav: 'clients', r, st, server: types.resellerServerTypes(r), zivpn: zivpnFor(r),
     clients: st.clients.map((c) => shared.viewClient(c, cache)).sort((a, b) => a.identifier.localeCompare(b.identifier)),
-    autoload: sheetId ? `/reseller/clients/${sheetId}/sheet` : null
+    autoload: open ? `/reseller/clients/${open}` : null
   });
 });
 router.get('/clients/new', (req, res) => {
   const r = req.reseller;
-  res.sheet('partials/client_new', { nav: 'clients', backTo: '/reseller/clients', action: '/reseller/clients', r, server: types.resellerServerTypes(r), st: quota.getResellerStats(r), zivpn: zivpnFor(r) });
+  res.sheet('partials/client_new', { nav: 'clients', backTo: '/reseller/clients', action: '/reseller/clients', r, server: types.resellerServerTypes(r), st: quota.getResellerStats(r), zivpn: zivpnFor(r), hosts: relays.recentHosts(r.id) });
 });
 router.post('/clients', act('/reseller/clients', (req) => shared.createClient(req, req.reseller, actor(req))));
 shared.clientActions(router, {
@@ -237,7 +238,7 @@ router.use('/team', team);
 // ---- Réglages
 router.get('/settings', (req, res) => {
   const r = req.reseller;
-  res.render('reseller/settings', { nav: 'settings', r, server: types.resellerServerTypes(r), relays: relays.resellerOccupancy(r.id), maxPerHost: relays.MAX_PER_HOST, maxSurfeo: maxSurfeoOf(r) });
+  res.render('reseller/settings', { nav: 'settings', r, server: types.resellerServerTypes(r), relays: relays.resellerOccupancy(r.id), maxPerHost: relays.MAX_PER_HOST, maxSurfeo: maxSurfeoOf(r), npvOn: npv.enabled() });
 });
 
 router.post('/change-password', async (req, res) => {
@@ -262,6 +263,15 @@ router.post('/whatsapp', act('/reseller/settings', (req) => {
   const d = link.setResellerWhatsapp(req.reseller.id, req.body.whatsapp);
   log(req, 'reseller_whatsapp', d ? `Numéro WhatsApp enregistré : +${d}` : 'Numéro WhatsApp retiré');
   return d ? `Numéro +${d} enregistré.` : 'Numéro retiré : plus aucun client ne peut s\'inscrire chez vous.';
+}));
+
+// Ce que ses clients voient dans NPV Tunnel : le nom de son activité et un message
+router.post('/npv', act('/reseller/settings', (req) => {
+  const name = npv.clip(String(req.body.brand || '').replace(/\s+/g, ' '), 60);
+  const message = npv.clip(req.body.message, 400);
+  db.prepare('UPDATE resellers SET npv_brand = ?, npv_message = ? WHERE id = ?').run(name || null, message || null, req.reseller.id);
+  log(req, 'reseller_npv', `Nom affiché dans NPV Tunnel : ${name || req.reseller.username}`);
+  return 'Enregistré. Le nom change chez vos clients abonnés à leur prochaine actualisation.';
 }));
 
 // Hosts V2Ray du revendeur : ses propres relais, 8 appareils au maximum par host
