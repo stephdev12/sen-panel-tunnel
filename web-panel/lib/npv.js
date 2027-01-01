@@ -4,7 +4,7 @@
  * En V2Ray, le client reçoit un abonnement (NPV montre son forfait : données, jours restants) ou la
  * connexion seule. En SSH, toujours la connexion seule : l'application refuse npvt-ssh:// dans un
  * abonnement (« unsupported protocol », vu sur la version 124.0.45), alors qu'un fichier l'accepte.
- * Le fichier s'ouvre sur tous les téléphones ou seulement sur ceux dont la clé publique est donnée.
+ * Le fichier ne s'ouvre que sur les téléphones dont la clé publique est donnée : sans clé, pas de fichier.
  * Chaque fichier créé compte dans la limite du jour de la clé : on le garde, et on ne le refait que
  * si son contenu a changé.
  * Doc : https://api.npvtunnel.com/docs/
@@ -34,7 +34,7 @@ const enabled = () => !!key();
 function status() {
   let u = {};
   try { u = JSON.parse(settings.get('npv_usage', '{}')) || {}; } catch { /* illisible */ }
-  return { enabled: enabled(), last4: key().slice(-4), used: u.day === today() ? u.used : 0, limit: u.limit || null, files: db.prepare('SELECT COUNT(*) AS n FROM npv_files').get().n };
+  return { enabled: enabled(), last4: key().slice(-4), used: u.day === today() ? u.used : 0, limit: u.limit || null, files: db.prepare('SELECT COUNT(*) AS n FROM npv_files WHERE recipients <> \'\'').get().n };
 }
 
 const ERRORS = {
@@ -190,6 +190,7 @@ function assertPublicUrl(base) {
 
 /** Demande à envoyer à l'API et empreinte de ce qui compte (le nom et le message n'obligent pas à refaire). */
 function bodyFor(client, f) {
+  const keys = readRecipients(f.recipients);
   const r = resellerOf(client);
   const kind = kindOf(client, f.kind);
   const lock = {};
@@ -198,10 +199,8 @@ function bodyFor(client, f) {
   const follow = kind === 'configs' && client.status_token ? `Ma consommation : ${f.base_url}/client/${client.status_token}` : '';
   const message = [clip(r.npv_message, 500 - Buffer.byteLength(follow)), follow].filter(Boolean).join('\n');
   if (message) lock.displayMessage = message;
-  const keys = f.recipients ? f.recipients.split(' ') : [];
-  const body = { audience: keys.length ? 'recipients' : 'everyone' };
+  const body = { audience: 'recipients', recipientPublicKeys: keys };
   if (Object.keys(lock).length) body.lock = lock;
-  if (keys.length) body.recipientPublicKeys = keys;
   let content;
   if (kind === 'subscription') {
     content = `${f.base_url}/sub/${subToken(client)}`;
@@ -227,7 +226,7 @@ function once(clientId, fn) {
 function make(client, opts, baseUrl, actor) {
   const f = {
     kind: kindOf(client, opts.kind), mobile_only: opts.mobileOnly ? 1 : 0, base_url: baseUrl,
-    recipients: opts.audience === 'recipients' ? readRecipients(opts.keys).join(' ') : ''
+    recipients: readRecipients(opts.keys).join(' ')
   };
   if (!supported(client)) throw new Error('Ce type de compte n\'existe pas dans NPV Tunnel.');
   if (f.kind === 'subscription') assertPublicUrl(baseUrl);
@@ -240,7 +239,7 @@ function make(client, opts, baseUrl, actor) {
       ON CONFLICT(client_id) DO UPDATE SET kind = excluded.kind, recipients = excluded.recipients, mobile_only = excluded.mobile_only,
         base_url = excluded.base_url, fingerprint = excluded.fingerprint, file = excluded.file, created_at = datetime('now')`)
       .run(client.id, crypto.randomBytes(16).toString('hex'), f.kind, f.recipients, f.mobile_only, f.base_url, fingerprint, file);
-    audit.log(actor.type, actor.name, 'npv_file', `Fichier NPV de « ${client.identifier} » créé (${f.recipients ? 'bloqué sur son téléphone' : 'lien à partager'})`, client.reseller_id);
+    audit.log(actor.type, actor.name, 'npv_file', `Fichier NPV de « ${client.identifier} » créé, bloqué sur son téléphone`, client.reseller_id);
     return fileOf(client.id);
   });
 }
@@ -251,16 +250,6 @@ function byToken(token) {
   const client = f && db.prepare('SELECT * FROM clients WHERE id = ? AND deleted = 0').get(f.client_id);
   return client ? { f, client } : null;
 }
-
-/**
- * Lien collé directement dans NPV : l'application attend des connexions, pas une page. Possible
- * seulement en V2Ray, et jamais pour un fichier bloqué sur un téléphone.
- */
-const pastable = (client, f) => canSubscribe(client) && !f.recipients;
-function pasted({ f, client }) { return pastable(client, f) && supported(client) ? subscriptionOf(client) : null; }
-
-/** SSH : le texte npvt-ssh:// que le revendeur peut copier, puis le client coller dans NPV. */
-const sshText = (client) => (client.type === 'ssh' ? linksOf(client, titleOf(client)) : null);
 
 /** Fichier à télécharger ; refait si le mot de passe, l'UUID ou le host du client a changé depuis. */
 async function download({ f, client }) {
@@ -289,4 +278,4 @@ function cancel(client, actor) {
   audit.log(actor.type, actor.name, 'npv_cancel', `Lien NPV de « ${client.identifier} » annulé`, client.reseller_id);
 }
 
-module.exports = { enabled, status, setKey, removeKey, supported, canSubscribe, pastable, pasted, sshText, titleOf, brandOf, linksOf, subscription, subToken, fileOf, make, byToken, download, fileName, cancel, clip };
+module.exports = { enabled, status, setKey, removeKey, supported, canSubscribe, titleOf, brandOf, linksOf, subscription, subToken, fileOf, make, byToken, download, fileName, cancel, clip };

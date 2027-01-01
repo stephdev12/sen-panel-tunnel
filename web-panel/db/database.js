@@ -486,7 +486,7 @@ CREATE TABLE IF NOT EXISTS npv_files (
   client_id INTEGER PRIMARY KEY REFERENCES clients(id) ON DELETE CASCADE,
   token TEXT NOT NULL UNIQUE,      -- page de téléchargement /npv/<token>
   kind TEXT NOT NULL,              -- 'subscription' (forfait affiché) | 'configs' (connexion seule)
-  recipients TEXT NOT NULL DEFAULT '', -- clés publiques NPV ; vide = s'ouvre sur tous les téléphones
+  recipients TEXT NOT NULL DEFAULT '', -- clés publiques NPV ; vide = ancien fichier sans clé, plus servi
   mobile_only INTEGER NOT NULL DEFAULT 0,
   base_url TEXT NOT NULL,
   fingerprint TEXT NOT NULL,       -- contenu scellé : un fichier n'est refait que s'il a changé
