@@ -131,6 +131,8 @@ function accountOfDevice(deviceId) {
 
 /** Un téléphone = un forfait : retire ce téléphone de ses AUTRES comptes (leur place se libère). */
 function unbindOthers(deviceId, keepAccountId) {
+  // l'ancien compte garde son historique mais n'est plus « celui de ce téléphone »
+  db.prepare("UPDATE app_accounts SET device_id = '' WHERE device_id = ? AND id != ?").run(deviceId, keepAccountId || 0);
   return db.prepare('DELETE FROM app_account_devices WHERE device_id = ? AND app_account_id != ?')
     .run(deviceId, keepAccountId || 0).changes;
 }

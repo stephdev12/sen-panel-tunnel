@@ -68,11 +68,15 @@ function buildSubscriptionInfo(appAccount) {
       isQuotaExhausted = true;
     }
 
+    // État annoncé à l'appli : le vrai, calculé maintenant. « pending » (lié au téléphone, clé jamais
+    // tapée) passe sur les serveurs : pour le client, son forfait est actif.
     let state = appAccount.state || 'active';
-    if (state === 'active') {
-      if (isExpired) state = 'expired';
-      // son propre quota, ou l'enveloppe Surfeo de son revendeur
-      else if (isQuotaExhausted || !require('../lib/surfeo').isUsable(appAccount)) state = 'quota_exhausted';
+    if (['active', 'pending', 'quota_exhausted', 'expired'].includes(state)) {
+      if (isExpired || state === 'expired') state = 'expired';
+      else if (isQuotaExhausted) state = 'quota_exhausted';
+      // Il lui reste du quota : c'est l'enveloppe de son revendeur qui est vide, pas son forfait
+      else if (!require('../lib/surfeo').isUsable(appAccount)) state = 'locked_temporarily';
+      else state = 'active';
     }
 
     // Count active sessions safely
@@ -95,11 +99,13 @@ function buildSubscriptionInfo(appAccount) {
     };
   } catch (err) {
     console.error('[AppApi] buildSubscriptionInfo error:', err);
+    // Jamais un forfait vide : l'appli le garderait à la place du vrai
+    const q = parseFloat(appAccount.quota_gb) || 0;
     return {
-      state: appAccount.state || 'active',
-      quotaBytes: 0,
-      usedBytes: 0,
-      expiresAt: null,
+      state: appAccount.state === 'pending' ? 'active' : (appAccount.state || 'active'),
+      quotaBytes: q > 0 ? Math.round(q * 1024 ** 3) : 0,
+      usedBytes: parseInt(appAccount.usage_bytes, 10) || 0,
+      expiresAt: expiry.toApiIso(appAccount.expiry_date || null),
       activeSessions: 0,
       serverTime: new Date().toISOString()
     };
@@ -334,7 +340,11 @@ function linkError(res, e) {
   return res.status(500).json({ error: 'server_error', message: e.message });
 }
 
-/** /status d'un téléphone inscrit mais pas encore livré : « en attente du forfait ». */
+/**
+ * /status d'un téléphone inscrit chez un revendeur. « En attente » seulement s'il n'a AUCUN forfait :
+ * l'appli enregistre la réponse, donc annoncer « en attente » à un client qui a déjà un forfait
+ * (renouvellement demandé, quota fini, revendeur en pause) effaçait ce forfait de son téléphone.
+ */
 function awaitingStatus(req, res, next) {
   try {
     const link = require('../lib/clientLink');
@@ -342,16 +352,17 @@ function awaitingStatus(req, res, next) {
     if (!id) return next();
     const reg = link.registrationOfDevice(id);
     if (!reg) return next();
-    // Forfait utilisable sur ce téléphone : on l'affiche (la demande reste chez le revendeur)
     const cur = link.accountOfDevice(id);
-    if (cur && link.usable(cur)) return next();
+    if (cur && cur.state !== 'revoked') { req.registration = reg; return next(); }
     if (reg.public_key) {
       const auth = verifyDeviceRequest(req, reg.public_key);
       if (!auth.valid) return res.status(401).json({ error: 'bad_signature', message: auth.error || 'Signature invalide.' });
     }
     link.touchRegistration(reg.id);
     const p = awaitingPayload(reg);
-    return sendSigned(res, { ...p.subscription, configVersion: 0, minAppVersion: '1.0.0', clientName: p.clientName, reseller: p.reseller });
+    // noAccount (Surfeo 2.3.1+) : réponse sûre, ce téléphone n'a aucun forfait sur ce panel
+    const ancien = db.prepare("SELECT 1 FROM app_accounts WHERE device_id = ? AND state NOT IN ('revoked', 'deleted')").get(formatDeviceId(id));
+    return sendSigned(res, { ...p.subscription, noAccount: !ancien, configVersion: 0, minAppVersion: '1.0.0', clientName: p.clientName, reseller: p.reseller });
   } catch (e) { return next(); }
 }
 
@@ -648,10 +659,14 @@ router.get('/status', awaitingStatus, requireDeviceAuth, (req, res) => {
     if (appAccount.profile_id) {
       profile = db.prepare('SELECT * FROM connection_profiles WHERE id = ?').get(appAccount.profile_id);
     }
+    // même choix que /config, sinon la version annoncée ne correspond jamais et l'appli recharge sans fin
+    if (!profile) profile = db.prepare('SELECT * FROM connection_profiles WHERE is_active = 1 ORDER BY id ASC LIMIT 1').get();
     const subscription = buildSubscriptionInfo(appAccount);
+    if (req.registration) require('../lib/clientLink').touchRegistration(req.registration.id);
 
     const responsePayload = {
       ...subscription,
+      renewalRequested: !!req.registration, // demande en cours chez un revendeur : le forfait reste affiché
       configVersion: profile ? cfgVersion(profile, appAccount) : CONFIG_SCHEMA + 1,
       minAppVersion: '1.0.0',
       ...resellerInfo(appAccount)
