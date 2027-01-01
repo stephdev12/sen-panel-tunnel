@@ -32,6 +32,13 @@ err()  { echo "${C_R}[ERREUR]${C_0} $*" >&2; }
 
 [[ $EUID -eq 0 ]] || { err "À lancer en root : sudo bash $0 $*"; exit 1; }
 
+# Jamais de question d'apt / needrestart (Ubuntu 22.04+) : sans terminal, elles bloquent tout
+export DEBIAN_FRONTEND=noninteractive NEEDRESTART_MODE=a NEEDRESTART_SUSPEND=1
+if [[ -d /etc/needrestart ]]; then
+  mkdir -p /etc/needrestart/conf.d
+  echo '$nrconf{restart} = "a";' > /etc/needrestart/conf.d/99-sen-auto.conf
+fi
+
 panel_service() {
   for s in senpanel novaxpanel; do
     systemctl list-unit-files "$s.service" 2>/dev/null | grep -q "^$s.service" && { echo "$s"; return; }
@@ -199,7 +206,7 @@ do_import() {
 
   info "4/6 V2Ray (Xray)"
   if [[ -f /etc/novaxtunnel/xray.conf && -f $INSTALL_DIR/sen-v2ray.sh ]]; then
-    SEN_AUTO=1 bash "$INSTALL_DIR/sen-v2ray.sh" </dev/null >/root/sen-master-v2ray.log 2>&1 \
+    SEN_AUTO=1 timeout 900 bash "$INSTALL_DIR/sen-v2ray.sh" </dev/null >/root/sen-master-v2ray.log 2>&1 \
       && ok "Xray installé avec les mêmes réglages" || warn "sen-v2ray : voir /root/sen-master-v2ray.log"
   else
     warn "Pas de V2Ray sur l'ancien maître : étape sautée"
@@ -207,7 +214,7 @@ do_import() {
 
   info "5/6 Relais /sN/ (CloudFront)"
   if [[ -f /etc/sen-relay/routes.json && -f $INSTALL_DIR/sen-wsrelay.sh ]]; then
-    bash "$INSTALL_DIR/sen-wsrelay.sh" </dev/null >/root/sen-master-wsrelay.log 2>&1 \
+    timeout 600 bash "$INSTALL_DIR/sen-wsrelay.sh" </dev/null >/root/sen-master-wsrelay.log 2>&1 \
       && ok "Relais réinstallé (mêmes routes)" || warn "sen-wsrelay : voir /root/sen-master-wsrelay.log"
   else
     warn "Pas de relais sur l'ancien maître : étape sautée"
