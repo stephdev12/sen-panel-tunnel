@@ -82,7 +82,12 @@ function clientActions(router, { find, home, actor, base }) {
   router.get('/clients/:id/sheet', page('partials/client_sheet', (c) => ({ c: viewClient(c), sheet: types.buildSheet(c) })));
 
   // NPV Tunnel : fichier bloqué sur le téléphone du client, ou lien à partager
-  router.get('/clients/:id/npv', page('partials/npv_sheet', (c) => ({ c, file: npv.fileOf(c.id), title: npv.titleOf(c) })));
+  router.get('/clients/:id/npv', page('partials/npv_sheet', (c) => {
+    const file = npv.fileOf(c.id);
+    let text = null;
+    try { if (file && !file.recipients) text = npv.sshText(c); } catch { /* serveur sans adresse */ }
+    return { c, file, title: npv.titleOf(c), v2: npv.canSubscribe(c), pastable: !!file && npv.pastable(c, file), sshText: text };
+  }));
   const npvAction = (fn) => async (req, res) => {
     const c = find(req, req.params.id);
     const to = c ? home(req, c) : base;
