@@ -1,0 +1,28 @@
+<%- include('../partials/top', { title: 'Réglages' }) %>
+<div class="head"><div><h1>Réglages</h1></div></div>
+<div class="grid g2" style="align-items:start">
+  <div class="stack">
+    <% if (maxSurfeo > 0) { %>
+    <div class="card"><div class="card-h"><span class="tile-ic ok"><%- icon('message-circle') %></span><h2>Votre numéro WhatsApp</h2></div><form class="form" method="post" action="/reseller/whatsapp">
+      <div class="field"><label class="sr" for="wa">Numéro WhatsApp</label><input id="wa" name="whatsapp" type="tel" inputmode="tel" autocomplete="tel" value="<%= r.whatsapp ? '+' + r.whatsapp : '' %>" placeholder="+237 6 12 34 56 78"><p class="hint">Vos clients le tapent dans Surfeo pour vous demander un forfait. Il s'affiche aussi sur leur page de suivi. Mettez l'indicatif du pays.</p></div>
+      <div class="note bad form-err" role="alert"><%- icon('circle-alert') %><span></span></div><button class="btn main-btn full" type="submit">Enregistrer</button></form></div>
+    <div class="card" data-push-box hidden><button class="switch" type="button" role="switch" aria-checked="false" data-push="/reseller/push" data-push-scope="/reseller"><span class="tile-ic"><%- icon('bell') %></span><span class="grow"><span class="t">Me prévenir sur ce téléphone</span><span class="d">À chaque nouvelle demande Surfeo</span></span><span class="sw" aria-hidden="true"></span></button><p class="hint" data-push-hint hidden style="margin-top:8px"></p></div>
+    <% } %>
+    <%- include('../partials/theme_card') %>
+    <div class="list"><div class="rows">
+      <a class="row" href="/reseller/activity"><span class="tile-ic"><%- icon('activity') %></span><span class="grow t">Activité</span><%- icon('chevron-right') %></a>
+      <a class="row" href="/about"><span class="tile-ic"><%- icon('info') %></span><span class="grow"><span class="t">À propos</span><span class="d">Version <%= version %></span></span><%- icon('chevron-right') %></a>
+    </div></div>
+    <% if (!impersonator) { %><form method="post" action="/logout" data-plain><button class="btn on-bg full" type="submit"><%- icon('log-out') %>Se déconnecter</button></form><% } %>
+  </div>
+  <div class="stack">
+    <%- include('../partials/password_card', { action: '/reseller/change-password' }) %>
+    <details class="more" style="background:var(--card);border-radius:var(--r)"<%= relays.relays.length ? ' open' : '' %>><summary><%- icon('waypoints') %>Mes hosts V2Ray<%- icon('chevron-down') %></summary><div class="in-more">
+      <p class="hint">Pour les revendeurs avancés. Ajoutez vos propres adresses CloudFront ou Cloudflare : vos clients Surfeo passent par elles, <%= maxPerHost %> appareils au maximum sur chacune.</p>
+      <% if (relays.relays.length) { %><div class="rows"><% relays.relays.forEach((h) => { %><div class="row"><span class="grow"><span class="t cut"><%= h.host %></span><span class="d"><%= h.used %> appareil<%= h.used > 1 ? 's' : '' %> sur <%= h.capacity %></span></span>
+        <form method="post" action="/reseller/relays/<%= h.id %>/delete" data-confirm="Ses appareils passeront sur vos autres hosts." data-confirm-title="Supprimer ce host ?" data-confirm-ok="Supprimer"><button class="round" type="submit" aria-label="Supprimer <%= h.host %>"><%- icon('trash-2') %></button></form></div><% }) %></div><% } %>
+      <form class="form" method="post" action="/reseller/relays"><div class="pair a3"><div class="field"><label for="rh">Host</label><input id="rh" name="host" required inputmode="url" autocapitalize="none" autocomplete="off" spellcheck="false" placeholder="d1234.cloudfront.net"></div><div class="field"><label for="rk">Appareils</label><input id="rk" name="capacity" type="number" inputmode="numeric" min="1" max="<%= maxPerHost %>" value="<%= maxPerHost %>"></div></div>
+        <div class="note bad form-err" role="alert"><%- icon('circle-alert') %><span></span></div><button class="btn full" type="submit">Ajouter ce host</button></form></div></details>
+  </div>
+</div>
+<%- include('../partials/bottom') %>

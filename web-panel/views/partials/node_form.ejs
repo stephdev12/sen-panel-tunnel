@@ -1,0 +1,34 @@
+<% const u = n ? '/admin/nodes/' + n.id : ''; const m = n && n.metrics || {}; %>
+<%- include('sheet_head', { title: n ? n.name : 'Ajouter un serveur' }) %>
+<div class="sheet-b">
+<% if (n) { %>
+  <dl class="facts2">
+    <div><dt>Comptes</dt><dd><%= nb(n.accounts, 0) %> sur <%= nb(n.max_accounts, 0) %></dd></div>
+    <div><dt>En ligne</dt><dd><%= n.onlineSessions + n.surfeoOnline %></dd></div>
+    <div><dt>Dernier signe</dt><dd><%= n.last_seen ? ago(n.last_seen) : 'Jamais' %></dd></div>
+    <div><dt>Agent</dt><dd><%= m.agent ? (m.agent === 'local' ? 'Intégré' : 'Version ' + m.agent) : 'Inconnu' %></dd></div>
+  </dl>
+<% } else { %><p class="mute">Un nom suffit. Le panel vous donne ensuite une commande à coller sur le serveur.</p><% } %>
+<form class="form" method="post" action="<%= n ? u + '/edit' : '/admin/nodes' %>">
+  <div class="field"><label for="nn">Nom</label><input id="nn" name="name" required maxlength="60" value="<%= n ? n.name : '' %>" placeholder="Paris 1" autocomplete="off"></div>
+  <% if (n) { %>
+  <div class="field"><span class="lab">Nouveaux comptes</span><div class="seg" role="radiogroup"><% [['active', 'Acceptés'], ['closed', 'Refusés'], ['disabled', 'Arrêté']].forEach(([v, t]) => { %><label><input type="radio" name="status" value="<%= v %>"<%= n.status === v ? ' checked' : '' %>><span><%= t %></span></label><% }) %></div><p class="hint">« Arrêté » coupe aussi les comptes déjà dessus.</p></div>
+  <% } %>
+  <div class="field"><label for="ni">Adresse IP</label><input id="ni" name="ip" value="<%= n ? n.ip || '' : '' %>" inputmode="decimal" autocomplete="off" placeholder="51.15.20.30"></div>
+  <div class="field"><label for="nd">Domaine <span class="opt">facultatif</span></label><input id="nd" name="domain" value="<%= n ? n.domain || '' : '' %>" inputmode="url" autocapitalize="none" autocomplete="off" spellcheck="false" placeholder="paris.exemple.com"></div>
+  <details class="more"><summary><%- icon('settings') %>Options<%- icon('chevron-down') %></summary><div class="in-more">
+    <div class="field"><label for="nc">Domaine CDN <span class="opt">CloudFront, Cloudflare</span></label><input id="nc" name="cdn_host" value="<%= n ? n.cdn_host || '' : '' %>" inputmode="url" autocapitalize="none" autocomplete="off" spellcheck="false" placeholder="d1234.cloudfront.net"><p class="hint">C'est l'adresse donnée aux clients. Vide : le domaine, puis l'adresse IP.</p></div>
+    <div class="field"><label for="np2">Chemin WebSocket</label><input id="np2" name="ws_path" value="<%= n ? n.ws_path : '/sen' %>" autocapitalize="none" autocomplete="off" spellcheck="false"></div>
+    <div class="field"><label for="nm">Nombre de comptes maximum</label><input id="nm" name="max_accounts" type="number" inputmode="numeric" min="1" value="<%= n ? n.max_accounts : 300 %>"></div>
+  </div></details>
+  <div class="note bad form-err" role="alert"><%- icon('circle-alert') %><span></span></div>
+  <button class="btn main-btn full" type="submit"><%= n ? 'Enregistrer' : 'Ajouter et voir la commande' %></button>
+</form>
+<% if (n) { %>
+  <% if (n.accounts && others.length) { %><details class="more"><summary><%- icon('move-right') %>Déplacer ses comptes<%- icon('chevron-down') %></summary><div class="in-more"><form class="form" method="post" action="<%= u %>/migrate" data-confirm="Les clients devront recevoir leur nouvelle fiche : leur connexion actuelle s'arrête." data-confirm-title="Déplacer <%= plural(n.accounts, 'compte') %> ?" data-confirm-ok="Déplacer" data-confirm-soft><div class="field"><label for="nt">Vers</label><select id="nt" name="to_id"><% others.forEach((o) => { %><option value="<%= o.id %>"><%= o.name %></option><% }) %></select><p class="hint">Utile si ce serveur est en panne ou trop chargé.</p></div><div class="note bad form-err" role="alert"><%- icon('circle-alert') %><span></span></div><button class="btn full" type="submit">Déplacer</button></form></div></details><% } %>
+  <% if (!n.is_local) { %><div class="stack">
+    <form method="post" action="<%= u %>/token" data-confirm="La commande précédente ne marchera plus et le serveur devra être relié à nouveau." data-confirm-title="Nouvelle commande d'installation ?" data-confirm-ok="Créer la commande" data-confirm-soft><button class="btn full" type="submit"><%- icon('key-round') %>Nouvelle commande d'installation</button></form>
+    <form method="post" action="<%= u %>/delete" data-confirm="Le panel ne le gérera plus. Le serveur lui-même n'est pas effacé." data-confirm-title="Supprimer <%= n.name %> ?" data-confirm-ok="Supprimer"><button class="btn full danger" type="submit"><%- icon('trash-2') %>Supprimer ce serveur</button></form>
+  </div><% } %>
+<% } %>
+</div>

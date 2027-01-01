@@ -1,342 +1,169 @@
+// Connexions de l'appli Surfeo : création guidée, relais partagés, diffusion aux comptes.
 const express = require('express');
+const fs = require('fs');
+const path = require('path');
 const db = require('../db/database');
-const { requireAdmin } = require('../middleware/auth');
 const audit = require('../lib/audit');
+const input = require('../lib/input');
+const nodes = require('../lib/nodes');
+const profiles = require('../lib/profiles');
+const relays = require('../lib/relays');
+const settings = require('../lib/settings');
+const surfeo = require('../lib/surfeo');
+const ui = require('../lib/ui');
+const { requireAdmin } = require('../middleware/auth');
 
 const router = express.Router();
 router.use(requireAdmin);
 
-// V2Ray profile fields (form names v2_*). Users are Xray accounts created by the server's agent.
-function v2rayParams(body) {
-  const surfeo = require('../lib/surfeo');
-  const protocol = surfeo.V2RAY_PROTOCOLS.includes(body.v2_protocol) ? body.v2_protocol : 'vless';
-  const address = String(body.v2_address || '').trim();
-  if (!address) throw new Error('Adresse du serveur V2Ray obligatoire.');
-  let path = String(body.v2_path || '').trim() || surfeo.V2RAY_PATHS[protocol];
-  if (!path.startsWith('/')) path = '/' + path;
-  const tls = body.v2_tls === 'on' || body.v2_tls === 'true';
-  return {
-    protocol,
-    address,
-    port: parseInt(body.v2_port, 10) || (tls ? 443 : 80),
-    tls,
-    sni: String(body.v2_sni || '').trim() || null,
-    host: String(body.v2_host || '').trim() || address,
-    // spare hosts (one per line): Surfeo switches to the next one when a host is full or down
-    hosts: [...new Set(String(body.v2_hosts || '').split(/[\s,;]+/).map((h) => h.trim().replace(/^https?:\/\//, '').replace(/\/.*$/, '')).filter(Boolean))],
-    path,
-    // self-signed certificate (HAProxy "sen"): pinned, the agent reports its fingerprint
-    insecure: body.v2_insecure === 'on' || body.v2_insecure === 'true',
-    pin: surfeo.normPin(body.v2_pin) || null,
-    // mux : flux max par connexion WebSocket (0 = désactivé). Défaut 8.
-    mux: Math.max(0, Math.min(16, body.v2_mux === undefined || body.v2_mux === '' ? 8 : (parseInt(body.v2_mux, 10) || 0))),
-    // VLESS + proxy + payload: Surfeo connects to the proxy and sends the payload first
-    proxy: v2rayProxy(body.v2_proxy),
-    payload: String(body.v2_payload || '').replace(/\r/g, '').trim() || null,
-    dns: body.v2_dns ? String(body.v2_dns).split(',').map((s) => s.trim()).filter(Boolean) : ['1.1.1.1', '8.8.8.8']
-  };
-}
+const HOME = '/admin/profiles';
+const act = (fn) => (req, res) => { try { res.done(HOME, fn(req)); } catch (e) { res.fail(HOME, e); } };
+const log = (req, action, text) => audit.log('admin', req.session.username, action, text, null);
+const find = (id) => { const p = db.prepare('SELECT * FROM connection_profiles WHERE id = ?').get(id); if (!p) throw new Error('Connexion introuvable.'); return p; };
+const parse = (p) => { try { return JSON.parse(p.params) || {}; } catch { return {}; } };
+// connection_profiles.type : tout ce qui n'est ni ssh ni v2ray est traité comme UDP par l'appli
+const kindOf = (p) => (p.type === 'ssh' || p.type === 'v2ray' ? p.type : 'udp');
 
-/** "1.2.3.4:8080" / "proxy.net" / "[::1]:80" -> { enabled, host, port } or null. */
-function v2rayProxy(v) {
-  const s = String(v || '').trim();
-  if (!s) return null;
-  const m = s.match(/^\[([^\]]+)\](?::(\d+))?$/) || s.match(/^([^:\s]+)(?::(\d+))?$/);
-  if (!m) throw new Error('Proxy invalide : hôte:port attendu (ex. 10.0.0.1:8080).');
-  const port = parseInt(m[2], 10) || 80;
-  if (port < 1 || port > 65535) throw new Error('Port du proxy invalide.');
-  return { enabled: true, host: m[1], port };
-}
-
-// "Apply to every account": a V2Ray profile only goes to accounts living on a server (agent).
+/** Donne la connexion à tous les comptes. V2Ray : seulement ceux qui sont sur un serveur avec agent. */
 function assignToAll(profile) {
   const where = profile.type === 'v2ray' ? ' WHERE node_id IS NOT NULL' : '';
   // config_rev + 1 : les appareils rechargent leur config (le nouveau profil peut avoir une version plus basse)
-  return db.prepare('UPDATE app_accounts SET profile_id = ?, config_rev = config_rev + 1' + where).run(profile.id);
+  return db.prepare('UPDATE app_accounts SET profile_id = ?, config_rev = config_rev + 1' + where).run(profile.id).changes;
 }
 
-// List profiles
-router.get('/', (req, res) => {
-  const profiles = db.prepare(`
-    SELECT p.*,
-      (SELECT COUNT(*) FROM app_accounts WHERE profile_id = p.id) as user_count
-    FROM connection_profiles p
-    ORDER BY p.id DESC
-  `).all();
-  const totalUsers = db.prepare('SELECT COUNT(*) AS c FROM app_accounts').get().c;
-  const currentWsPath = process.env.WS_PATH || '/sen';
+/** Serveur choisi dans le formulaire : vide = serveur principal (enregistré sans numéro). */
+function readNode(v) {
+  const id = input.int(v, { def: null, min: 1, label: 'Serveur' });
+  if (!id) return null;
+  const n = db.prepare('SELECT id, is_local FROM nodes WHERE id = ?').get(id);
+  if (!n) throw new Error('Serveur introuvable.');
+  return n.is_local ? null : n.id;
+}
 
-  const nodeList = require('../lib/nodes').listWithStats();
-  const nodeById = new Map(nodeList.map((n) => [n.id, n.name]));
+router.get('/', (req, res) => {
+  const names = new Map(nodes.listWithStats().map((n) => [n.id, n.name]));
+  const count = new Map(db.prepare('SELECT profile_id, COUNT(*) AS n FROM app_accounts GROUP BY profile_id').all().map((r) => [r.profile_id, r.n]));
   res.render('admin/profiles', {
-    nodes: nodeList,
-    profiles: profiles.map((p) => {
-      let params = {};
-      try { params = JSON.parse(p.params); } catch {}
-      return { ...p, parsedParams: params, nodeName: p.node_id ? (nodeById.get(p.node_id) || '—') : 'Serveur principal' };
-    }),
-    totalUsers,
-    currentWsPath,
-    relays: require('../lib/settings').v2rayRelays(),
-    relayOccupancy: require('../lib/relays').occupancy(),
-    error: req.query.error,
-    success: req.query.success
+    nav: 'connections', kinds: profiles.KINDS,
+    profiles: db.prepare('SELECT * FROM connection_profiles ORDER BY name COLLATE NOCASE').all().map((p) => ({
+      ...p, kind: kindOf(p), cfg: parse(p), used: count.get(p.id) || 0, nodeName: names.get(p.node_id) || 'Serveur principal'
+    })),
+    totalUsers: db.prepare('SELECT COUNT(*) AS n FROM app_accounts').get().n,
+    relays: settings.v2rayRelays(), occupancy: relays.occupancy()
   });
 });
 
-// Relais V2Ray partagés : une seule liste, ajoutée aux hosts de secours de TOUS les profils V2Ray.
-router.post('/relays', (req, res) => {
-  try {
-    const settings = require('../lib/settings');
-    const list = settings.setV2rayRelays(req.body.relays || '');
-    const cap = settings.setV2rayRelayCapacity(req.body.relay_capacity);
-    audit.log('admin', req.session.username, 'v2ray_relays', `Relais V2Ray partagés mis à jour (${list.length}, limite ${cap || 'aucune'} appareils/relais)`);
-    const capMsg = cap > 0 ? ` Limite : ${cap} appareils par relais (répartition stricte).` : ' Pas de limite par relais (rotation).';
-    res.redirect('/admin/profiles?success=' + encodeURIComponent(`Relais partagés enregistrés (${list.length}).${capMsg} Les comptes V2Ray les reçoivent automatiquement.`));
-  } catch (e) {
-    res.redirect('/admin/profiles?error=' + encodeURIComponent(e.message));
-  }
+const form = (res, data) => res.sheet('partials/profile_form', {
+  nav: 'connections', backTo: HOME, kinds: profiles.KINDS, paths: surfeo.V2RAY_PATHS, payloadFor: profiles.payloadFor,
+  nodes: nodes.listWithStats().filter((n) => n.status !== 'disabled').map((n) => ({ id: n.id, name: n.name, is_local: n.is_local, vars: nodes.templateVars(n) })), ...data
 });
-
-// Quick batch update for WebSocket host, path, port & payload
-router.post('/quick-update-payload', (req, res) => {
-  try {
-    const { host, wspath, sni, port, apply_to_all } = req.body;
-    if (!host && !wspath) throw new Error('Spécifiez au moins un hôte ou un chemin WebSocket.');
-
-    const cleanWsPath = wspath ? (wspath.startsWith('/') ? wspath : '/' + wspath) : null;
-    if (cleanWsPath) {
-      try {
-        const fs = require('fs');
-        const path = require('path');
-        const envPath = path.join(__dirname, '..', '.env');
-        if (fs.existsSync(envPath)) {
-          let envContent = fs.readFileSync(envPath, 'utf8');
-          if (envContent.match(/^WS_PATH=/m)) {
-            envContent = envContent.replace(/^WS_PATH=.*$/m, `WS_PATH=${cleanWsPath}`);
-          } else {
-            envContent += `\nWS_PATH=${cleanWsPath}\n`;
-          }
-          fs.writeFileSync(envPath, envContent, 'utf8');
-        }
-        process.env.WS_PATH = cleanWsPath;
-        fs.mkdirSync('/etc/novaxtunnel', { recursive: true });
-        fs.writeFileSync('/etc/novaxtunnel/wspath', cleanWsPath + '\n', 'utf8');
-      } catch {}
-    }
-
-    const profiles = db.prepare("SELECT * FROM connection_profiles WHERE type = 'ssh'").all();
-    let updatedCount = 0;
-    const now = new Date().toISOString();
-
-    for (const p of profiles) {
-      let params = {};
-      try { params = JSON.parse(p.params); } catch {}
-      if (host) params.host = host.trim();
-      if (port) params.port = parseInt(port, 10) || params.port;
-      if (sni !== undefined && sni !== '') params.sni = sni.trim();
-
-      const currentPath = cleanWsPath || process.env.WS_PATH || '/sen';
-      params.payload = `GET ${currentPath} HTTP/1.1[crlf]Host: [host][crlf]Upgrade: websocket[crlf]Connection: Upgrade[crlf]User-Agent: [ua][crlf][crlf]`;
-
-      const nextVersion = (p.version || 1) + 1;
-      db.prepare(`
-        UPDATE connection_profiles
-        SET params = ?, version = ?, updated_at = ?
-        WHERE id = ?
-      `).run(JSON.stringify(params), nextVersion, now, p.id);
-      updatedCount++;
-    }
-
-    const totalUsers = db.prepare('SELECT COUNT(*) AS c FROM app_accounts').get().c;
-    audit.log('admin', req.session.username, 'profile_quick_update', `Mise à jour rapide des tunnels SSH (${updatedCount} profil(s) synchronisés avec ${totalUsers} utilisateurs)`);
-
-    res.redirect('/admin/profiles?success=' + encodeURIComponent(`Mise à jour globale réussie ! ${updatedCount} profil(s) mis à jour. Les ${totalUsers} utilisateur(s) Surfeo recevront la nouvelle configuration automatiquement.`));
-  } catch (e) {
-    res.redirect('/admin/profiles?error=' + encodeURIComponent(e.message));
-  }
+router.get('/new', (req, res) => form(res, { p: null, f: {} }));
+router.get('/:id(\\d+)', (req, res) => {
+  const p = db.prepare('SELECT * FROM connection_profiles WHERE id = ?').get(req.params.id);
+  if (!p) return res.redirect(HOME);
+  return form(res, {
+    p: { ...p, kind: kindOf(p) }, f: profiles.toForm(kindOf(p), parse(p)),
+    used: db.prepare('SELECT COUNT(*) AS n FROM app_accounts WHERE profile_id = ?').get(p.id).n,
+    totalUsers: db.prepare('SELECT COUNT(*) AS n FROM app_accounts').get().n
+  });
 });
+router.get('/relays', (req, res) => res.sheet('partials/relays_form', { nav: 'connections', backTo: HOME, relays: settings.v2rayRelays(), occupancy: relays.occupancy() }));
+router.get('/address', (req, res) => res.sheet('partials/address_form', { nav: 'connections', backTo: HOME, currentWsPath: process.env.WS_PATH || '/sen', count: db.prepare("SELECT COUNT(*) AS n FROM connection_profiles WHERE type = 'ssh'").get().n }));
 
-// Create profile
-router.post('/create', (req, res) => {
-  try {
-    const { name, type, host, port, tls, sni, payload, proxy_enabled, proxy_host, proxy_port, udpgwPort, dns, udp_server, udp_port, window, resolver, boostSlowdns, dnsForward, mode } = req.body;
-    if (!name || !type) throw new Error('Nom et type obligatoires.');
+function readName(v) {
+  const name = String(v || '').trim();
+  if (!name) throw new Error('Donnez un nom à cette connexion.');
+  if (name.length > 60) throw new Error('Nom trop long (60 caractères au maximum).');
+  return name;
+}
 
-    let paramsObj = {};
-    if (type === 'v2ray') {
-      paramsObj = v2rayParams(req.body);
-    } else if (type === 'ssh') {
-      paramsObj = {
-        host: host || '',
-        port: parseInt(port, 10) || 80,
-        tls: tls === 'on' || tls === 'true',
-        sni: sni || null,
-        payload: payload || '',
-        proxy: {
-          enabled: proxy_enabled === 'on' || proxy_enabled === 'true',
-          host: proxy_host || null,
-          port: parseInt(proxy_port, 10) || null
-        },
-        udpgwPort: parseInt(udpgwPort, 10) || 7300,
-        dns: dns ? dns.split(',').map((s) => s.trim()).filter(Boolean) : ['1.1.1.1', '8.8.8.8']
-      };
-    } else {
-      paramsObj = {
-        server: udp_server || '',
-        port: parseInt(udp_port, 10) || 7300,
-        window: parseInt(window, 10) || 2,
-        resolver: resolver || '127.0.0.1:7300',
-        boostSlowdns: boostSlowdns === 'on' || boostSlowdns === 'true',
-        dnsForward: dnsForward === 'on' || dnsForward === 'true',
-        mode: mode || 'SlowDNS'
-      };
+router.post('/create', act((req) => {
+  const kind = req.body.kind || req.body.type;
+  const name = readName(req.body.name);
+  const params = profiles.read(kind, req.body);
+  db.prepare('INSERT INTO connection_profiles (name, type, is_active, params, version, node_id) VALUES (?, ?, 1, ?, 1, ?)')
+    .run(name, kind, JSON.stringify(params), readNode(req.body.node_id));
+  log(req, 'profile_create', `Connexion Surfeo « ${name} » créée`);
+  return `« ${name} » est prête.`;
+}));
+
+router.post('/:id/edit', act((req) => {
+  const p = find(req.params.id);
+  const name = readName(req.body.name);
+  const params = { ...parse(p), ...profiles.read(kindOf(p), req.body, parse(p)) };
+  db.prepare('UPDATE connection_profiles SET name = ?, is_active = ?, params = ?, version = ?, node_id = ?, updated_at = ? WHERE id = ?')
+    .run(name, req.body.is_active === '1' ? 1 : 0, JSON.stringify(params), (p.version || 1) + 1, readNode(req.body.node_id), new Date().toISOString(), p.id);
+  const used = db.prepare('SELECT COUNT(*) AS n FROM app_accounts WHERE profile_id = ?').get(p.id).n;
+  log(req, 'profile_edit', `Connexion Surfeo « ${name} » modifiée`);
+  return `« ${name} » enregistrée.` + (used ? ` ${ui.plural(used, 'compte')} la reçoi${used > 1 ? 'vent' : 't'} à la prochaine connexion.` : '');
+}));
+
+router.post('/:id/broadcast', act((req) => {
+  const p = find(req.params.id);
+  db.prepare('UPDATE connection_profiles SET version = ?, updated_at = ? WHERE id = ?').run((p.version || 1) + 1, new Date().toISOString(), p.id);
+  const n = assignToAll(p);
+  log(req, 'profile_broadcast', `Connexion « ${p.name} » donnée à tous les comptes (${n})`);
+  return `« ${p.name} » est maintenant la connexion de ${ui.plural(n, 'compte')}.`;
+}));
+
+// Supprime aussi les comptes qui l'utilisent, seulement si c'est confirmé
+router.post('/:id/delete', act((req) => {
+  const p = find(req.params.id);
+  const accounts = db.prepare('SELECT * FROM app_accounts WHERE profile_id = ?').all(p.id);
+  if (accounts.length && req.body.with_users !== '1') throw new Error(`${ui.plural(accounts.length, 'compte')} utilise${accounts.length > 1 ? 'nt' : ''} cette connexion : cochez la case pour les supprimer aussi.`);
+  db.transaction(() => {
+    for (const a of accounts) surfeo.deleteAccount(a);
+    db.prepare('DELETE FROM connection_profiles WHERE id = ?').run(p.id);
+  })();
+  log(req, 'profile_delete', `Connexion « ${p.name} » supprimée` + (accounts.length ? ` avec ${ui.plural(accounts.length, 'compte')} : ${accounts.slice(0, 30).map((a) => a.username).join(', ')}` : ''));
+  return `« ${p.name} » est supprimée` + (accounts.length ? `, avec ${ui.plural(accounts.length, 'compte')}.` : '.');
+}));
+
+// Relais V2Ray partagés : une seule liste, ajoutée aux hosts de secours de toutes les connexions V2Ray
+router.post('/relays', act((req) => {
+  const list = settings.setV2rayRelays(req.body.relays || '');
+  const cap = settings.setV2rayRelayCapacity(input.int(req.body.relay_capacity, { def: 0, min: 0, max: 1000, label: 'Appareils par relais' }));
+  log(req, 'v2ray_relays', `Relais V2Ray partagés : ${list.length}, ${cap ? cap + ' appareils par relais' : 'sans limite'}`);
+  return `${ui.plural(list.length, 'relais', 'relais')} enregistré${list.length > 1 ? 's' : ''}` + (cap ? `, ${cap} appareils au maximum sur chacun.` : ', sans limite d\'appareils.');
+}));
+
+// Changer d'un coup le host et le chemin de toutes les connexions SSH (nouveau domaine, par exemple)
+router.post('/address', act((req) => {
+  const b = req.body;
+  const h = settings.cleanHost(b.host);
+  const ws = profiles.withSlash(String(b.path || '').trim());
+  if (!h && !ws) throw new Error('Indiquez au moins le nouveau host ou le nouveau chemin.');
+  if (ws && !/^\/[a-zA-Z0-9/_.-]*$/.test(ws)) throw new Error('Chemin invalide : lettres, chiffres, / et tirets.');
+  if (ws) saveWsPath(ws);
+  const list = db.prepare("SELECT * FROM connection_profiles WHERE type = 'ssh'").all();
+  const upd = db.prepare('UPDATE connection_profiles SET params = ?, version = ?, updated_at = ? WHERE id = ?');
+  db.transaction(() => {
+    for (const p of list) {
+      const params = parse(p);
+      if (h) params.host = h;
+      if (!input.blank(b.port)) params.port = input.int(b.port, { min: 1, max: 65535, label: 'Port' });
+      if (!input.blank(b.sni)) params.sni = String(b.sni).trim();
+      // seul le chemin change : le reste d'un payload personnalisé est gardé
+      if (ws) params.payload = /^\S+\s+\S+\s+HTTP\/1\.[01]/.test(params.payload || '') ? params.payload.replace(/^(\S+\s+)\S+/, `$1${ws}`) : profiles.payloadFor(ws);
+      upd.run(JSON.stringify(params), (p.version || 1) + 1, new Date().toISOString(), p.id);
     }
+  })();
+  log(req, 'profile_quick_update', `Adresse changée sur ${ui.plural(list.length, 'connexion')} SSH`);
+  return `${ui.plural(list.length, 'connexion')} SSH mise${list.length > 1 ? 's' : ''} à jour. Les téléphones la reçoivent à la prochaine connexion.`;
+}));
 
-    const nodeId = req.body.node_id ? parseInt(req.body.node_id, 10) || null : null;
-    db.prepare(`
-      INSERT INTO connection_profiles (name, type, is_active, params, version, node_id)
-      VALUES (?, ?, 1, ?, 1, ?)
-    `).run(name, type, JSON.stringify(paramsObj), nodeId);
-
-    audit.log('admin', req.session.username, 'profile_create', `Création du profil "${name}" (${type})`);
-    res.redirect('/admin/profiles?success=' + encodeURIComponent('Profil créé avec succès.'));
-  } catch (e) {
-    res.redirect('/admin/profiles?error=' + encodeURIComponent(e.message));
-  }
-});
-
-// Edit profile (increments version!)
-router.post('/:id/edit', (req, res) => {
-  const id = req.params.id;
+/** Chemin WebSocket du serveur principal : .env du panel et fichier lu par le proxy. */
+function saveWsPath(ws) {
+  process.env.WS_PATH = ws;
   try {
-    const existing = db.prepare('SELECT * FROM connection_profiles WHERE id = ?').get(id);
-    if (!existing) throw new Error('Profil introuvable.');
-
-    const {
-      name, is_active, host, port, tls, sni, payload, wspath,
-      proxy_enabled, proxy_host, proxy_port, udpgwPort, dns,
-      udp_server, udp_port, window, resolver, boostSlowdns, dnsForward, mode,
-      apply_to_all
-    } = req.body;
-
-    let paramsObj = {};
-    if (existing.type === 'v2ray') {
-      paramsObj = v2rayParams(req.body);
-    } else if (existing.type === 'ssh') {
-      let finalPayload = payload || '';
-      if (!finalPayload && wspath) {
-        const cleanPath = wspath.startsWith('/') ? wspath : '/' + wspath;
-        finalPayload = `GET ${cleanPath} HTTP/1.1[crlf]Host: [host][crlf]Upgrade: websocket[crlf]Connection: Upgrade[crlf]User-Agent: [ua][crlf][crlf]`;
-      }
-      paramsObj = {
-        host: host || '',
-        port: parseInt(port, 10) || 80,
-        tls: tls === 'on' || tls === 'true',
-        sni: sni || null,
-        payload: finalPayload,
-        proxy: {
-          enabled: proxy_enabled === 'on' || proxy_enabled === 'true',
-          host: proxy_host || null,
-          port: parseInt(proxy_port, 10) || null
-        },
-        udpgwPort: parseInt(udpgwPort, 10) || 7300,
-        dns: dns ? dns.split(',').map((s) => s.trim()).filter(Boolean) : ['1.1.1.1', '8.8.8.8']
-      };
-    } else {
-      paramsObj = {
-        server: udp_server || '',
-        port: parseInt(udp_port, 10) || 7300,
-        window: parseInt(window, 10) || 2,
-        resolver: resolver || '127.0.0.1:7300',
-        boostSlowdns: boostSlowdns === 'on' || boostSlowdns === 'true',
-        dnsForward: dnsForward === 'on' || dnsForward === 'true',
-        mode: mode || 'SlowDNS'
-      };
+    const env = path.join(__dirname, '..', '.env');
+    if (fs.existsSync(env)) {
+      const old = fs.readFileSync(env, 'utf8');
+      fs.writeFileSync(env, /^WS_PATH=/m.test(old) ? old.replace(/^WS_PATH=.*$/m, `WS_PATH=${ws}`) : `${old.trimEnd()}\nWS_PATH=${ws}\n`);
     }
-
-    const nextVersion = (existing.version || 1) + 1;
-    const now = new Date().toISOString();
-
-    db.prepare(`
-      UPDATE connection_profiles
-      SET name = ?, is_active = ?, params = ?, version = ?, node_id = ?, updated_at = ?
-      WHERE id = ?
-    `).run(
-      name || existing.name,
-      is_active === 'on' || is_active === '1' ? 1 : 0,
-      JSON.stringify(paramsObj),
-      nextVersion,
-      req.body.node_id !== undefined ? (req.body.node_id ? parseInt(req.body.node_id, 10) || null : null) : existing.node_id,
-      now,
-      id
-    );
-
-    let extraMsg = '';
-    if (apply_to_all === 'on' || apply_to_all === 'true' || apply_to_all === '1') {
-      const updateResult = assignToAll(existing);
-      extraMsg = ` et propagé à tous les ${updateResult.changes} compte(s) Surfeo`;
-      audit.log('admin', req.session.username, 'profile_broadcast', `Profil "${name || existing.name}" propagé à ${updateResult.changes} comptes Surfeo`);
-    }
-
-    audit.log('admin', req.session.username, 'profile_edit', `Mise à jour du profil "${existing.name}" (version v${nextVersion})${extraMsg}`);
-    res.redirect('/admin/profiles?success=' + encodeURIComponent(`Tunnel "${name || existing.name}" mis à jour avec succès (v${nextVersion})${extraMsg} !`));
-  } catch (e) {
-    res.redirect('/admin/profiles?error=' + encodeURIComponent(e.message));
-  }
-});
-
-// Broadcast profile to all Surfeo user accounts in 1 click
-router.post('/:id/broadcast', (req, res) => {
-  const id = req.params.id;
-  try {
-    const existing = db.prepare('SELECT * FROM connection_profiles WHERE id = ?').get(id);
-    if (!existing) throw new Error('Profil introuvable.');
-
-    const nextVersion = (existing.version || 1) + 1;
-    const now = new Date().toISOString();
-
-    db.prepare(`
-      UPDATE connection_profiles
-      SET version = ?, updated_at = ?
-      WHERE id = ?
-    `).run(nextVersion, now, id);
-
-    const accountsResult = assignToAll(existing);
-
-    audit.log('admin', req.session.username, 'profile_broadcast', `Diffusion du tunnel "${existing.name}" à tous les comptes (${accountsResult.changes} utilisateurs synchronisés sur la version v${nextVersion})`);
-
-    res.redirect('/admin/profiles?success=' + encodeURIComponent(`Tunnel "${existing.name}" diffusé à tous les utilisateurs ! ${accountsResult.changes} compte(s) Surfeo synchronisé(s) sur la version v${nextVersion}.`));
-  } catch (e) {
-    res.redirect('/admin/profiles?error=' + encodeURIComponent(e.message));
-  }
-});
-
-// Delete profile, and the Surfeo accounts using it when confirmed (with_users=1)
-router.post('/:id/delete', (req, res) => {
-  const id = req.params.id;
-  try {
-    const existing = db.prepare('SELECT id, name FROM connection_profiles WHERE id = ?').get(id);
-    if (!existing) throw new Error('Profil introuvable.');
-    const accounts = db.prepare('SELECT * FROM app_accounts WHERE profile_id = ?').all(id);
-    if (accounts.length && req.body.with_users !== '1') {
-      throw new Error(`Ce profil est utilisé par ${accounts.length} compte(s) Surfeo : confirmez la suppression des comptes avec le profil.`);
-    }
-
-    const surfeo = require('../lib/surfeo');
-    db.transaction(() => {
-      for (const acc of accounts) surfeo.deleteAccount(acc);
-      db.prepare('DELETE FROM connection_profiles WHERE id = ?').run(id);
-    })();
-
-    const names = accounts.map((a) => a.username);
-    audit.log('admin', req.session.username, 'profile_delete',
-      `Suppression du profil "${existing.name}"` + (names.length ? ` et de ${names.length} compte(s) Surfeo : ${names.slice(0, 30).join(', ')}${names.length > 30 ? '…' : ''}` : ''));
-    res.redirect('/admin/profiles?success=' + encodeURIComponent(
-      names.length ? `Profil « ${existing.name} » et ses ${names.length} compte(s) Surfeo supprimés.` : `Profil « ${existing.name} » supprimé.`));
-  } catch (e) {
-    res.redirect('/admin/profiles?error=' + encodeURIComponent(e.message));
-  }
-});
+    fs.mkdirSync('/etc/novaxtunnel', { recursive: true });
+    fs.writeFileSync('/etc/novaxtunnel/wspath', ws + '\n');
+  } catch (e) { console.warn('Chemin WebSocket :', e.message); }
+}
 
 module.exports = router;

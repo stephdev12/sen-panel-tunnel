@@ -4,7 +4,24 @@ const config = require('../config');
 
 // Default server code from config or env (e.g. SEN)
 const SERVER_CODE = process.env.SERVER_CODE || 'SEN';
-const KEY_SECRET = process.env.ACTIVATION_KEY_SECRET || config.SESSION_SECRET || 'sen-panel-secret-key-salt';
+
+/**
+ * Secret des clés d'activation, mémorisé dans la base au premier démarrage : changer
+ * SESSION_SECRET ne rend donc plus toutes les clés déjà vendues inutilisables.
+ * Installation existante : on garde exactement la valeur utilisée jusqu'ici.
+ */
+function loadKeySecret() {
+  if (process.env.ACTIVATION_KEY_SECRET) return process.env.ACTIVATION_KEY_SECRET;
+  const settings = require('./settings');
+  const saved = settings.get('activation_key_secret', '');
+  if (saved) return saved;
+  const db = require('../db/database');
+  const used = db.prepare('SELECT 1 FROM activation_keys LIMIT 1').get();
+  const secret = used ? config.LEGACY_KEY_SECRET : config.SESSION_SECRET;
+  settings.set('activation_key_secret', secret);
+  return secret;
+}
+const KEY_SECRET = loadKeySecret();
 
 /**
  * Generate 25 characters of Crockford base32 (125 bits of random entropy).

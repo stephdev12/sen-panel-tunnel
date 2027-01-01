@@ -1,0 +1,8 @@
+<% const st8 = clients.map((c) => clientState(c)); const nOk = st8.filter((s) => s === 'active').length; const nPause = st8.filter((s) => s === 'locked').length; const nFin = clients.length - nOk - nPause;
+   const nSoon = clients.filter((c, i) => st8[i] === 'active' && daysLeft(c.expiry_date) != null && daysLeft(c.expiry_date) <= 3).length; %>
+<div class="tools"><label class="find"><%- icon('search') %><span class="sr">Chercher un client</span><input type="search" data-find="clients" placeholder="Chercher un client" autocapitalize="none" enterkeyhint="search"></label></div>
+<div class="filters" role="group" aria-label="Filtrer">
+  <% [['', 'Tous', clients.length], ['ok', 'Actifs', nOk], ['bientot', 'Bientôt finis', nSoon], ['fin', 'Terminés', nFin], ['pause', 'En pause', nPause]].forEach(([v, t, n], i) => { if (i && !n) return; %>
+    <button type="button" data-filter="clients" data-value="<%= v %>" aria-pressed="<%= i === 0 ? 'true' : 'false' %>"><%= t %><span class="n"><%= n %></span></button>
+  <% }) %>
+</div>

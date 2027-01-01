@@ -1,0 +1,7 @@
+<% const ss = accounts.map((a) => surfeoState(a)); const cnt = (f) => ss.filter(f).length; const soonN = accounts.filter((a, i) => ss[i] === 'active' && daysLeft(a.expiry_date) != null && daysLeft(a.expiry_date) <= 3).length; %>
+<div class="tools"><label class="find"><%- icon('search') %><span class="sr">Chercher un compte</span><input type="search" data-find="surfeo" placeholder="Chercher un nom ou un numéro" autocapitalize="none" enterkeyhint="search"></label></div>
+<div class="filters" role="group" aria-label="Filtrer">
+  <% [['', 'Tous', accounts.length], ['ok', 'Actifs', cnt((s) => s === 'active')], ['attente', 'À activer', cnt((s) => s === 'pending')], ['bientot', 'Bientôt finis', soonN], ['fin', 'Terminés', cnt((s) => !['active', 'pending'].includes(s))]].forEach(([v, t, n], i) => { if (i && !n) return; %>
+    <button type="button" data-filter="surfeo" data-value="<%= v %>" aria-pressed="<%= i === 0 ? 'true' : 'false' %>"><%= t %><span class="n"><%= n %></span></button>
+  <% }) %>
+</div>

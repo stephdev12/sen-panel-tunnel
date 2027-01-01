@@ -1,4 +1,5 @@
 const fs = require('fs');
+const crypto = require('crypto');
 const { execFileSync } = require('child_process');
 const config = require('../config');
 const expiry = require('./expiry');
@@ -17,8 +18,20 @@ function validateUsername(username) {
 function randomPassword(len = 10) {
   const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789';
   let out = '';
-  for (let i = 0; i < len; i++) out += chars[Math.floor(Math.random() * chars.length)];
+  for (let i = 0; i < len; i++) out += chars[crypto.randomInt(chars.length)];
   return out;
+}
+
+/**
+ * Mot de passe d'un compte tunnel. Espaces, retours à la ligne et « : » sont REFUSÉS : il est
+ * envoyé à chpasswd (« nom:motdepasse » par ligne), une ligne en plus changerait un autre compte.
+ */
+function checkTunnelPassword(v) {
+  const s = String(v == null ? '' : v).trim();
+  if (s.length < 4) throw new Error('Mot de passe trop court (4 caractères au minimum).');
+  if (s.length > 64) throw new Error('Mot de passe trop long (64 caractères au maximum).');
+  if (!/^[\x21-\x39\x3b-\x7e]+$/.test(s)) throw new Error('Mot de passe invalide : ni espace, ni accent, ni « : ».');
+  return s;
 }
 
 function ensureDirs() {
@@ -137,10 +150,7 @@ function createSshUser({ username, password, expiryDate, maxConnections, quotaGb
   const trimmedPassword = rawPassword == null ? '' : String(rawPassword).trim();
   let finalPassword;
   if (trimmedPassword !== '') {
-    if (trimmedPassword.length < 4) {
-      throw new Error('Mot de passe trop court (minimum 4 caractères).');
-    }
-    finalPassword = trimmedPassword;
+    finalPassword = checkTunnelPassword(trimmedPassword);
   } else {
     finalPassword = randomPassword();
   }
@@ -227,8 +237,7 @@ function changeSshPassword(username, newPassword) {
   const trimmed = newPassword == null ? '' : String(newPassword).trim();
   let finalPassword;
   if (trimmed !== '') {
-    if (trimmed.length < 4) throw new Error('Mot de passe trop court (minimum 4 caractères).');
-    finalPassword = trimmed;
+    finalPassword = checkTunnelPassword(trimmed);
   } else {
     finalPassword = randomPassword();
   }
@@ -267,7 +276,7 @@ function mapSshdPidsToUsers(managedUsers) {
 
   let psOut;
   try {
-    psOut = execFileSync('ps', ['-C', 'sshd,sshd-session', '-o', 'pid=,ppid=,user=']).toString();
+    psOut = execFileSync('ps', ['-C', 'sshd,sshd-session', '-o', 'pid=,ppid=,user:64=']).toString();
   } catch {
     return pidToUser; // no sshd processes running (or 'ps' unavailable)
   }
@@ -415,6 +424,7 @@ module.exports = {
   appAccountUsageBytes,
   resetAppAccountUsage,
   validateUsername,
+  checkTunnelPassword,
   randomPassword,
   sshUserExistsOnSystem,
   createSshUser,

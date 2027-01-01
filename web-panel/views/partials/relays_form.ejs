@@ -1,0 +1,7 @@
+<%- include('sheet_head', { title: 'Relais V2Ray partagés' }) %>
+<div class="sheet-b"><p class="mute">Des adresses de plus (CloudFront, Cloud Run…), ajoutées à toutes vos connexions V2Ray. Si l'une est pleine ou bloquée, l'appli passe à la suivante.</p>
+<% if (occupancy.capacity > 0 && occupancy.relays.length) { %><div class="hbars"><% occupancy.relays.forEach((h) => { %><div class="hbar"><span class="cut"><%= h.host %></span><span class="v"><%= h.used %> sur <%= h.capacity %></span><span class="meter slim <%= h.used >= h.capacity ? 'bad' : '' %>" style="--v:<%= pct(h.used, h.capacity) %>%"><i></i></span></div><% }) %></div><% } %>
+<form class="form" method="post" action="/admin/profiles/relays">
+  <div class="field"><label for="rl">Adresses <span class="opt">une par ligne</span></label><textarea id="rl" name="relays" rows="5" autocapitalize="none" spellcheck="false" placeholder="d1234.cloudfront.net"><%= relays.join('\n') %></textarea></div>
+  <div class="field"><label for="rq">Appareils par relais</label><input id="rq" name="relay_capacity" type="number" inputmode="numeric" min="0" value="<%= occupancy.capacity || '' %>" placeholder="Sans limite"><p class="hint">Vide : sans limite. 8 est une bonne valeur pour garder la vitesse.</p></div>
+  <div class="note bad form-err" role="alert"><%- icon('circle-alert') %><span></span></div><button class="btn main-btn full" type="submit">Enregistrer</button></form></div>

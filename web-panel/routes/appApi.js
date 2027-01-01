@@ -1,8 +1,5 @@
 const express = require('express');
-const fs = require('fs');
-const path = require('path');
 const db = require('../db/database');
-const config = require('../config');
 const system = require('../lib/system');
 const expiry = require('../lib/expiry');
 const { validateDeviceId, formatDeviceId } = require('../lib/crockford');
@@ -23,6 +20,11 @@ function cfgVersion(profile, appAccount) {
 
 // Rate limiting state for activation attempts (IP and DeviceId -> { count, resetAt })
 const rateLimitMap = new Map();
+// Nettoyage régulier : sans lui la liste grossit sans fin (une entrée par IP et par appareil)
+setInterval(() => {
+  const now = Date.now();
+  for (const [k, e] of rateLimitMap) if (e.resetAt < now) rateLimitMap.delete(k);
+}, 5 * 60 * 1000).unref();
 
 function checkRateLimit(key, maxAttempts = 10, windowMs = 10 * 60 * 1000) {
   const now = Date.now();
@@ -38,23 +40,6 @@ function checkRateLimit(key, maxAttempts = 10, windowMs = 10 * 60 * 1000) {
     return { limited: true, retryAfter };
   }
   return { limited: false };
-}
-
-/**
- * Helper to read live bandwidth used in bytes for a user.
- */
-function getUserUsedBytes(username) {
-  const usageFile = path.join(config.BANDWIDTH_DIR, `${username}.usage`);
-  try {
-    if (fs.existsSync(usageFile)) {
-      const content = fs.readFileSync(usageFile, 'utf8').trim();
-      const bytes = parseInt(content, 10);
-      return isNaN(bytes) ? 0 : bytes;
-    }
-  } catch {
-    // Ignore read errors
-  }
-  return 0;
 }
 
 /**
@@ -86,14 +71,15 @@ function buildSubscriptionInfo(appAccount) {
     let state = appAccount.state || 'active';
     if (state === 'active') {
       if (isExpired) state = 'expired';
-      else if (isQuotaExhausted) state = 'quota_exhausted';
+      // son propre quota, ou l'enveloppe Surfeo de son revendeur
+      else if (isQuotaExhausted || !require('../lib/surfeo').isUsable(appAccount)) state = 'quota_exhausted';
     }
 
     // Count active sessions safely
     let activeSessions = 0;
     try {
       activeSessions = appAccount.node_id
-        ? require('../lib/surfeo').devicesOnline(appAccount, appAccount.online) // reported by its server's agent
+        ? require('../lib/surfeo').onlineDevices(appAccount) // reported by its server's agent
         : (system.getOnlineSshCounts().get(appAccount.username) || 0);
     } catch {
       activeSessions = 0;

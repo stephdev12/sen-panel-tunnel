@@ -4,6 +4,8 @@ const config = require('../config');
 
 const db = new Database(config.PANEL_DB_FILE);
 db.pragma('journal_mode = WAL');
+db.pragma('foreign_keys = ON');
+db.pragma('busy_timeout = 5000');
 
 db.exec(`
 CREATE TABLE IF NOT EXISTS admins (
@@ -224,14 +226,16 @@ if (serverCount === 0) {
 const adminCount = db.prepare('SELECT COUNT(*) AS c FROM admins').get().c;
 if (adminCount === 0) {
   const defaultUser = process.env.DEFAULT_ADMIN_USER || 'admin';
-  const defaultPass = process.env.DEFAULT_ADMIN_PASS || 'ChangeMe123!';
+  // Jamais de mot de passe connu d'avance : sans DEFAULT_ADMIN_PASS, il est tiré au sort et affiché ici
+  const given = process.env.DEFAULT_ADMIN_PASS;
+  const defaultPass = given && given !== 'ChangeMe123!' ? given : require('crypto').randomBytes(9).toString('base64url');
   const hash = bcrypt.hashSync(defaultPass, 10);
   db.prepare('INSERT INTO admins (username, password_hash) VALUES (?, ?)').run(defaultUser, hash);
   console.log('======================================================');
-  console.log(' SEN PANEL TUNNEL - default admin account created:');
-  console.log('   username:', defaultUser);
-  console.log('   password:', defaultPass);
-  console.log(' CHANGE THIS PASSWORD IMMEDIATELY AFTER FIRST LOGIN.');
+  console.log(' SURFEO - compte administrateur créé :');
+  console.log('   identifiant  :', defaultUser);
+  console.log('   mot de passe :', defaultPass);
+  console.log(' Changez ce mot de passe dès la première connexion.');
   console.log('======================================================');
 }
 
@@ -429,5 +433,49 @@ db.exec(`CREATE TABLE IF NOT EXISTS reseller_push_subscriptions (
   auth TEXT NOT NULL,
   created_at TEXT DEFAULT (datetime('now'))
 )`);
+
+
+// ---- Comptage fiable, verrouillages et sécurité -------------------------------------------
+// Dernier rapport reçu de chaque serveur : un rapport renvoyé (réseau coupé) n'est pas compté deux fois
+try { db.exec('ALTER TABLE nodes ADD COLUMN last_report_id TEXT'); } catch {}
+// Raison de la pause d'un revendeur : manual | expired | quota | parent
+try { db.exec('ALTER TABLE resellers ADD COLUMN lock_reason TEXT'); } catch {}
+// Enveloppe Surfeo épuisée : tous les comptes Surfeo du revendeur sont en pause
+try { db.exec('ALTER TABLE resellers ADD COLUMN surfeo_paused INTEGER NOT NULL DEFAULT 0'); } catch {}
+// Consommation des revendeurs d'un sous-admin qui ont été supprimés ou remis à zéro
+try { db.exec('ALTER TABLE resellers ADD COLUMN children_consumed_gb REAL NOT NULL DEFAULT 0'); } catch {}
+try { db.exec('ALTER TABLE resellers ADD COLUMN children_surfeo_consumed_gb REAL NOT NULL DEFAULT 0'); } catch {}
+// Comptes supprimés ou déplacés : le trafic de leurs dernières secondes reste attribué
+db.exec(`
+CREATE TABLE IF NOT EXISTS usage_forward (
+  node_id INTEGER NOT NULL,
+  username TEXT NOT NULL,
+  kind TEXT NOT NULL,              -- 'client' | 'app'
+  target_id INTEGER,               -- compte déplacé sur un autre serveur (NULL = supprimé)
+  reseller_id INTEGER,
+  created_at TEXT DEFAULT (datetime('now')),
+  PRIMARY KEY (node_id, username)
+);
+`);
+try { db.exec('CREATE INDEX IF NOT EXISTS idx_app_accounts_reseller ON app_accounts(reseller_id)'); } catch {}
+try { db.exec('CREATE INDEX IF NOT EXISTS idx_clients_status_token ON clients(status_token)'); } catch {}
+try { db.exec('CREATE INDEX IF NOT EXISTS idx_app_accounts_status_token ON app_accounts(status_token)'); } catch {}
+
+// Une seule fois : quand l'admin verrouillait un revendeur, TOUS ses clients passaient en
+// « verrouillé à la main » et ne revenaient jamais. On les remet sous le verrou du revendeur.
+{
+  const done = db.prepare("SELECT 1 FROM settings WHERE key = 'locks_v2'").get();
+  if (!done) {
+    db.transaction(() => {
+      for (const r of db.prepare("SELECT id FROM resellers WHERE status = 'locked_manual'").all()) {
+        const others = db.prepare("SELECT COUNT(*) AS n FROM clients WHERE reseller_id = ? AND deleted = 0 AND status NOT IN ('locked_manual', 'locked_reseller')").get(r.id).n;
+        if (!others) db.prepare("UPDATE clients SET status = 'locked_reseller' WHERE reseller_id = ? AND deleted = 0 AND status = 'locked_manual'").run(r.id);
+        db.prepare("UPDATE resellers SET lock_reason = 'manual' WHERE id = ?").run(r.id);
+      }
+      db.prepare("UPDATE app_accounts SET state = 'quota_exhausted' WHERE state = 'quota_exceeded'").run();
+      db.prepare("INSERT INTO settings (key, value) VALUES ('locks_v2', '1')").run();
+    })();
+  }
+}
 
 module.exports = db;

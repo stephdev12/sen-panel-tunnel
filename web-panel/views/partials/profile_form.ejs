@@ -1,0 +1,44 @@
+<% const E = !!p; const kind = E ? p.kind : 'v2ray'; const g = (k, d) => (f[k] === undefined || f[k] === null ? d : f[k]); const conf = { nodes, paths, edit: E, payload: payloadFor('{path}') };
+   const local = nodes.find((n) => n.is_local); const sw = (name, title, desc, on) => `<input type="hidden" name="${name}" value="0"><label class="switch"><span class="grow"><span class="t">${esc(title)}</span><span class="d">${esc(desc)}</span></span><input type="checkbox" name="${name}" value="1"${on ? ' checked' : ''}><span class="sw" aria-hidden="true"></span></label>`; %>
+<%- include('sheet_head', { title: E ? p.name : 'Nouvelle connexion Surfeo' }) %>
+<div class="sheet-b">
+<form class="form" method="post" action="<%= E ? '/admin/profiles/' + p.id + '/edit' : '/admin/profiles/create' %>" data-guide="profile" data-conf="<%= JSON.stringify(conf) %>">
+  <div class="steps">
+  <% if (!E) { %><div class="step"><span class="lab">Choisissez la connexion</span><div class="pick" role="radiogroup"><% Object.entries(kinds).forEach(([k, x], i) => { %><label><input type="radio" name="kind" value="<%= k %>"<%= i === 0 ? ' checked' : '' %>><span class="tile-ic"><%- icon(x.icon) %></span><span class="grow"><span class="t"><%= x.label %></span><span class="d"><%= x.text %></span></span></label><% }) %></div></div>
+  <% } else { %><input type="hidden" name="kind" value="<%= kind %>"><% } %>
+  <div class="step"><span class="lab">Nom et serveur</span>
+    <div class="field"><input name="name" required maxlength="60" aria-label="Nom de la connexion" value="<%= E ? p.name : '' %>" placeholder="Orange rapide" autocomplete="off"></div>
+    <% if (nodes.length > 1) { %><div class="field"><label for="pn">Serveur</label><select id="pn" name="node_id" data-node><% nodes.forEach((n) => { %><option value="<%= n.id %>"<%= (E ? (p.node_id ? p.node_id === n.id : n.is_local) : (local ? n.is_local : false)) ? ' selected' : '' %>><%= n.name %></option><% }) %></select></div><% } else { %><input type="hidden" name="node_id" value="<%= nodes.length ? nodes[0].id : '' %>" data-node><% } %></div>
+  <div class="step"><span class="lab">Adresse</span>
+    <div class="field" data-when="kind=v2ray"><label for="pl">Vous avez déjà un lien qui marche ?</label><input id="pl" data-paste inputmode="url" autocapitalize="none" autocomplete="off" spellcheck="false" placeholder="Collez-le ici : vless://… ou trojan://…"></div>
+    <div class="field"><label for="ph">Host</label><input id="ph" name="host" required value="<%= g('host', '') %>" inputmode="url" autocapitalize="none" autocomplete="off" spellcheck="false" placeholder="d1234.cloudfront.net"><p class="hint" data-host-hint><%= E ? '' : 'Rempli avec l\'adresse du serveur. Mettez votre domaine CloudFront ou Cloudflare si vous en avez un.' %></p></div></div>
+  </div>
+  <details class="more"><summary><%- icon('settings') %>Réglages avancés<%- icon('chevron-down') %></summary><div class="in-more">
+    <p class="hint">Déjà remplis : à changer seulement si vous savez pourquoi.</p>
+    <div class="field" data-when="kind=v2ray"><span class="lab">Protocole</span><div class="seg" style="background:var(--press)" role="radiogroup"><% [['vless', 'VLESS'], ['trojan', 'Trojan']].forEach(([v, t]) => { %><label><input type="radio" name="protocol" value="<%= v %>"<%= g('protocol', 'vless') === v ? ' checked' : '' %>><span><%= t %></span></label><% }) %></div></div>
+    <div class="pair"><div class="field"><label for="pp">Port</label><input id="pp" name="port" type="number" inputmode="numeric" min="1" max="65535" value="<%= g('port', 443) %>"></div>
+      <div class="field" data-when="kind=v2ray|ssh"><label for="pc">Chemin</label><input id="pc" name="path" value="<%= g('path', '') %>" autocapitalize="none" autocomplete="off" spellcheck="false"></div></div>
+    <div data-when="kind=v2ray|ssh"><%- sw('tls', 'Connexion chiffrée (TLS)', 'Port 443 avec, port 80 sans', g('tls', true)) %></div>
+    <div class="field" data-when="kind=v2ray|ssh"><label for="ps">SNI <span class="opt">le site que l'opérateur laisse passer</span></label><input id="ps" name="sni" value="<%= g('sni', '') || '' %>" autocapitalize="none" autocomplete="off" spellcheck="false" placeholder="Vide : le host"></div>
+    <div class="field" data-when="kind=v2ray"><label for="pa">Adresse de connexion <span class="opt">si différente du host</span></label><input id="pa" name="address" value="<%= g('address', '') %>" autocapitalize="none" autocomplete="off" spellcheck="false"></div>
+    <div class="field" data-when="kind=v2ray"><label for="pb">Hosts de secours <span class="opt">un par ligne</span></label><textarea id="pb" name="hosts" rows="3" autocapitalize="none" spellcheck="false"><%= g('hosts', '') %></textarea><p class="hint">Si un host est bloqué, Surfeo passe au suivant.</p></div>
+    <div class="field" data-when="kind=v2ray|ssh"><label for="py">Payload</label><textarea id="py" name="payload" class="mono" rows="4" autocapitalize="none" spellcheck="false"><%= g('payload', '') || '' %></textarea></div>
+    <div class="field" data-when="kind=v2ray|ssh"><label for="px">Proxy <span class="opt">hôte:port</span></label><input id="px" name="proxy" value="<%= g('proxy', '') %>" autocapitalize="none" autocomplete="off" spellcheck="false"></div>
+    <div class="pair"><div class="field" data-when="kind=v2ray|ssh"><label for="pd">DNS</label><input id="pd" name="dns" value="<%= g('dns', '1.1.1.1, 8.8.8.8') %>" autocomplete="off"></div>
+      <div class="field" data-when="kind=v2ray"><label for="pm">Mux</label><input id="pm" name="mux" type="number" inputmode="numeric" min="0" max="16" value="<%= g('mux', 8) %>"></div>
+      <div class="field" data-when="kind=ssh"><label for="pu">Port UDPGW</label><input id="pu" name="udpgw_port" type="number" inputmode="numeric" value="<%= g('udpgwPort', 7300) %>"></div></div>
+    <div data-when="kind=v2ray"><%- sw('insecure', 'Certificat auto-signé', 'Accepte le certificat du serveur sans domaine', g('insecure', false)) %></div>
+    <div class="field" data-when="kind=v2ray"><label for="pf">Empreinte du certificat <span class="opt">SHA-256</span></label><input id="pf" name="pin" class="mono" value="<%= g('pin', '') || '' %>" autocapitalize="none" autocomplete="off" spellcheck="false" placeholder="Vide : trouvée toute seule"></div>
+    <div class="pair" data-when="kind=udp"><div class="field"><label for="pw">Fenêtre</label><input id="pw" name="window" type="number" inputmode="numeric" min="1" max="64" value="<%= g('window', 2) %>"></div><div class="field"><label for="pr">Résolveur</label><input id="pr" name="resolver" value="<%= g('resolver', '127.0.0.1:7300') %>" autocapitalize="none" autocomplete="off"></div></div>
+    <div data-when="kind=udp"><input type="hidden" name="mode" value="<%= g('mode', 'SlowDNS') %>"><%- sw('boost_slowdns', 'Accélérer SlowDNS', 'Consomme un peu plus de batterie', g('boostSlowdns', false)) %><%- sw('dns_forward', 'Faire passer le DNS', 'À allumer si les sites ne s\'ouvrent pas', g('dnsForward', false)) %></div>
+    <% if (E) { %><%- sw('is_active', 'Proposée pour les nouveaux comptes', 'Éteinte : les comptes actuels la gardent', p.is_active) %><% } %>
+  </div></details>
+  <div class="note bad form-err" role="alert"><%- icon('circle-alert') %><span></span></div>
+  <button class="btn main-btn full" type="submit"><%= E ? 'Enregistrer' : 'Créer la connexion' %></button>
+</form>
+<% if (E) { %><div class="stack">
+  <% if (totalUsers > used) { %><form method="post" action="/admin/profiles/<%= p.id %>/broadcast" data-confirm="Les <%= totalUsers %> comptes Surfeo passeront sur cette connexion à leur prochaine ouverture." data-confirm-title="La donner à tout le monde ?" data-confirm-ok="Donner à tous" data-confirm-soft><button class="btn full" type="submit"><%- icon('send') %>Donner à tous les comptes</button></form><% } %>
+  <form class="form" method="post" action="/admin/profiles/<%= p.id %>/delete" data-confirm="<%= used ? `${plural(used, 'compte')} seront supprimés avec elle. C'est définitif.` : 'Aucun compte ne l\'utilise.' %>" data-confirm-title="Supprimer « <%= p.name %> » ?" data-confirm-ok="Supprimer" style="gap:8px">
+    <% if (used) { %><label class="switch"><span class="grow"><span class="t">Supprimer aussi ses <%= plural(used, 'compte') %></span><span class="d">Sinon, donnez-leur d'abord une autre connexion</span></span><input type="checkbox" name="with_users" value="1"><span class="sw" aria-hidden="true"></span></label><% } %>
+    <div class="note bad form-err" role="alert"><%- icon('circle-alert') %><span></span></div><button class="btn full danger" type="submit"><%- icon('trash-2') %>Supprimer cette connexion</button></form>
+</div><% } %></div>

@@ -52,4 +52,18 @@ async function send(sub, payload) {
   }
 }
 
-module.exports = { available, publicKey, send, LOW_PCT };
+// Le panel envoie une requête à l'adresse donnée par le navigateur : on n'accepte que les vrais
+// services de notification, sinon n'importe qui pourrait faire appeler une adresse de son choix.
+const PUSH_HOSTS = /(^|\.)(googleapis\.com|push\.services\.mozilla\.com|push\.apple\.com|notify\.windows\.com)$/i;
+
+/** Abonnement envoyé par la page -> { endpoint, p256dh, auth }, ou null s'il est invalide. */
+function cleanSubscription(sub) {
+  if (!sub || typeof sub.endpoint !== 'string' || sub.endpoint.length > 1000 || !sub.keys) return null;
+  const { p256dh, auth } = sub.keys;
+  const key = /^[A-Za-z0-9_=-]+$/;
+  if (typeof p256dh !== 'string' || typeof auth !== 'string' || p256dh.length > 200 || auth.length > 100 || !key.test(p256dh) || !key.test(auth)) return null;
+  try { const u = new URL(sub.endpoint); if (u.protocol !== 'https:' || u.port || !PUSH_HOSTS.test(u.hostname)) return null; } catch { return null; }
+  return { endpoint: sub.endpoint, p256dh, auth };
+}
+
+module.exports = { available, publicKey, send, cleanSubscription, LOW_PCT };

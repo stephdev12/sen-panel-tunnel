@@ -10,3 +10,7 @@ web-panel/db/*.pem
 # OS / editor cruft
 .DS_Store
 *.swp
+
+# Python
+__pycache__/
+*.pyc

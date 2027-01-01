@@ -1,0 +1,5 @@
+<%- include('../partials/top', { title: 'Mon compte' }) %>
+<div class="head"><div><h1>Mon compte</h1><p>Administrateur : <%= username %></p></div></div>
+<div class="grid g2" style="align-items:start"><%- include('../partials/password_card', { action: '/admin/change-password' }) %>
+<div class="stack"><%- include('../partials/theme_card') %><div class="list"><div class="rows"><a class="row" href="/about"><span class="tile-ic"><%- icon('info') %></span><span class="grow"><span class="t">À propos</span><span class="d">Version <%= version %></span></span><%- icon('chevron-right') %></a></div></div></div></div>
+<%- include('../partials/bottom') %>

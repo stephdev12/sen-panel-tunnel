@@ -1,0 +1,10 @@
+<%- include('../partials/top', { title: 'Revendeurs' }) %>
+<% const full = r.child_limit > 0 && sub.childCount >= r.child_limit; const kids = sub.children; %>
+<div class="head"><div><h1>Revendeurs</h1><p><%= r.child_limit > 0 ? `${sub.childCount} sur ${r.child_limit}. ` : '' %>Ce que leurs clients consomment est compté dans vos données.</p></div>
+  <% if (!full) { %><div class="acts"><a class="btn main-btn" href="/reseller/team/new" data-load data-new><%- icon('plus') %>Nouveau revendeur</a></div><% } %></div>
+<% if (kids.length) { %>
+<% if (kids.length > 5) { %><div class="tools"><label class="find"><%- icon('search') %><span class="sr">Chercher</span><input type="search" data-find="resellers" placeholder="Chercher un revendeur" autocapitalize="none" enterkeyhint="search"></label></div><% } %>
+<%- include('../partials/reseller_rows', { resellers: kids, href: (c) => '/reseller/team/' + c.id, sheet: true }) %>
+<% } else { %><div class="card empty"><%- icon('contact') %><h2>Aucun revendeur</h2><p>Donnez à quelqu'un une partie de vos données : il gère ses clients lui-même.</p><% if (!full) { %><a class="btn main-btn" href="/reseller/team/new" data-load>Créer un revendeur</a><% } %></div><% } %>
+<%- include('../partials/login_dialog') %>
+<%- include('../partials/bottom') %>

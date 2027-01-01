@@ -4,7 +4,7 @@ const db = require('../db/database');
 const nodes = require('../lib/nodes');
 
 const router = express.Router();
-router.use(express.json({ limit: '2mb' }));
+router.use(express.json({ limit: '5mb' })); // l'import d'un ancien panel peut être gros
 
 router.use((req, res, next) => {
   const auth = req.get('authorization') || '';
@@ -18,7 +18,7 @@ router.use((req, res, next) => {
 // Accounts that must exist on this server.
 router.get('/state', (req, res) => {
   const rows = db.prepare(`
-    SELECT identifier, type, secret, max_connections, status
+    SELECT id, identifier, type, secret, max_connections, status, expiry_date, quota_gb, usage_bytes, node_id
     FROM clients
     WHERE node_id = ? AND deleted = 0 AND type IN ('ssh', 'xray') AND secret IS NOT NULL
   `).all(req.node.id);
@@ -26,15 +26,13 @@ router.get('/state', (req, res) => {
   const names = new Set(rows.map((r) => r.identifier));
   const surfeo = db.prepare(`
     SELECT a.id, a.username, a.password, a.max_devices, a.state, a.expiry_date, a.quota_gb, a.node_id, a.usage_bytes,
-           a.v2ray_uuid, p.type AS profile_type
+           a.reseller_id, a.v2ray_uuid, p.type AS profile_type
     FROM app_accounts a LEFT JOIN connection_profiles p ON p.id = a.profile_id
     WHERE a.node_id = ? AND a.password IS NOT NULL AND a.password != ''
   `).all(req.node.id).filter((a) => !names.has(a.username));
-  const expiry = require('../lib/expiry');
+  const clientsLib = require('../lib/clients');
   const surfeoLib = require('../lib/surfeo');
-  const usable = (a) => (a.state === 'active' || a.state === 'pending')
-    && !expiry.isExpired(a.expiry_date)
-    && !(a.quota_gb > 0 && (a.usage_bytes || 0) >= a.quota_gb * 1024 ** 3);
+  const usable = (a) => surfeoLib.isUsable(a);
   const accounts = surfeo.map((a) => (a.profile_type === 'v2ray'
       // V2Ray profile: an Xray user (VLESS / VMess / Trojan / Shadowsocks) instead of an SSH user
       ? { user: a.username, kind: 'xray', secret: surfeoLib.v2rayUuid(a), maxConn: a.max_devices || 2, active: usable(a), order: 1e9 + a.id }
@@ -46,7 +44,8 @@ router.get('/state', (req, res) => {
       kind: r.type,                 // ssh | xray
       secret: r.secret,             // SSH password or V2Ray UUID
       maxConn: r.max_connections || 1,
-      active: r.status === 'active'
+      // date et quota vérifiés ici aussi : pas d'attente du prochain passage de surveillance
+      active: r.status === 'active' && clientsLib.ownStatus(r) === 'active'
     })));
   // Xray refuse de démarrer si deux utilisateurs ont le même nom (casse ignorée : « Aicha » = « aicha ») :
   // un seul doublon couperait TOUT le V2Ray du serveur. Le premier garde sa place, les suivants
@@ -69,46 +68,72 @@ router.get('/state', (req, res) => {
 // Traffic deltas (bytes since the previous report), online sessions and load.
 router.post('/report', (req, res) => {
   const body = req.body || {};
+  const nodeId = req.node.id;
   const usage = body.usage && typeof body.usage === 'object' ? body.usage : {};
   const online = body.online && typeof body.online === 'object' ? body.online : {};
+  const reportId = typeof body.id === 'string' ? body.id.slice(0, 64) : null;
   // Scoped to this server: two imported servers may have accounts with the same name.
-  const addUsage = db.prepare('UPDATE clients SET usage_bytes = usage_bytes + ? WHERE node_id = ? AND identifier = ? AND deleted = 0');
-  const addAppUsage = db.prepare('UPDATE app_accounts SET usage_bytes = usage_bytes + ? WHERE node_id = ? AND username = ?');
-  const resetOnline = db.prepare('UPDATE clients SET online = 0 WHERE node_id = ?');
-  const setOnline = db.prepare('UPDATE clients SET online = ? WHERE node_id = ? AND identifier = ? AND deleted = 0');
-
-  const findClient = db.prepare('SELECT id FROM clients WHERE node_id = ? AND identifier = ? AND deleted = 0');
-  const findApp = db.prepare('SELECT id FROM app_accounts WHERE node_id = ? AND username = ?');
+  const findClient = db.prepare('SELECT id, reseller_id FROM clients WHERE node_id = ? AND identifier = ? AND deleted = 0');
+  const findApp = db.prepare('SELECT id, reseller_id FROM app_accounts WHERE node_id = ? AND username = ?');
+  const addClient = db.prepare('UPDATE clients SET usage_bytes = usage_bytes + ? WHERE id = ?');
+  const addApp = db.prepare('UPDATE app_accounts SET usage_bytes = usage_bytes + ? WHERE id = ?');
+  const findForward = db.prepare('SELECT * FROM usage_forward WHERE node_id = ? AND username = ?');
   const bumpDaily = db.prepare(`INSERT INTO usage_daily (owner_kind, owner_id, day, bytes) VALUES (?, ?, ?, ?)
     ON CONFLICT(owner_kind, owner_id, day) DO UPDATE SET bytes = bytes + excluded.bytes`);
-  const resetAppOnline = db.prepare('UPDATE app_accounts SET online = 0 WHERE node_id = ?');
+  const setOnline = db.prepare('UPDATE clients SET online = ? WHERE node_id = ? AND identifier = ? AND deleted = 0');
   const setAppOnline = db.prepare('UPDATE app_accounts SET online = ? WHERE node_id = ? AND username = ?');
-  const d = new Date();
-  const today = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+  const today = require('../lib/usage').dayOf();
+  const touched = { clientIds: new Set(), resellerIds: new Set() };
+  let duplicate = false;
 
   db.transaction(() => {
-    for (const [user, bytes] of Object.entries(usage)) {
-      const n = Math.floor(Number(bytes));
-      if (!Number.isFinite(n) || n <= 0 || n >= 1e13) continue;
-      if (addUsage.run(n, req.node.id, user).changes > 0) {
-        const c = findClient.get(req.node.id, user);
-        if (c) bumpDaily.run('client', c.id, today, n);
-      } else if (addAppUsage.run(n, req.node.id, user).changes > 0) {
-        const a = findApp.get(req.node.id, user);
-        if (a) bumpDaily.run('app', a.id, today, n);
+    // Un serveur renvoie le MÊME rapport (même id) tant qu'il n'a pas reçu la réponse : si on
+    // l'a déjà compté (réponse perdue en route), on ne l'ajoute pas une deuxième fois.
+    duplicate = !!(reportId && db.prepare('SELECT last_report_id FROM nodes WHERE id = ?').get(nodeId).last_report_id === reportId);
+    if (!duplicate) {
+      for (const [user, bytes] of Object.entries(usage)) {
+        const n = Math.floor(Number(bytes));
+        if (!Number.isFinite(n) || n <= 0 || n >= 1e13) continue;
+        const c = findClient.get(nodeId, user);
+        if (c) {
+          addClient.run(n, c.id); bumpDaily.run('client', c.id, today, n);
+          touched.clientIds.add(c.id); touched.resellerIds.add(c.reseller_id);
+          continue;
+        }
+        const a = findApp.get(nodeId, user);
+        if (a) {
+          addApp.run(n, a.id); bumpDaily.run('app', a.id, today, n);
+          if (a.reseller_id) touched.resellerIds.add(a.reseller_id);
+          continue;
+        }
+        // Compte supprimé ou déplacé entre-temps : ses derniers octets comptent quand même
+        const f = findForward.get(nodeId, user);
+        if (!f) continue;
+        if (f.target_id && f.kind === 'client') {
+          addClient.run(n, f.target_id); bumpDaily.run('client', f.target_id, today, n); touched.clientIds.add(f.target_id);
+        } else if (f.reseller_id) {
+          const col = f.kind === 'app' ? 'surfeo_consumed_quota_gb' : 'consumed_quota_gb';
+          db.prepare(`UPDATE resellers SET ${col} = COALESCE(${col}, 0) + ? WHERE id = ?`).run(n / 1024 ** 3, f.reseller_id);
+        }
+        if (f.reseller_id) touched.resellerIds.add(f.reseller_id);
       }
     }
-    resetOnline.run(req.node.id);
-    resetAppOnline.run(req.node.id);
+    db.prepare('UPDATE clients SET online = 0 WHERE node_id = ? AND online != 0').run(nodeId);
+    db.prepare('UPDATE app_accounts SET online = 0 WHERE node_id = ? AND online != 0').run(nodeId);
     for (const [user, count] of Object.entries(online)) {
-      const n = Math.max(0, Math.floor(Number(count)) || 0);
-      if (n > 0) { if (setOnline.run(n, req.node.id, user).changes === 0) setAppOnline.run(n, req.node.id, user); }
+      const n = Math.max(0, Math.min(10000, Math.floor(Number(count)) || 0));
+      if (n > 0 && setOnline.run(n, nodeId, user).changes === 0) setAppOnline.run(n, nodeId, user);
     }
     const metrics = body.metrics && typeof body.metrics === 'object' ? body.metrics : {};
-    db.prepare("UPDATE nodes SET last_seen = datetime('now'), metrics = ?, ip = COALESCE(ip, ?) WHERE id = ?")
-      .run(JSON.stringify(metrics).slice(0, 4000), metrics.ip || null, req.node.id);
+    const json = JSON.stringify(metrics);
+    db.prepare("UPDATE nodes SET last_seen = datetime('now'), metrics = ?, ip = COALESCE(ip, ?), last_report_id = COALESCE(?, last_report_id) WHERE id = ?")
+      .run(json.length <= 4000 ? json : '{}', typeof metrics.ip === 'string' ? metrics.ip.slice(0, 64) : null, reportId, nodeId);
   })();
-  res.json({ ok: true });
+  if (touched.clientIds.size || touched.resellerIds.size) {
+    try { require('../cron/enforcement').afterReport({ clientIds: [...touched.clientIds], resellerIds: [...touched.resellerIds] }); }
+    catch (e) { console.error('Quotas après rapport:', e.message); }
+  }
+  res.json({ ok: true, duplicate });
 });
 
 function importSurfeo(node, surfeo, resellerMap, result) {

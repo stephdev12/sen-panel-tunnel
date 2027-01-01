@@ -1,0 +1,11 @@
+<% const max14 = Math.max(...history.map((d) => d.bytes), 1); const sum14 = history.reduce((s, d) => s + d.bytes, 0);
+   const jour = (s) => s.slice(8) + '/' + s.slice(5, 7); %>
+<div data-days>
+  <div class="days" role="group" aria-label="Consommation des 14 derniers jours">
+    <% history.forEach((d, i) => { const t = (i === 13 ? 'Aujourd\'hui' : 'Le ' + jour(d.date)) + ' : ' + bytes(d.bytes); %>
+      <button type="button" class="<%= i === 13 ? 'today' : '' %>" data-day="<%= t %>" aria-label="<%= t %>"><i style="--h:<%= d.bytes ? Math.max(4, Math.round(d.bytes / max14 * 100)) : 0 %>%"></i></button>
+    <% }) %>
+  </div>
+  <div class="days-x"><span><%= jour(history[0].date) %></span><span>Aujourd'hui</span></div>
+  <p class="days-val" data-day-val data-total="<%= bytes(sum14) %> en 14 jours"><%= bytes(sum14) %> en 14 jours</p>
+</div>

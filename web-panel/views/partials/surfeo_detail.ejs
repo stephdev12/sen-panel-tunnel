@@ -1,0 +1,51 @@
+<% const s = surfeoState(a); const u = `${base}/${a.id}`; const nm = a.client_name || a.username; %>
+<%- include('sheet_head', { title: nm }) %>
+<div class="sheet-b">
+  <div style="display:flex;gap:8px;flex-wrap:wrap"><%- pill(s) %><span class="tag"><%= a.profile_name || 'Sans connexion' %></span><% if (byAdmin) { %><span class="tag"><%= a.reseller_name || 'Admin' %></span><% } %></div>
+  <% if (s === 'pending') { %><div class="note info"><%- icon('key-round') %><span>En attente : le client doit encore entrer sa clé dans Surfeo<% if (a.key_last4) { %> (elle finit par <b><%= a.key_last4 %></b>)<% } %>. Clé perdue ? Créez-en une nouvelle.</span></div><% } %>
+
+  <div class="stack" style="gap:8px">
+    <% const r = sizeParts(a.quota_gb > 0 ? Math.max(0, a.quota_gb - a.usageGb) : a.usageGb); %><div class="big"><%= r.n %><span class="u"><%= r.u %> <%= a.quota_gb > 0 ? 'restants' : 'consommés' %></span></div>
+    <%- meter(a.usageGb, a.quota_gb) %>
+  </div>
+  <dl class="facts2">
+    <div><dt>Consommé</dt><dd><%= usageText(a.usageGb, a.quota_gb) %></dd></div>
+    <div><dt>Fin</dt><dd><%= date(a.expiry_date) %></dd></div>
+    <div><dt>Téléphones activés</dt><dd><%= a.devices.length %> sur <%= a.max_devices %></dd></div>
+    <div><dt>En ligne</dt><dd><%= a.online %></dd></div>
+    <% if (a.client_whatsapp) { %><div><dt>WhatsApp</dt><dd>+<%= a.client_whatsapp %></dd></div><% } %>
+    <% if (a.client_name) { %><div><dt>Identifiant</dt><dd><%= a.username %></dd></div><% } %>
+  </dl>
+
+  <%- include('renew', { action: u + '/renew', canReset: a.quota_gb > 0, end: a.expiry_date }) %>
+
+  <% if (a.status_token) { %><%- include('link_tiles', { url: panelBaseUrl + '/client/' + a.status_token, name: nm, phone: a.client_whatsapp || '' }) %><% } %>
+
+  <div class="tiles">
+    <form method="post" action="<%= u %>/regenerate-key" data-confirm="L'ancienne clé ne marchera plus. Les téléphones déjà activés continuent de marcher." data-confirm-title="Créer une nouvelle clé ?" data-confirm-ok="Créer la clé" data-confirm-soft><button class="tile" type="submit"><%- icon('key-round') %>Nouvelle clé</button></form>
+    <form method="post" action="<%= u %>/reset-devices" data-confirm="Ses téléphones seront déconnectés. Il faudra une nouvelle clé pour en activer un autre." data-confirm-title="Dissocier ses téléphones ?" data-confirm-ok="Dissocier" data-confirm-soft><button class="tile" type="submit"><%- icon('unplug') %>Dissocier</button></form>
+    <form method="post" action="<%= u %>/reset-traffic" data-confirm="Son compteur repart de zéro. Ce qu'il a consommé reste compté dans l'enveloppe Surfeo." data-confirm-title="Remettre le compteur à zéro ?" data-confirm-ok="Remettre à zéro" data-confirm-soft><button class="tile" type="submit"><%- icon('rotate-ccw') %>Remise à 0</button></form>
+  </div>
+
+  <details class="more"><summary><%- icon('smartphone') %>Ses téléphones<%- icon('chevron-down') %></summary><div class="in-more">
+    <% if (!a.devices.length) { %><p class="hint">Aucun téléphone activé pour l'instant.</p><% } else { %><div class="rows"><% a.devices.forEach((d) => { %><div class="row" style="min-height:56px"><span class="grow"><span class="t mono cut"><%= d.device_id %></span><span class="d"><%= d.device_platform && d.device_platform !== 'manual' ? d.device_platform : 'Téléphone' %><%= d.app_version ? ' · Surfeo ' + d.app_version : '' %><%= d.last_active_at ? ' · vu ' + ago(d.last_active_at) : '' %></span></span></div><% }) %></div><% } %>
+    <% if (byAdmin) { %><form class="form" method="post" action="<%= u %>/change-device-id"><div class="field"><label for="di">Passer sur un autre téléphone</label><input id="di" name="new_device_id" class="mono" autocapitalize="characters" autocomplete="off" spellcheck="false" placeholder="XXXX-XXXX-XXXX-X" required><p class="hint">L'ID est affiché dans l'appli Surfeo du nouveau téléphone.</p></div><div class="note bad form-err" role="alert"><%- icon('circle-alert') %><span></span></div><button class="btn full" type="submit">Changer et créer une clé</button></form><% } %>
+  </div></details>
+
+  <details class="more"><summary><%- icon('activity') %>14 derniers jours<%- icon('chevron-down') %></summary><div class="in-more"><%- include('chart14', { history }) %></div></details>
+
+  <details class="more"><summary><%- icon('pencil') %>Modifier<%- icon('chevron-down') %></summary><div class="in-more">
+    <form class="form" method="post" action="<%= u %>/edit">
+      <%- include('gb', { name: 'quota_gb', label: 'Quota de données', value: a.quota_gb }) %>
+      <div class="field"><label for="md">Nombre de téléphones</label><input id="md" name="max_devices" type="number" inputmode="numeric" min="1" max="100" value="<%= a.max_devices %>" required></div>
+      <div class="field"><label for="ed">Date de fin</label><input id="ed" name="expiry_date" type="datetime-local" value="<%= dateInput(a.expiry_date) %>"><p class="hint">Vide : sans fin.</p></div>
+      <div class="note bad form-err" role="alert"><%- icon('circle-alert') %><span></span></div>
+      <button class="btn main-btn full" type="submit">Enregistrer</button>
+    </form>
+  </div></details>
+
+  <div class="stack">
+    <% if (byAdmin && a.state !== 'revoked') { %><form method="post" action="<%= u %>/revoke" data-confirm="Son accès est coupé et sa clé ne marche plus. Une nouvelle clé pourra le rouvrir." data-confirm-title="Révoquer <%= nm %> ?" data-confirm-ok="Révoquer"><button class="btn full danger" type="submit"><%- icon('lock') %>Révoquer l'accès</button></form><% } %>
+    <form method="post" action="<%= u %>/delete" data-confirm="Son accès est coupé et son compte effacé. C'est définitif." data-confirm-title="Supprimer <%= nm %> ?" data-confirm-ok="Supprimer"><button class="btn full danger" type="submit"><%- icon('trash-2') %>Supprimer ce compte</button></form>
+  </div>
+</div>

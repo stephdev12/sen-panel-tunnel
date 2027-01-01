@@ -1,0 +1,6 @@
+<% const PI = { ssh: 'globe', v2ray: 'zap' }; const PT = { ssh: 'SSH WebSocket', v2ray: 'V2Ray' }; %>
+<% if (profiles.length > 1) { %>
+<div class="field"><span class="lab">Connexion</span><div class="pick" role="radiogroup">
+  <% profiles.forEach((p, i) => { %><label><input type="radio" name="profile_id" value="<%= p.id %>"<%= i === 0 ? ' checked' : '' %>><span class="tile-ic"><%- icon(PI[p.type] || 'radio') %></span><span class="grow"><span class="t"><%= p.name %></span><span class="d"><%= PT[p.type] || 'UDP' %><%= p.node_name ? ' · ' + p.node_name : '' %></span></span></label><% }) %>
+</div></div>
+<% } else { %><input type="hidden" name="profile_id" value="<%= profiles[0].id %>"><% } %>

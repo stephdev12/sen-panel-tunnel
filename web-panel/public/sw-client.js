@@ -1,5 +1,5 @@
-// Service worker of the client status page: shows the data alerts sent by the panel
-// (cron/pushAlerts.js) and opens the status page when the notification is tapped.
+// Notifications envoyées par le panel : alertes du client (cron/pushAlerts.js) et nouvelles
+// demandes pour le revendeur. Toucher la notification ouvre la bonne page.
 self.addEventListener('install', () => self.skipWaiting());
 self.addEventListener('activate', (event) => event.waitUntil(self.clients.claim()));
 
@@ -8,8 +8,8 @@ self.addEventListener('push', (event) => {
   try { d = event.data ? event.data.json() : {}; } catch (e) { d = { title: 'Mon forfait', body: event.data && event.data.text() }; }
   event.waitUntil(self.registration.showNotification(d.title || 'Mon forfait', {
     body: d.body || '',
-    icon: '/img/forfait-icon.svg',
-    badge: '/img/forfait-icon.svg',
+    icon: '/img/icon-192.png',
+    badge: '/img/badge.png',
     tag: d.tag || 'data',
     renotify: true,
     data: { url: d.url || '/' }

@@ -1,0 +1,11 @@
+<%# Lien de suivi du client : l'envoyer, le copier, l'ouvrir. url, name, phone %>
+<%
+  const msg = `Bonjour ${name}, suivez votre forfait ici (données restantes, date de fin, appareils connectés) : ${url}`;
+%>
+<div class="stack" style="gap:8px"><span class="lab">Lien de suivi du client</span>
+  <div class="tiles">
+    <a class="tile" href="https://wa.me/<%= phone || '' %>?text=<%= encodeURIComponent(msg) %>" target="_blank" rel="noopener noreferrer"><%- icon('message-circle') %>WhatsApp</a>
+    <button class="tile" type="button" data-copy="<%= url %>" data-copied="Lien copié"><%- icon('link') %>Copier</button>
+    <a class="tile" href="<%= url %>" target="_blank" rel="noopener"><%- icon('external-link') %>Ouvrir</a>
+  </div>
+</div>

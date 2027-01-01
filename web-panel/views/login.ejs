@@ -1,37 +1,21 @@
-<%- include('partials/head', { title: 'Connexion — SEN PANEL TUNNEL' }) %>
-<div class="login-shell">
-  <div class="login-card">
-    <div class="brand" style="flex-direction:column; gap:12px; margin-bottom:8px;">
-      <span class="kpi-icon blue" style="width:48px;height:48px;border-radius:14px;"><i data-lucide="shield-check" style="width:24px;height:24px;"></i></span>
-      <span class="brand-text" style="font-size:18px;">SEN PANEL TUNNEL</span>
-    </div>
-    <p class="login-sub" style="margin:0 0 20px;"><%= t('login.subtitle') %></p>
-
-    <% if (error) { %>
-      <div class="alert error"><i data-lucide="alert-circle"></i><span><%= error %></span></div>
-    <% } %>
-
-    <form method="POST" action="/login">
-      <div class="field">
-        <label for="username"><%= t('login.username') %></label>
-        <input type="text" id="username" name="username" required autofocus autocomplete="username" autocapitalize="none" spellcheck="false">
-      </div>
-      <div class="field" style="margin-top:12px;">
-        <label for="password"><%= t('login.password') %></label>
-        <input type="password" id="password" name="password" required autocomplete="current-password">
-      </div>
-      <button class="btn block" type="submit" style="margin-top:20px; height:44px;">
-        <i data-lucide="log-in"></i> <%= t('login.submit') %>
-      </button>
-    </form>
-
-    <div class="login-footer" style="display:flex; justify-content:center; gap:10px; align-items:center;">
-      <a href="/lang/fr" class="<%= lang === 'fr' ? '' : 'dim' %>">FR</a><span class="dim">·</span><a href="/lang/en" class="<%= lang === 'en' ? '' : 'dim' %>">EN</a>
-      <span class="dim">·</span><button type="button" class="link-btn" data-theme-toggle style="color:var(--dim);"><i data-lucide="sun-moon"></i> Thème</button>
-      <span class="dim">·</span><a href="/about" target="_blank" rel="noopener" class="dim"><%= t('nav.about') %></a>
-    </div>
-    <div class="login-footer" style="margin-top:6px;">v<%= typeof version !== 'undefined' ? version : '2.0' %></div>
+<%- include('partials/head', { title: 'Connexion' }) %>
+<body>
+<main class="solo"><div class="box">
+  <div class="stack">
+    <img class="mark" src="/img/logo.png?v=<%= assetV %>" alt="" width="76" height="76">
+    <h1>Surfeo</h1>
+    <p class="mute">Panel de gestion</p>
   </div>
-</div>
-</body>
-</html>
+  <form class="form" method="post" action="/login" data-plain>
+    <% if (error) { %><div class="note bad" role="alert"><%- icon('circle-alert') %><span><%= error %></span></div><% } %>
+    <% if (notice) { %><div class="note info" role="status"><%- icon('info') %><span><%= notice %></span></div><% } %>
+    <div class="field"><label for="u">Identifiant</label>
+      <input id="u" name="username" value="<%= username || '' %>" autocomplete="username" autocapitalize="none" autocorrect="off" spellcheck="false" enterkeyhint="next" required></div>
+    <div class="field"><label for="p">Mot de passe</label>
+      <div class="with-eye"><input id="p" type="password" name="password" autocomplete="current-password" enterkeyhint="go" required><button class="round" type="button" data-eye aria-label="Voir le mot de passe"><%- icon('eye') %></button></div></div>
+    <button class="btn main-btn full" type="submit">Se connecter</button>
+  </form>
+  <a class="linkish" href="/about" style="justify-self:center">À propos</a>
+</div></main>
+<script src="/js/app.js?v=<%= assetV %>" defer></script>
+</body></html>

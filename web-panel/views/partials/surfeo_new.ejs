@@ -1,0 +1,22 @@
+<% const limit = maxSurfeo != null && st && st.surfeoAccountCount >= maxSurfeo; %>
+<%- include('sheet_head', { title: 'Nouveau compte Surfeo' }) %>
+<div class="sheet-b">
+<% if (!profiles.length || limit) { %>
+  <div class="empty"><%- icon(limit ? 'smartphone' : 'plug') %><h2><%= limit ? (maxSurfeo ? 'Limite atteinte' : 'Surfeo non inclus') : 'Aucune connexion Surfeo' %></h2>
+    <p><%= limit ? (maxSurfeo ? `Votre offre comprend ${plural(maxSurfeo, 'compte')} Surfeo. Supprimez-en un ou demandez-en plus à votre administrateur.` : 'Votre offre ne comprend pas de comptes Surfeo. Demandez à votre administrateur.') : (role === 'admin' ? 'Créez d\'abord une connexion pour l\'appli.' : 'Demandez à votre administrateur d\'en créer une sur votre serveur.') %></p>
+    <% if (!limit && role === 'admin') { %><a class="btn main-btn" href="/admin/profiles?nouveau=1">Créer une connexion</a><% } %></div>
+<% } else { %>
+  <form class="form" method="post" action="<%= action %>">
+    <div class="field"><label for="sn">Nom du client</label><input id="sn" name="username" required minlength="3" maxlength="32" pattern="[a-zA-Z][a-zA-Z0-9_\-]{2,31}" title="3 à 32 caractères : lettres sans accent, chiffres, tiret. Commence par une lettre." autocomplete="off" autocapitalize="none" autocorrect="off" spellcheck="false" placeholder="aicha2026"><p class="hint">Sans espace ni accent.</p></div>
+    <%- include('profile_pick', { profiles }) %>
+    <%- include('duration', { dateName: 'expiry_date' }) %>
+    <%- include('gb', { name: 'quota_gb', label: 'Quota de données', value: null, hint: st && st.surfeoRemainingGb != null ? `Il reste ${size(st.surfeoRemainingGb)} dans l'enveloppe Surfeo.` : '' }) %>
+    <details class="more"><summary><%- icon('settings') %>Options<%- icon('chevron-down') %></summary><div class="in-more">
+      <div class="field"><label for="sd">Nombre de téléphones</label><input id="sd" name="max_devices" type="number" inputmode="numeric" min="1" max="100" value="1"></div>
+      <div class="field"><label for="di2">ID du téléphone <span class="opt">facultatif</span></label><input id="di2" name="device_id" class="mono" autocapitalize="characters" autocomplete="off" spellcheck="false" placeholder="XXXX-XXXX-XXXX-X"><p class="hint">Sans ID, la clé s'attache au premier téléphone qui l'utilise.</p></div>
+    </div></details>
+    <div class="note bad form-err" role="alert"><%- icon('circle-alert') %><span></span></div>
+    <button class="btn main-btn full" type="submit">Créer la clé</button>
+  </form>
+<% } %>
+</div>

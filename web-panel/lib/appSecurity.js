@@ -32,7 +32,7 @@ function getOrCreateServerKeyPair() {
 
   try {
     fs.mkdirSync(path.dirname(SERVER_KEY_PATH), { recursive: true });
-    fs.writeFileSync(SERVER_KEY_PATH, privateKey);
+    fs.writeFileSync(SERVER_KEY_PATH, privateKey, { mode: 0o600 });
     fs.writeFileSync(SERVER_PUBKEY_PATH, publicKey);
   } catch (err) {
     console.error('Warning: could not save server keypair to disk:', err.message);

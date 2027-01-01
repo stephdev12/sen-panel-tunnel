@@ -1,0 +1,11 @@
+<% if (locals.createdLogin) { const k = createdLogin; const msg = `Votre espace Surfeo\nAdresse : ${k.url}\nIdentifiant : ${k.name}\nMot de passe : ${k.password}`; %>
+<dialog class="sheet" id="lg" data-auto aria-labelledby="lg-t"><div class="grab"></div>
+  <div class="sheet-h"><h2 id="lg-t"><%= k.name %> est prêt</h2><button class="round" type="button" data-close aria-label="Fermer"><%- icon('x') %></button></div>
+  <div class="sheet-b">
+    <p class="mute">Envoyez-lui ses accès. Le mot de passe ne sera plus affiché.</p>
+    <div class="kv"><% [['Adresse', k.url], ['Identifiant', k.name], ['Mot de passe', k.password]].forEach(([a, v]) => { %><button type="button" data-copy="<%= v %>" data-copied="<%= a %> copié"><span class="grow"><span class="k"><%= a %></span><span class="v"><%= v %></span></span><%- icon('copy') %></button><% }) %></div>
+    <div class="tiles"><a class="tile key" href="https://wa.me/?text=<%= encodeURIComponent(msg) %>" target="_blank" rel="noopener noreferrer"><%- icon('message-circle') %>WhatsApp</a><button class="tile" type="button" data-copy="<%= msg %>" data-copied="Accès copiés"><%- icon('copy') %>Tout copier</button></div>
+    <button class="btn full" type="button" data-close>Terminé</button>
+  </div>
+</dialog>
+<% } %>
