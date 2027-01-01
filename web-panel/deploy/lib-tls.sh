@@ -1,6 +1,6 @@
 #!/bin/bash
-# NOVA X Tunnel - shared TLS / Cloudflare helper functions.
-# Sourced by deploy/install.sh and the novaxpanel maintenance CLI.
+# Surfeo - shared TLS / Cloudflare helper functions.
+# Sourced by deploy/install.sh and the surfeo command.
 # Assumes `set -e` is active in the caller unless noted otherwise.
 
 CF_RANGES_URL_V4="https://www.cloudflare.com/ips-v4"
@@ -132,7 +132,7 @@ generate_self_signed_cert() {
   openssl req -x509 -nodes -days 825 -newkey rsa:2048 \
     -keyout "$dir/privkey.pem" -out "$dir/fullchain.pem" \
     -subj "/CN=$target" \
-    -addext "subjectAltName=$san" >/dev/null 2>&1
+    -addext "subjectAltName=$san" >/dev/null 2>&1 && chmod 600 "$dir/privkey.pem"
 }
 
 # Interactive helper: decides HOW to obtain a cert for $1 = domain, handling the

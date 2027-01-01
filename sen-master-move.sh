@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # =============================================================================
-# sen-master-move.sh - Changer de serveur maître SEN PANEL (même domaine)
+# sen-master-move.sh - Changer de serveur maître Surfeo (même domaine)
 #
 # Emporte TOUT le maître vers un nouveau VPS : base du panel (revendeurs, clients, comptes
 # Surfeo, clés, demandes, conso), secrets (.env, clé de signature de l'appli, clés des

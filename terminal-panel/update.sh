@@ -8,12 +8,12 @@ fi
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
-echo "Mise à jour de NOVA X Tunnel (panel terminal)..."
+echo "Mise à jour du menu..."
 cp "$SCRIPT_DIR/menu.sh" /usr/local/bin/menu
 chmod +x /usr/local/bin/menu
 
 /usr/local/bin/menu --exec sync_runtime_components_if_needed >/dev/null 2>&1 || true
 
 
-echo "✅ Command menu updated. You can now run 'menu' from any terminal to access the NOVA X Tunnel panel."
+echo "✅ Menu à jour. Tapez « menu » pour l'ouvrir."
 

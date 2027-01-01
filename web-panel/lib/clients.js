@@ -55,6 +55,7 @@ function createClient(resellerId, input, actor) {
   if (NODE_TYPES.has(type)) {
     identifier = String(firstNonEmpty(input.username) || '').trim();
     system.validateUsername(identifier);
+    system.assertNotReserved(identifier);
     assertIdentifierFree(identifier);
     let node;
     if (input.nodeId) {

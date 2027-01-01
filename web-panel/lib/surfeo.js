@@ -54,6 +54,7 @@ function assertNameFree(username, nodeId) {
   if (!/^[a-zA-Z][a-zA-Z0-9_-]{2,31}$/.test(username || '')) {
     throw new Error('Nom invalide : 3 à 32 caractères, lettres, chiffres, - ou _, commence par une lettre.');
   }
+  system.assertNotReserved(username);
   if (!nodeId) {
     if (system.sshUserExistsOnSystem(username)) throw new Error(`Le nom « ${username} » est déjà pris sur ce serveur.`);
     return;

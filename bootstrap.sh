@@ -1,5 +1,5 @@
 #!/bin/bash
-# SEN PANEL TUNNEL - bootstrap script
+# Surfeo - bootstrap script
 #
 # Installation (première fois) OU mise à jour (fois suivantes) — même commande :
 #
@@ -16,7 +16,7 @@ if [[ $EUID -ne 0 ]]; then
 fi
 
 echo "=================================================="
-echo "           SEN PANEL TUNNEL - BOOTSTRAP           "
+echo "              Surfeo, installation                "
 echo "=================================================="
 
 # ---------- 1. Clone (première fois) ou pull (mise à jour) ----------
@@ -114,19 +114,19 @@ else
 fi
 
 if [[ "$DO_FIX" =~ ^[oOyY] ]]; then
-  echo "⚡ Exécution des correctifs senpanel-fix.sh..."
-  bash "$INSTALL_DIR/senpanel-fix.sh" || true
+  echo "⚡ Exécution des correctifs surfeo-fix.sh..."
+  bash "$INSTALL_DIR/surfeo-fix.sh" || true
   echo "🚀 Accélération du trafic (senproxy natif, sans coupure des clients)..."
   bash "$INSTALL_DIR/sen-turbo.sh" || true
 fi
 
-bash terminal-panel/nostra.sh
+bash terminal-panel/banner.sh
 
 echo "=================================================="
 echo " ✅ Completed (mode: $MODE)."
 echo "    Terminal panel : type 'menu'"
-if [ -x /usr/local/bin/novaxpanel ]; then
-  echo "    Web panel (maintenance) : type 'novaxpanel'"
+if [ -x /usr/local/bin/surfeo ]; then
+  echo "    Panel web (entretien) : tapez 'surfeo'"
 fi
 echo "    Local repository    : $INSTALL_DIR"
 echo "=================================================="

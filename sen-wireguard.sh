@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # =============================================================================
-# sen-wireguard.sh - WireGuard on a SEN PANEL server (step 1, isolated, reversible)
+# sen-wireguard.sh - WireGuard on a Surfeo server (step 1, isolated, reversible)
 #
 # WireGuard has no session to keep alive: when the phone sleeps or switches between
 # 4G and Wi-Fi, traffic simply resumes and the user's connections survive. This script
@@ -75,7 +75,7 @@ cmd_install() {
     wg genkey | tee "$DIR/sen-server.key" | wg pubkey > "$DIR/sen-server.pub"
 
     cat > "$CONF" <<EOF
-# SEN PANEL WireGuard (sen-wireguard.sh) - remove with: sen-wireguard.sh remove
+# Surfeo WireGuard (sen-wireguard.sh) - remove with: sen-wireguard.sh remove
 [Interface]
 Address = ${NET_PREFIX}.0.1/16
 ListenPort = $PORT
@@ -117,7 +117,7 @@ setup_gateway() {
     install -m 755 "$src" "$GW_BIN"
     cat > "$GW_UNIT" <<EOF
 [Unit]
-Description=SEN PANEL WireGuard over payload/WebSocket (/wg)
+Description=Surfeo WireGuard over payload/WebSocket (/wg)
 After=network-online.target wg-quick@$IFACE.service
 [Service]
 ExecStart=$GW_BIN -l 127.0.0.1:$GW_PORT -t 127.0.0.1:$PORT

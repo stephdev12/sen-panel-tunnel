@@ -15,6 +15,16 @@ function validateUsername(username) {
   }
 }
 
+// Comptes présents d'origine sur un serveur Linux : un client ne doit jamais prendre leur nom
+const RESERVED = new Set(('root admin administrator ubuntu debian daemon bin sys sync games man lp mail news uucp proxy www-data '
+  + 'backup list irc gnats nobody sshd systemd-network systemd-resolve systemd-timesync messagebus syslog uuidd tcpdump tss '
+  + 'landscape pollinate usbmux sshuser stunnel4 haproxy nginx xray surfeo zivpn dnsmasq _apt sudo wheel').split(' '));
+function assertNotReserved(username) {
+  if (RESERVED.has(String(username || '').toLowerCase())) {
+    throw new Error(`Le nom « ${username} » est réservé au serveur. Ajoutez un chiffre, par exemple « ${username}1 ».`);
+  }
+}
+
 function randomPassword(len = 10) {
   const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789';
   let out = '';
@@ -424,6 +434,7 @@ module.exports = {
   appAccountUsageBytes,
   resetAppAccountUsage,
   validateUsername,
+  assertNotReserved,
   checkTunnelPassword,
   randomPassword,
   sshUserExistsOnSystem,

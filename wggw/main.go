@@ -1,4 +1,4 @@
-// sen-wggw - WireGuard over the payload/WebSocket path (SEN PANEL).
+// sen-wggw - WireGuard over the payload/WebSocket path (Surfeo).
 //
 // HAProxy sends connections whose first request line asks for /wg here (same routing as
 // /vless). The gateway answers "101 Switching Protocols" like senproxy does for SSH, so the
