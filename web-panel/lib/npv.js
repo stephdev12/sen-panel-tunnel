@@ -1,10 +1,12 @@
 /**
  * NPV Tunnel : fichiers .npvs chiffrés (API Creator) et abonnement qui affiche la consommation.
  *
- * Le client reçoit soit un abonnement (NPV montre son forfait : données, jours restants), soit la
- * connexion seule. Le fichier s'ouvre sur tous les téléphones (lien à partager) ou seulement sur
- * ceux dont la clé publique est donnée. Chaque fichier créé compte dans la limite du jour de la
- * clé : on le garde, et on ne le refait que si son contenu a changé.
+ * En V2Ray, le client reçoit un abonnement (NPV montre son forfait : données, jours restants) ou la
+ * connexion seule. En SSH, toujours la connexion seule : l'application refuse npvt-ssh:// dans un
+ * abonnement (« unsupported protocol », vu sur la version 124.0.45), alors qu'un fichier l'accepte.
+ * Le fichier s'ouvre sur tous les téléphones ou seulement sur ceux dont la clé publique est donnée.
+ * Chaque fichier créé compte dans la limite du jour de la clé : on le garde, et on ne le refait que
+ * si son contenu a changé.
  * Doc : https://api.npvtunnel.com/docs/
  */
 const crypto = require('crypto');
@@ -93,6 +95,10 @@ function supported(client) {
   return !!t && KINDS.includes(t.kind);
 }
 
+/** NPV n'affiche le forfait que pour le V2Ray. */
+const canSubscribe = (client) => client.type === 'xray';
+const kindOf = (client, kind) => (kind === 'configs' || !canSubscribe(client) ? 'configs' : 'subscription');
+
 const resellerOf = (client) => db.prepare('SELECT username, npv_brand, npv_message FROM resellers WHERE id = ?').get(client.reseller_id) || {};
 const brandOf = (r) => r.npv_brand || r.username || 'Surfeo';
 
@@ -137,10 +143,13 @@ const subToken = (client) => {
   return t;
 };
 
-/** Ce que NPV télécharge : les connexions, et le forfait dans les en-têtes. null si le lien n'existe plus. */
+/** Ce que NPV télécharge : les connexions, et le forfait dans les en-têtes. null si le lien n'existe plus ou en SSH. */
 function subscription(token) {
   const c = /^[a-f0-9]{32}$/.test(token || '') ? db.prepare('SELECT * FROM clients WHERE sub_token = ? AND deleted = 0').get(token) : null;
-  if (!c || !supported(c)) return null;
+  return c && canSubscribe(c) && supported(c) ? subscriptionOf(c) : null;
+}
+
+function subscriptionOf(c) {
   const end = expiry.parseExpiryDate(c.expiry_date);
   const info = ['upload=0', `download=${usage.clientBytes(c)}`, `total=${c.quota_gb > 0 ? Math.round(c.quota_gb * 1024 ** 3) : 0}`];
   if (end) info.push(`expire=${Math.floor(end.getTime() / 1000)}`);
@@ -182,15 +191,19 @@ function assertPublicUrl(base) {
 /** Demande à envoyer à l'API et empreinte de ce qui compte (le nom et le message n'obligent pas à refaire). */
 function bodyFor(client, f) {
   const r = resellerOf(client);
+  const kind = kindOf(client, f.kind);
   const lock = {};
   if (f.mobile_only) lock.onlyMobileNetwork = true;
-  if (r.npv_message) lock.displayMessage = clip(r.npv_message, 512);
+  // sans abonnement, NPV ne montre pas le forfait : le message d'ouverture donne la page de suivi
+  const follow = kind === 'configs' && client.status_token ? `Ma consommation : ${f.base_url}/client/${client.status_token}` : '';
+  const message = [clip(r.npv_message, 500 - Buffer.byteLength(follow)), follow].filter(Boolean).join('\n');
+  if (message) lock.displayMessage = message;
   const keys = f.recipients ? f.recipients.split(' ') : [];
   const body = { audience: keys.length ? 'recipients' : 'everyone' };
   if (Object.keys(lock).length) body.lock = lock;
   if (keys.length) body.recipientPublicKeys = keys;
   let content;
-  if (f.kind === 'subscription') {
+  if (kind === 'subscription') {
     content = `${f.base_url}/sub/${subToken(client)}`;
     body.subscription = { url: content, name: clip(titleOf(client), 512), autoUpdateHours: REFRESH_HOURS };
   } else {
@@ -198,8 +211,8 @@ function bodyFor(client, f) {
     body.config = b64u(linksOf(client, titleOf(client)));
   }
   // même étiquette = le nouveau fichier remplace l'ancien dans l'appli du client
-  body.label = 'surfeo-' + crypto.createHash('sha256').update(`${client.status_token}:${f.kind}`).digest('hex').slice(0, 20);
-  return { body, fingerprint: crypto.createHash('sha256').update(JSON.stringify([f.kind, content, keys, !!f.mobile_only])).digest('hex') };
+  body.label = 'surfeo-' + crypto.createHash('sha256').update(`${client.status_token}:${kind}`).digest('hex').slice(0, 20);
+  return { body, fingerprint: crypto.createHash('sha256').update(JSON.stringify([kind, content, keys, !!f.mobile_only])).digest('hex') };
 }
 
 const fileOf = (clientId) => db.prepare('SELECT * FROM npv_files WHERE client_id = ?').get(clientId) || null;
@@ -213,7 +226,7 @@ function once(clientId, fn) {
 /** Crée le fichier du client, ou rend celui qui existe déjà si rien n'a changé. */
 function make(client, opts, baseUrl, actor) {
   const f = {
-    kind: opts.kind === 'configs' ? 'configs' : 'subscription', mobile_only: opts.mobileOnly ? 1 : 0, base_url: baseUrl,
+    kind: kindOf(client, opts.kind), mobile_only: opts.mobileOnly ? 1 : 0, base_url: baseUrl,
     recipients: opts.audience === 'recipients' ? readRecipients(opts.keys).join(' ') : ''
   };
   if (!supported(client)) throw new Error('Ce type de compte n\'existe pas dans NPV Tunnel.');
@@ -238,6 +251,16 @@ function byToken(token) {
   const client = f && db.prepare('SELECT * FROM clients WHERE id = ? AND deleted = 0').get(f.client_id);
   return client ? { f, client } : null;
 }
+
+/**
+ * Lien collé directement dans NPV : l'application attend des connexions, pas une page. Possible
+ * seulement en V2Ray, et jamais pour un fichier bloqué sur un téléphone.
+ */
+const pastable = (client, f) => canSubscribe(client) && !f.recipients;
+function pasted({ f, client }) { return pastable(client, f) && supported(client) ? subscriptionOf(client) : null; }
+
+/** SSH : le texte npvt-ssh:// que le revendeur peut copier, puis le client coller dans NPV. */
+const sshText = (client) => (client.type === 'ssh' ? linksOf(client, titleOf(client)) : null);
 
 /** Fichier à télécharger ; refait si le mot de passe, l'UUID ou le host du client a changé depuis. */
 async function download({ f, client }) {
@@ -266,4 +289,4 @@ function cancel(client, actor) {
   audit.log(actor.type, actor.name, 'npv_cancel', `Lien NPV de « ${client.identifier} » annulé`, client.reseller_id);
 }
 
-module.exports = { enabled, status, setKey, removeKey, supported, titleOf, brandOf, linksOf, subscription, subToken, fileOf, make, byToken, download, fileName, cancel, clip };
+module.exports = { enabled, status, setKey, removeKey, supported, canSubscribe, pastable, pasted, sshText, titleOf, brandOf, linksOf, subscription, subToken, fileOf, make, byToken, download, fileName, cancel, clip };
