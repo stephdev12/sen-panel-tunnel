@@ -478,7 +478,7 @@ try { db.exec('CREATE INDEX IF NOT EXISTS idx_app_accounts_status_token ON app_a
 // ---- NPV Tunnel ---------------------------------------------------------------------------
 // Host et chemin WebSocket propres à un client (rempli par le revendeur, sinon ceux du type),
 // et adresse secrète de son abonnement (différente de sa page de suivi : elle contient ses accès)
-for (const col of ['ws_host TEXT', 'ws_path TEXT', 'sub_token TEXT']) { try { db.exec(`ALTER TABLE clients ADD COLUMN ${col}`); } catch {} }
+for (const col of ['ws_host TEXT', 'sub_token TEXT']) { try { db.exec(`ALTER TABLE clients ADD COLUMN ${col}`); } catch {} }
 for (const col of ['npv_brand TEXT', 'npv_message TEXT']) { try { db.exec(`ALTER TABLE resellers ADD COLUMN ${col}`); } catch {} }
 db.exec(`
 CREATE UNIQUE INDEX IF NOT EXISTS idx_clients_sub_token ON clients(sub_token);

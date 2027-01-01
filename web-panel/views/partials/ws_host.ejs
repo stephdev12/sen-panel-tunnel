@@ -1,4 +1,3 @@
-<%# Host et chemin WebSocket remplis par le revendeur : host, path, defaultPath, hosts (raccourcis), edit %>
+<%# Host WebSocket rempli par le revendeur : host, hosts (raccourcis), edit. Le chemin vient du type. %>
 <div class="field"><label for="wh">Host WebSocket</label><input id="wh" name="ws_host" value="<%= host %>"<%= locals.edit ? '' : ' required' %> inputmode="url" autocapitalize="none" autocomplete="off" spellcheck="false" placeholder="<%= locals.edit ? 'Vide : celui du type' : 'mon-relais.run.app' %>">
   <% if (hosts.length > 1) { %><div class="chips"><% hosts.forEach((h) => { %><button type="button" data-fill="#wh" data-value="<%= h %>"><%= h %></button><% }) %></div><% } %></div>
-<div class="field"><label for="wp">Chemin <span class="opt">facultatif</span></label><input id="wp" name="ws_path" value="<%= path %>" autocapitalize="none" autocomplete="off" spellcheck="false" placeholder="Vide : <%= defaultPath %>"></div>

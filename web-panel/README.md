@@ -31,8 +31,8 @@ L'ancien nom, `novaxpanel`, marche toujours.
 
 1. Admin : **Connexions → NPV Tunnel**, coller la clé API (gratuite sur npvtunnel.com/creators).
    Elle est essayée, enregistrée, puis plus jamais affichée.
-2. Admin, pour un type V2Ray : allumer **Rempli par le revendeur** si chaque client a son host,
-   son chemin ou son UUID. Le reste vient toujours du type.
+2. Admin, pour un type V2Ray : allumer **Rempli par le revendeur** si chaque client a son host ou
+   son UUID. Le chemin et le reste viennent toujours du type.
 3. Revendeur : sur la fiche d'un client, **NPV Tunnel**. Il colle la clé publique du client
    (dans l'application : More → My public key ; une par téléphone) et, en V2Ray, choisit ce que le
    client voit : son forfait, ou la connexion seule.

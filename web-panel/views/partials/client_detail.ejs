@@ -34,7 +34,7 @@
     <form class="form" method="post" action="<%= u %>/edit">
       <%- include('gb', { name: 'quotaGb', label: 'Quota de données', value: c.quota_gb }) %>
       <% if (node) { %><div class="field"><label for="mc">Nombre d'appareils</label><input id="mc" name="maxConnections" type="number" inputmode="numeric" min="1" value="<%= c.max_connections || '' %>"<%= c.type === 'ssh' ? ' required' : '' %>><% if (c.type === 'xray') { %><p class="hint">V2Ray : le panel vous prévient en cas de dépassement, sans couper.</p><% } %></div><% } %>
-      <% if (ws) { %><%- include('ws_fields', { host: ws.host, path: ws.path, defaultPath: ws.defaultPath, hosts: [], edit: true }) %><% } %>
+      <% if (ws) { %><%- include('ws_host', { host: ws.host, hosts: [], edit: true }) %><% } %>
       <div class="field"><label for="ed">Date de fin</label><input id="ed" name="expiryDate" type="datetime-local" value="<%= dateInput(c.expiry_date) %>"><p class="hint">Vide : sans fin.</p></div>
       <div class="note bad form-err" role="alert"><%- icon('circle-alert') %><span></span></div>
       <button class="btn main-btn full" type="submit">Enregistrer</button>

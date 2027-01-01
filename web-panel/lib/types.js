@@ -42,7 +42,7 @@ const DEFAULT_LINES = {
 
 // path: WebSocket path of the type (e.g. /s1/vless through a relay); empty = server default
 const DEFAULT_V2 = { address: '{cdn}', port: '443', host: '{cdn}', sni: '{cdn}', tls: '1', path: '', ask: '' };
-// ask : '1' = le revendeur donne lui-même le host, le chemin et l'UUID en créant le client
+// ask : '1' = le revendeur donne lui-même le host et l'UUID en créant le client ; le chemin reste celui du type
 const V2_DEFAULT_PATH = { v2ray_vless: '/vless', v2ray_trojan: '/trojan' };
 
 /** "/s1/vless" from "s1/vless", "" stays "" (server default). */
@@ -200,7 +200,7 @@ function resellerServerTypes(reseller) {
     .all(node.id)
     .map((t) => {
       const v2 = t.kind.startsWith('v2ray') ? parseFields(t).v2 : {};
-      return { id: t.id, name: t.name, kind: t.kind, kindLabel: KINDS[t.kind] ? KINDS[t.kind].label : t.kind, ask: v2.ask === '1', path: v2.path || V2_DEFAULT_PATH[t.kind] || '' };
+      return { id: t.id, name: t.name, kind: t.kind, kindLabel: KINDS[t.kind] ? KINDS[t.kind].label : t.kind, ask: v2.ask === '1' };
     });
   const full = node.status !== 'active' || node.accounts >= node.max_accounts;
   return { node, types, full };
@@ -290,11 +290,11 @@ function contextOf(client) {
   return { node, type, vars, fill };
 }
 
-/** Lien vless:// ou trojan:// du client ; le host et le chemin donnés par le revendeur passent avant ceux du type. */
+/** Lien vless:// ou trojan:// du client ; le host donné par le revendeur passe avant celui du type, le chemin est toujours celui du type. */
 function v2Link({ type, vars, fill }, client, name) {
   const v = type.v2;
   const tls = v.tls !== '0';
-  const wsPath = client.ws_path || fill(v.path) || V2_DEFAULT_PATH[type.kind] || '/vless';
+  const wsPath = fill(v.path) || V2_DEFAULT_PATH[type.kind] || '/vless';
   vars.path = wsPath; // {path} = this type's WebSocket path on its sheet
   vars.host = client.ws_host || fill(v.host);
   const q = new URLSearchParams({ security: tls ? 'tls' : 'none', type: 'ws', host: vars.host, path: wsPath });

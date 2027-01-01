@@ -54,12 +54,12 @@ function viewSurfeo(where = '1 = 1', ...params) {
   }));
 }
 
-/** Host et chemin propres au client : affichés si le revendeur les a remplis, ou si son type les demande. */
+/** Host propre au client : affiché si le revendeur l'a rempli, ou si son type le demande. */
 function wsOf(c) {
   if (c.type !== 'xray') return null;
   const t = types.resolveForClient(c);
   if (!c.ws_host && !(t && t.v2 && t.v2.ask === '1')) return null;
-  return { host: c.ws_host || '', path: c.ws_path || '', defaultPath: (t && (t.v2.path || types.V2_DEFAULT_PATH[t.kind])) || '/vless' };
+  return { host: c.ws_host || '' };
 }
 
 function clientActions(router, { find, home, actor, base }) {

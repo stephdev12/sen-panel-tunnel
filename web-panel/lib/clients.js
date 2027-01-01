@@ -46,14 +46,11 @@ function readUuid(v, clientId = 0) {
   return s;
 }
 
-/** Host et chemin WebSocket donnés par le revendeur (en modification, un host vide = celui du type). */
-function readWs(body, required) {
-  const types = require('./types');
-  if (required && input_.blank(body.ws_host)) throw new Error('Indiquez le host WebSocket.');
-  const host = input_.blank(body.ws_host) ? null : require('./relays').cleanRelayHost(body.ws_host);
-  const path = types.cleanPath(body.ws_path) || null;
-  if (path && !/^\/[^\s#"'<>\\]{0,199}$/.test(path)) throw new Error('Chemin invalide : écrivez par exemple /vless.');
-  return { host, path };
+/** Host WebSocket donné par le revendeur (en modification, vide = celui du type). Le chemin vient toujours du type. */
+function readWsHost(body, required) {
+  if (!input_.blank(body.ws_host)) return require('./relays').cleanRelayHost(body.ws_host);
+  if (required) throw new Error('Indiquez le host WebSocket.');
+  return null;
 }
 
 function createClient(resellerId, input, actor) {
@@ -113,10 +110,10 @@ function createClient(resellerId, input, actor) {
   const statusToken = crypto.randomBytes(16).toString('hex');
   const info = db.prepare(`
     INSERT INTO clients (reseller_id, type, identifier, protocols, max_connections, quota_gb, expiry_date,
-                         status, status_token, secret, node_id, type_id, ws_host, ws_path)
-    VALUES (?, ?, ?, ?, ?, ?, ?, 'active', ?, ?, ?, ?, ?, ?)
+                         status, status_token, secret, node_id, type_id, ws_host)
+    VALUES (?, ?, ?, ?, ?, ?, ?, 'active', ?, ?, ?, ?, ?)
   `).run(resellerId, type, identifier, JSON.stringify(protocols), maxConnections, quotaGb,
-    expiryDate, statusToken, secret, nodeId, typeId, input.ws ? input.ws.host : null, input.ws ? input.ws.path : null);
+    expiryDate, statusToken, secret, nodeId, typeId, input.wsHost || null);
 
   audit.log(actor.type, actor.name, 'client_create',
     `Client « ${identifier} » créé (${labelOf(type)})`, resellerId);
@@ -155,7 +152,7 @@ function createFromType(resellerId, body, actor) {
     expiryDate,
     protocols: [],
     uuid: asks ? body.uuid : null,
-    ws: asks ? readWs(body, true) : null,
+    wsHost: asks ? readWsHost(body, true) : null,
     typeId: type.id,
     nodeId: node.id
   }, actor);
@@ -292,11 +289,11 @@ function editClient(clientId, body, actor) {
     quota.assertQuotaFits(reseller, newQuotaGb, { alreadyUsedGb: clientUsageGb(client) || 0 });
   }
 
-  // Host et chemin : présents seulement dans le formulaire d'un client V2Ray qui a les siens
-  const ws = client.type === 'xray' && body.ws_host !== undefined ? readWs(body) : { host: client.ws_host, path: client.ws_path };
+  // Host : présent seulement dans le formulaire d'un client V2Ray qui a les siens
+  const wsHost = client.type === 'xray' && body.ws_host !== undefined ? readWsHost(body) : client.ws_host;
 
-  db.prepare('UPDATE clients SET quota_gb = ?, expiry_date = ?, max_connections = ?, ws_host = ?, ws_path = ? WHERE id = ?')
-    .run(newQuotaGb, newExpiry, newMaxConn, ws.host, ws.path, client.id);
+  db.prepare('UPDATE clients SET quota_gb = ?, expiry_date = ?, max_connections = ?, ws_host = ? WHERE id = ?')
+    .run(newQuotaGb, newExpiry, newMaxConn, wsHost, client.id);
   if (client.type === 'zivpn') zivpn.editMeta(client.identifier, { expires: newExpiry || 'never', quotaGb: newQuotaGb });
   else if (!client.node_id && client.type === 'ssh') system.renewSshUser(client.identifier, newExpiry, newMaxConn, newQuotaGb || 0);
 
