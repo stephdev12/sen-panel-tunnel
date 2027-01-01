@@ -1,0 +1,30 @@
+<%# Demande envoyée depuis l'appli Surfeo : livrer un forfait, renouveler, ou changer de téléphone. %>
+<%- include('sheet_head', { title: q.client_name }) %>
+<div class="sheet-b">
+  <div class="kv">
+    <div><span class="grow"><span class="k">Téléphone</span><span class="v mono"><%= q.device_id %></span></span></div>
+    <% if (q.client_whatsapp) { %><div><span class="grow"><span class="k">WhatsApp</span><span class="v">+<%= q.client_whatsapp %></span></span><a class="round" href="https://wa.me/<%= q.client_whatsapp %>" target="_blank" rel="noopener noreferrer" aria-label="Écrire sur WhatsApp" style="background:var(--card)"><%- icon('message-circle') %></a></div><% } %>
+    <div><span class="grow"><span class="k">Demande envoyée</span><span class="v"><%= ago(q.created_at) %></span></span></div>
+  </div>
+  <% if (q.current) { %>
+    <div class="note info"><%- icon('refresh-cw') %><span>Il a déjà un forfait chez vous (<%= q.current.name %>, <%= q.current.usable ? 'jusqu\'au ' + date(q.current.end) : 'terminé' %>). Renouvelez-le : son téléphone reste activé.</span></div>
+    <%- include('renew', { action: `/reseller/surfeo/${q.current.id}/renew`, canReset: true, end: q.current.end }) %>
+  <% } else { %>
+    <% if (q.elsewhere) { %><div class="note warn"><%- icon('info') %><span>Ce téléphone a encore un forfait chez un autre revendeur. Le vôtre le remplacera.</span></div><% } %>
+    <% if (!profiles.length) { %><div class="note warn"><%- icon('plug') %><span>Aucune connexion Surfeo sur votre serveur. Demandez à votre administrateur d'en créer une.</span></div><% } else { %>
+    <form class="form" method="post" action="/reseller/requests/<%= q.id %>/deliver">
+      <%- include('profile_pick', { profiles }) %>
+      <div class="field"><span class="lab">Valable pendant</span><div class="chips" role="radiogroup"><% [1, 7, 30, 60, 90].forEach((d) => { %><label><input type="radio" name="days" value="<%= d %>"<%= d === 30 ? ' checked' : '' %>><span><%= plural(d, 'jour') %></span></label><% }) %></div></div>
+      <%- include('gb', { name: 'quota_gb', label: 'Quota de données', value: null, hint: st.surfeoRemainingGb != null ? `Il reste ${size(st.surfeoRemainingGb)} dans votre enveloppe Surfeo.` : '' }) %>
+      <input type="hidden" name="max_devices" value="1">
+      <div class="note bad form-err" role="alert"><%- icon('circle-alert') %><span></span></div>
+      <button class="btn main-btn full" type="submit"><%- icon('send') %>Livrer le forfait</button>
+    </form><% } %>
+  <% } %>
+  <% if (accounts.length) { %>
+  <details class="more"><summary><%- icon('move-right') %>Il a changé de téléphone<%- icon('chevron-down') %></summary><div class="in-more">
+    <form class="form" method="post" action="/reseller/requests/<%= q.id %>/transfer"><div class="field"><label for="tr">Son forfait actuel</label><select id="tr" name="account_id" required><% accounts.forEach((a) => { %><option value="<%= a.id %>"><%= a.client_name || a.username %></option><% }) %></select><p class="hint">Le forfait passe sur ce téléphone et quitte l'ancien.</p></div>
+      <div class="note bad form-err" role="alert"><%- icon('circle-alert') %><span></span></div><button class="btn full" type="submit">Transférer</button></form>
+  </div></details><% } %>
+  <form method="post" action="/reseller/requests/<%= q.id %>/delete" data-confirm="Le client pourra envoyer une nouvelle demande." data-confirm-title="Supprimer cette demande ?" data-confirm-ok="Supprimer"><button class="btn full danger" type="submit">Supprimer la demande</button></form>
+</div>

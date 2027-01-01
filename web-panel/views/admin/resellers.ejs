@@ -1,0 +1,23 @@
+<% const nOk = resellers.filter((r) => r.status === 'active').length; const nSub = resellers.filter((r) => r.is_subadmin).length; const nNo = resellers.filter((r) => !r.node_id).length; %>
+<%- include('../partials/top', { title: 'Revendeurs' }) %>
+<div class="head"><div><h1>Revendeurs</h1><p>Chacun crée ses clients dans la limite que vous lui donnez.</p></div>
+  <div class="acts"><% if (resellers.length > 1 && nodes.length > 1) { %><button class="btn on-bg" type="button" data-sheet="#bulk"><%- icon('server') %>Attribuer un serveur</button><% } %>
+  <a class="btn main-btn" href="/admin/resellers/new" data-load data-new><%- icon('plus') %>Nouveau revendeur</a></div></div>
+<% if (!resellers.length) { %>
+<div class="card empty"><%- icon('users') %><h2>Aucun revendeur</h2><p>Créez-en un, envoyez-lui ses accès : il gère ensuite ses clients tout seul.</p><a class="btn main-btn" href="/admin/resellers/new" data-load>Créer un revendeur</a></div>
+<% } else { %>
+<% if (nNo) { %><div class="note warn" style="margin-bottom:12px"><%- icon('server') %><span><%= plural(nNo, 'revendeur') %> sans serveur : <%= nNo > 1 ? 'ils ne peuvent' : 'il ne peut' %> pas encore créer de clients.</span></div><% } %>
+<div class="tools"><label class="find"><%- icon('search') %><span class="sr">Chercher</span><input type="search" data-find="resellers" placeholder="Chercher un revendeur ou un client" autocapitalize="none" enterkeyhint="search"></label></div>
+<div class="filters" role="group" aria-label="Filtrer"><% [['', 'Tous', resellers.length], ['ok', 'Actifs', nOk], ['pause', 'En pause', resellers.length - nOk], ['sub', 'Sous-admins', nSub]].forEach(([v, l, n], i) => { if (i && !n) return; %><button type="button" data-filter="resellers" data-value="<%= v %>" aria-pressed="<%= i === 0 %>"><%= l %><span class="n"><%= n %></span></button><% }) %></div>
+<%- include('../partials/reseller_rows', { href: (r) => '/admin/resellers/' + r.id }) %>
+<dialog class="sheet" id="bulk" aria-labelledby="bulk-t"><div class="grab"></div>
+  <div class="sheet-h"><h2 id="bulk-t">Attribuer un serveur</h2><button class="round" type="button" data-close aria-label="Fermer"><%- icon('x') %></button></div>
+  <div class="sheet-b"><form class="form" method="post" action="/admin/resellers/bulk-assign">
+    <div class="field"><label for="bn">Serveur</label><select id="bn" name="node_id" required><% nodes.forEach((n) => { %><option value="<%= n.id %>"><%= n.name %></option><% }) %></select><p class="hint">Les clients déjà créés restent sur leur serveur actuel.</p></div>
+    <div class="field"><span class="lab">Revendeurs</span><div class="rows"><% resellers.forEach((r) => { %><label class="row switch"><span class="grow"><span class="t"><%= r.username %></span><span class="d"><%= r.nodeName || 'Sans serveur' %></span></span><input type="checkbox" name="reseller_ids" value="<%= r.id %>"<%= r.node_id ? '' : ' checked' %>><span class="sw" aria-hidden="true"></span></label><% }) %></div></div>
+    <div class="note bad form-err" role="alert"><%- icon('circle-alert') %><span></span></div>
+    <button class="btn main-btn full" type="submit">Attribuer</button></form></div>
+</dialog>
+<% } %>
+<%- include('../partials/login_dialog') %>
+<%- include('../partials/bottom') %>

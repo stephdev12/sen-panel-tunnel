@@ -1,4 +1,4 @@
-// senproxy - SEN PANEL TUNNEL native WebSocket / HTTP-payload tunnel proxy.
+// senproxy - Surfeo native WebSocket / HTTP-payload tunnel proxy.
 //
 // Drop-in replacement for novaxtunnel_pyproxy.py (same command-line flags), built for
 // throughput and concurrency:
@@ -50,7 +50,7 @@ func init() {
 	flag.IntVar(&listenPort, "p", 0, "listen port")
 	flag.IntVar(&listenPort, "port", 0, "listen port")
 	flag.StringVar(&respCode, "response-code", "101", "HTTP status code sent to the client")
-	flag.StringVar(&respMsg, "response-msg", "@SENPANEL", "HTTP status message sent to the client")
+	flag.StringVar(&respMsg, "response-msg", "Surfeo", "HTTP status message sent to the client")
 	flag.StringVar(&defaultHost, "default-host", "127.0.0.1:22", "target when no X-Real-Host header is sent")
 	flag.BoolVar(&allowAnyHost, "allow-any-host", false, "allow X-Real-Host to point outside this server (open relay, not recommended)")
 	flag.BoolVar(&showVersion, "version", false, "print version and exit")

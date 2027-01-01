@@ -1,129 +1,143 @@
-// Sub-admin: a reseller (is_subadmin = 1) whose only extra power is creating resellers.
-// Its resellers have parent_id = the sub-admin's id. The sub-admin has a data envelope
-// (data_quota_gb); the consumption of all its resellers' clients counts against it.
+// Sous-admin : un revendeur (is_subadmin = 1) qui peut aussi créer des revendeurs.
+// Ses revendeurs ont parent_id = son id. Son enveloppe de données (data_quota_gb) est partagée :
+// ses propres clients ET ceux de tous ses revendeurs comptent dedans.
 const bcrypt = require('bcryptjs');
 const db = require('../db/database');
 const quota = require('./quota');
 const audit = require('./audit');
+const input = require('./input');
+const format = require('./format');
+
+const { hasQuota } = quota;
 
 function children(subId) {
   return db.prepare('SELECT * FROM resellers WHERE parent_id = ? ORDER BY username COLLATE NOCASE').all(subId);
 }
 
-/** Envelope figures for a sub-admin: consumed = sum of its resellers' consumed totals. */
+/** Chiffres de l'enveloppe d'un sous-admin, et ses revendeurs avec leur consommation. */
 function stats(sub) {
-  const kids = children(sub.id);
-  let consumed = 0;
-  let surfeoConsumed = 0;
-  let surfeoAccountsUsed = 0;
-  const list = kids.map((r) => {
-    const st = quota.getResellerStats(r);
-    consumed += st.consumedTotalGb;
-    surfeoConsumed += st.surfeoConsumedTotalGb || 0;
-    surfeoAccountsUsed += r.max_surfeo_users || 0;  // accounts handed to children (allocation)
-    return { ...r, stats: st };
-  });
-  const consumedTotalGb = Math.max(0, consumed + (sub.consumed_quota_gb || 0));
-  const remainingGb = sub.data_quota_gb != null ? Math.max(0, sub.data_quota_gb - consumedTotalGb) : null;
-  const surfeoConsumedTotalGb = Math.max(0, surfeoConsumed + (sub.surfeo_consumed_quota_gb || 0));
-  const surfeoRemainingGb = sub.surfeo_quota_gb != null ? Math.max(0, sub.surfeo_quota_gb - surfeoConsumedTotalGb) : null;
+  const own = quota.getResellerStats(sub);
+  const list = children(sub.id).map((r) => ({ ...r, stats: quota.getResellerStats(r) }));
   const maxSurfeo = sub.max_surfeo_users != null ? sub.max_surfeo_users : 0;
-  const surfeoAccountsRemaining = maxSurfeo > 0 ? Math.max(0, maxSurfeo - surfeoAccountsUsed) : (maxSurfeo === 0 ? 0 : null);
+  // Comptes Surfeo déjà distribués à ses revendeurs + ceux qu'il utilise lui-même
+  const surfeoAccountsUsed = list.reduce((a, r) => a + (r.max_surfeo_users || 0), 0) + own.surfeoAccountCount;
   return {
+    own,
     children: list,
-    childCount: kids.length,
-    activeChildren: kids.filter((r) => r.status === 'active').length,
-    consumedTotalGb,
-    remainingGb,
+    childCount: list.length,
+    activeChildren: list.filter((r) => r.status === 'active').length,
+    consumedTotalGb: own.envelopeConsumedGb,
+    remainingGb: own.remainingRealGb,
     onlineTotal: list.reduce((a, r) => a + r.stats.onlineClientCount, 0),
     clientTotal: list.reduce((a, r) => a + r.stats.activeClientCount, 0),
-    surfeoConsumedTotalGb,
-    surfeoRemainingGb,
-    surfeoAllowed: maxSurfeo !== 0,            // the admin let this sub-admin resell Surfeo
-    surfeoMaxAccounts: maxSurfeo,              // 0 = none, null = unlimited
+    surfeoConsumedTotalGb: own.surfeoEnvelopeConsumedGb,
+    surfeoRemainingGb: own.surfeoRemainingGb,
+    surfeoAllowed: maxSurfeo > 0,
+    surfeoMaxAccounts: maxSurfeo,
     surfeoAccountsUsed,
-    surfeoAccountsRemaining
+    surfeoAccountsRemaining: Math.max(0, maxSurfeo - surfeoAccountsUsed)
   };
 }
 
-/** Validates the Surfeo allowance the sub-admin gives a child (0/null when not reselling Surfeo). */
-function readSurfeo(sub, body, st, excludeAccounts = 0) {
+/** Comptes et quota Surfeo donnés à un revendeur, dans la limite de l'enveloppe du sous-admin. */
+function readSurfeo(sub, body, st, child = null) {
   const maxSurfeo = sub.max_surfeo_users != null ? sub.max_surfeo_users : 0;
-  if (maxSurfeo === 0) return { surfeoQuotaGb: 0, maxSurfeoUsers: 0 }; // admin did not allow Surfeo
-  const maxAcc = body.max_surfeo_users === '' || body.max_surfeo_users == null ? 0 : (parseInt(body.max_surfeo_users, 10) || 0);
-  const quota = body.surfeo_quota_gb === '' || body.surfeo_quota_gb == null ? null : parseFloat(body.surfeo_quota_gb);
-  if (maxAcc < 0) throw new Error('Nombre de comptes Surfeo invalide.');
-  if (maxSurfeo > 0) {
-    const used = (st.surfeoAccountsUsed || 0) - excludeAccounts;
-    if (used + maxAcc > maxSurfeo) {
-      throw new Error(`Comptes Surfeo : il vous reste ${Math.max(0, maxSurfeo - used)} compte(s) à répartir.`);
+  if (maxSurfeo === 0) return { surfeoQuotaGb: null, maxSurfeoUsers: 0 }; // l'admin n'a pas ouvert Surfeo
+  const maxAcc = input.int(body.max_surfeo_users, { def: 0, min: 0, max: 100000, label: 'Nombre de comptes Surfeo' });
+  const q = input.quotaGb(body.surfeo_quota_gb, 'Quota Surfeo');
+  const left = Math.max(0, maxSurfeo - (st.surfeoAccountsUsed - (child ? child.max_surfeo_users || 0 : 0)));
+  const before = child ? child.max_surfeo_users || 0 : 0;
+  if (maxAcc > left && maxAcc > before) throw new Error(`Comptes Surfeo : il vous en reste ${left} à donner.`);
+  if (hasQuota(sub.surfeo_quota_gb) && maxAcc > 0) {
+    if (q == null) throw new Error('Fixez un quota Surfeo : votre propre enveloppe Surfeo est limitée.');
+    const used = child ? quota.getResellerStats(child).surfeoConsumedTotalGb : 0;
+    const raised = !child || !(child.surfeo_quota_gb > 0) || q > child.surfeo_quota_gb;
+    if (raised && q - used > st.surfeoRemainingGb) {
+      throw new Error(`Il vous reste ${format.formatDataSize(st.surfeoRemainingGb, 'fr')} pour Surfeo : ce quota est trop grand.`);
     }
   }
-  if (sub.surfeo_quota_gb != null) {
-    if (maxAcc > 0 && quota == null) throw new Error('Fixez un quota Surfeo (pas d\'illimité).');
-    if (quota != null && quota > 0) {
-      const rem = st.surfeoRemainingGb != null ? st.surfeoRemainingGb : sub.surfeo_quota_gb;
-      if (quota > rem) throw new Error(`Quota Surfeo demandé (${quota} Go) supérieur à votre enveloppe restante (${rem.toFixed(1)} Go).`);
-    }
-  }
-  return { surfeoQuotaGb: quota, maxSurfeoUsers: maxAcc };
+  return { surfeoQuotaGb: q, maxSurfeoUsers: maxAcc };
 }
 
-function assertCanCreate(sub, { quotaGb }) {
-  if (sub.status !== 'active') throw new Error('Votre compte est verrouillé.');
-  const st = stats(sub);
-  if (sub.child_limit > 0 && st.childCount >= sub.child_limit) {
-    throw new Error(`Limite atteinte : vous pouvez créer au maximum ${sub.child_limit} revendeur(s).`);
+/** Quota de données d'un revendeur, dans la limite de l'enveloppe du sous-admin. */
+function readDataQuota(sub, body, st, child = null) {
+  const q = input.quotaGb(body.data_quota_gb, 'Quota de données');
+  if (!hasQuota(sub.data_quota_gb)) return q;
+  // 0 ou vide = illimité : le revendeur viderait toute l'enveloppe du sous-admin
+  if (q == null) throw new Error('Fixez un quota de données : votre propre enveloppe est limitée.');
+  const used = child ? quota.getResellerStats(child).consumedTotalGb : 0;
+  const raised = !child || !(child.data_quota_gb > 0) || q > child.data_quota_gb;
+  if (raised && q - used > st.remainingGb) {
+    throw new Error(`Il vous reste ${format.formatDataSize(st.remainingGb, 'fr')} : ce quota est trop grand.`);
   }
-  if (sub.data_quota_gb != null) {
-    if (st.remainingGb <= 0) throw new Error('Votre enveloppe de données est épuisée.');
-    if (quotaGb != null && quotaGb > 0 && quotaGb > st.remainingGb) {
-      throw new Error(`Quota demandé (${quotaGb} Go) supérieur à votre enveloppe restante (${st.remainingGb.toFixed(1)} Go).`);
-    }
-    // A reseller with an unlimited quota would uncap the sub-admin's envelope.
-    if (quotaGb == null) throw new Error('Vous devez fixer un quota de données (pas d\'illimité).');
+  return q;
+}
+
+/** Serveur d'un revendeur : celui du sous-admin par défaut, sinon un serveur ouvert existant. */
+function readNode(sub, body, current = null) {
+  const id = input.int(body.node_id, { def: null, min: 1, label: 'Serveur' });
+  if (!id) return current || sub.node_id || null;
+  const node = db.prepare("SELECT id, status FROM nodes WHERE id = ?").get(id);
+  if (!node || (node.status === 'disabled' && node.id !== current)) throw new Error('Serveur indisponible.');
+  return node.id;
+}
+
+function assertNameFree(username) {
+  if (db.prepare('SELECT 1 FROM resellers WHERE username = ? COLLATE NOCASE').get(username)
+    || db.prepare('SELECT 1 FROM admins WHERE username = ? COLLATE NOCASE').get(username)) {
+    throw new Error(`Le nom « ${username} » est déjà pris.`);
   }
 }
 
 function createChild(sub, body) {
-  const username = String(body.username || '').trim();
-  const password = String(body.password || '');
-  if (!username || !password) throw new Error('Nom d\'utilisateur et mot de passe requis.');
-  if (!/^[a-zA-Z0-9._-]{3,32}$/.test(username)) throw new Error('Nom d\'utilisateur invalide (3-32 caractères).');
-  if (db.prepare('SELECT 1 FROM resellers WHERE username = ?').get(username)) {
-    throw new Error(`Le revendeur « ${username} » existe déjà.`);
+  if (sub.status !== 'active') throw new Error('Votre compte est en pause.');
+  const username = input.panelUsername(body.username);
+  const password = input.panelPassword(body.password);
+  assertNameFree(username);
+  const st = stats(sub);
+  if (sub.child_limit > 0 && st.childCount >= sub.child_limit) {
+    throw new Error(`Limite atteinte : ${sub.child_limit} revendeur(s) au maximum.`);
   }
-  if (db.prepare('SELECT 1 FROM admins WHERE username = ?').get(username)) {
-    throw new Error('Ce nom est réservé.');
-  }
-  const quotaGb = body.data_quota_gb === '' || body.data_quota_gb == null ? null : parseFloat(body.data_quota_gb);
-  assertCanCreate(sub, { quotaGb });
-  const sfo = readSurfeo(sub, body, stats(sub));
-
-  const nodeId = body.node_id ? (parseInt(body.node_id, 10) || null) : (sub.node_id || null);
+  if (hasQuota(sub.data_quota_gb) && st.remainingGb <= 0) throw new Error('Votre enveloppe de données est épuisée.');
+  const quotaGb = readDataQuota(sub, body, st);
+  const sfo = readSurfeo(sub, body, st);
   const info = db.prepare(`
     INSERT INTO resellers (username, password_hash, data_quota_gb, max_users, surfeo_quota_gb, max_surfeo_users,
                            protocols, expiry_date, notes, node_id, parent_id, is_subadmin)
     VALUES (?, ?, ?, ?, ?, ?, '[]', ?, ?, ?, ?, 0)
   `).run(
-    username, bcrypt.hashSync(password, 10),
-    quotaGb,
-    parseInt(body.max_users, 10) || 10,
-    sfo.surfeoQuotaGb,
-    sfo.maxSurfeoUsers,
-    body.expiry_date || null,
-    `[créé par ${sub.username}]`,
-    nodeId,
-    sub.id
+    username, bcrypt.hashSync(password, 10), quotaGb,
+    input.int(body.max_users, { def: 10, min: 1, max: 100000, label: 'Nombre de clients' }),
+    sfo.surfeoQuotaGb, sfo.maxSurfeoUsers,
+    input.date(body.expiry_date), `[créé par ${sub.username}]`, readNode(sub, body), sub.id
   );
-  audit.log('reseller', sub.username, 'subadmin_create_reseller', `Sous-admin « ${sub.username} » a créé le revendeur « ${username} »`, info.lastInsertRowid);
+  audit.log('reseller', sub.username, 'subadmin_create_reseller', `Revendeur « ${username} » créé par le sous-admin « ${sub.username} »`, sub.id);
   return info.lastInsertRowid;
+}
+
+function editChild(sub, child, body) {
+  const st = stats(sub);
+  const quotaGb = readDataQuota(sub, body, st, child);
+  const sfo = readSurfeo(sub, body, st, child);
+  const password = input.blank(body.new_password) ? null : input.panelPassword(body.new_password);
+  db.prepare('UPDATE resellers SET data_quota_gb = ?, max_users = ?, expiry_date = ?, node_id = ?, surfeo_quota_gb = ?, max_surfeo_users = ? WHERE id = ?')
+    .run(quotaGb, input.int(body.max_users, { def: child.max_users, min: 1, max: 100000, label: 'Nombre de clients' }),
+      input.date(body.expiry_date), readNode(sub, body, child.node_id), sfo.surfeoQuotaGb, sfo.maxSurfeoUsers, child.id);
+  if (password) setPassword(child.id, password);
+  audit.log('reseller', sub.username, 'subadmin_edit_reseller', `Revendeur « ${child.username} » modifié` + (password ? ' (mot de passe changé)' : ''), sub.id);
+  require('../cron/enforcement').afterReport({ resellerIds: [child.id] });
+}
+
+/** Nouveau mot de passe d'un revendeur : ses anciens mots de passe importés ne marchent plus. */
+function setPassword(resellerId, password) {
+  db.prepare('UPDATE resellers SET password_hash = ? WHERE id = ?').run(bcrypt.hashSync(password, 10), resellerId);
+  db.prepare('DELETE FROM reseller_alt_passwords WHERE reseller_id = ?').run(resellerId);
 }
 
 function ownsChild(sub, childId) {
   const r = db.prepare('SELECT * FROM resellers WHERE id = ? AND parent_id = ?').get(childId, sub.id);
-  if (!r) throw new Error('Revendeur introuvable ou non autorisé.');
+  if (!r) throw new Error('Revendeur introuvable.');
   return r;
 }
 
-module.exports = { children, stats, assertCanCreate, createChild, ownsChild, readSurfeo };
+module.exports = { children, stats, createChild, editChild, ownsChild, assertNameFree, setPassword };

@@ -1,0 +1,12 @@
+<dialog class="sheet" id="sheet"><div class="grab"></div><div class="sheet-in" style="display:contents"></div></dialog>
+<dialog class="sheet" id="ask" role="alertdialog" aria-labelledby="ask-t" aria-describedby="ask-d">
+  <div class="grab"></div>
+  <div class="sheet-h"><h2 id="ask-t" data-ask-title></h2></div>
+  <div class="sheet-b"><p class="mute" id="ask-d" data-ask-text></p>
+    <div class="stack"><button class="btn full solid-danger" type="button" data-ask-ok></button><button class="btn full" type="button" data-close>Annuler</button></div>
+  </div>
+</dialog>
+<div class="toasts" id="toasts" popover="manual"<% if (locals.success) { %> data-ok="<%= success %>"<% } %><% if (locals.error) { %> data-bad="<%= error %>"<% } %>></div>
+<script src="/js/app.js?v=<%= assetV %>" defer></script>
+<script src="/js/types.js?v=<%= assetV %>" defer></script>
+<script src="/js/push.js?v=<%= assetV %>" defer></script>

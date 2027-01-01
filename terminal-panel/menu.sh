@@ -377,13 +377,13 @@ delete_novaxtunnel_user_accounts() {
 
 require_interactive_terminal() {
     if [[ ! -t 0 || ! -t 1 ]]; then
-        echo -e "${C_RED}❌ Error: The NOVA XTUNNEL menu must be run from an interactive terminal.${C_RESET}"
+        echo -e "${C_RED}❌ Error: The Surfeo menu must be run from an interactive terminal.${C_RESET}"
         exit 1
     fi
 }
 
 initial_setup() {
-    echo -e "${C_BLUE}⚙️ Initializing NOVA XTUNNEL setup...${C_RESET}"
+    echo -e "${C_BLUE}⚙️ Initializing Surfeo setup...${C_RESET}"
     check_environment
     
     ensure_novaxtunnel_dirs
@@ -653,7 +653,7 @@ setup_limiter_service() {
     # Combined limiter + bandwidth monitoring
     cat > "$LIMITER_SCRIPT" << 'EOF'
 #!/bin/bash
-# NOVA XTUNNEL limiter version 2026-12-14.1
+# Surfeo limiter version 2026-12-14.1
 DB_FILE="/etc/novaxtunnel/users.db"
 BW_DIR="/etc/novaxtunnel/bandwidth"
 PID_DIR="$BW_DIR/pidtrack"
@@ -1037,7 +1037,7 @@ EOF
 
     cat > "$LIMITER_SERVICE" << EOF
 [Unit]
-Description=NOVA XTUNNEL Active User Limiter
+Description=Surfeo Active User Limiter
 After=network.target
 # Never give up restarting: if systemd stops it, usage/quota accounting freezes for everyone.
 StartLimitIntervalSec=0
@@ -1078,7 +1078,7 @@ ensure_limiter_running() {
 }
 
 sync_runtime_components_if_needed() {
-    local limiter_marker="# NOVA XTUNNEL limiter version 2026-12-14.1"
+    local limiter_marker="# Surfeo limiter version 2026-12-14.1"
     cleanup_legacy_bandwidth_runtime
     ensure_ssh_client_alive_config
     ensure_high_concurrency_tuning
@@ -1086,7 +1086,7 @@ sync_runtime_components_if_needed() {
         setup_limiter_service >/dev/null 2>&1
     fi
     ensure_limiter_running
-    if [[ -f "$PYPROXY_SCRIPT" ]] && ! grep -q "NOVA XTUNNEL asyncio epoll proxy v3" "$PYPROXY_SCRIPT" 2>/dev/null; then
+    if [[ -f "$PYPROXY_SCRIPT" ]] && ! grep -q "asyncio epoll proxy v3" "$PYPROXY_SCRIPT" 2>/dev/null; then
         _write_pyproxy_script >/dev/null 2>&1
         for s in pyproxy-ws pyproxy-socks; do
             systemctl is-active --quiet "$s" 2>/dev/null && systemctl restart "$s" --no-block >/dev/null 2>&1 || true
@@ -1111,7 +1111,7 @@ ensure_ssh_client_alive_config() {
     if [[ ! -f "$SSHD_FF_KEEPALIVE_CONFIG" ]] || ! grep -q "^Compression no" "$SSHD_FF_KEEPALIVE_CONFIG" 2>/dev/null; then
         mkdir -p /etc/ssh/sshd_config.d
         {
-            echo "# Managed by NOVA XTUNNEL - high concurrency, throughput & mobile keepalive"
+            echo "# Managed by Surfeo - high concurrency, throughput & mobile keepalive"
             echo "TCPKeepAlive yes"
             echo "ClientAliveInterval 60"
             echo "ClientAliveCountMax 5"
@@ -1240,7 +1240,7 @@ cleanup_legacy_bandwidth_runtime() {
 setup_trial_cleanup_script() {
     cat > "$TRIAL_CLEANUP_SCRIPT" << 'TREOF'
 #!/bin/bash
-# NOVA XTUNNEL Trial Account Auto-Cleanup
+# Surfeo Trial Account Auto-Cleanup
 # Usage: novaxtunnel-trial-cleanup.sh <username>
 DB_FILE="/etc/novaxtunnel/users.db"
 BW_DIR="/etc/novaxtunnel/bandwidth"
@@ -1312,7 +1312,7 @@ update_ssh_banners_config() {
 
     ensure_novaxtunnel_dirs
     tmp_conf="/tmp/ff_banners_new.conf"
-    echo "# NOVA XTUNNEL - Dynamic per-user SSH banners" > "$tmp_conf"
+    echo "# Surfeo - Dynamic per-user SSH banners" > "$tmp_conf"
 
     if [[ -f "$DB_FILE" ]]; then
         while IFS=: read -r u _rest; do
@@ -1547,7 +1547,7 @@ _select_multi_user_interface() {
     if [[ ${#all_users[@]} -eq 0 ]]; then
         echo -e "${C_YELLOW}ℹ️ No users found in the manager database.${C_RESET}"
         if [[ "$include_orphan_users" == "true" ]]; then
-            echo -e "${C_DIM}No orphan NOVA XTUNNEL system users were found either.${C_RESET}"
+            echo -e "${C_DIM}No orphan Surfeo system users were found either.${C_RESET}"
         fi
         SELECTED_USERS=("NO_USERS"); return
     fi
@@ -1689,14 +1689,14 @@ create_user() {
         return
     fi
     if db_has_user "$username"; then
-        echo -e "\n${C_RED}❌ Error: User '$username' already exists in NOVA XTUNNEL.${C_RESET}"
+        echo -e "\n${C_RED}❌ Error: User '$username' already exists in Surfeo.${C_RESET}"
         return
     fi
     if id "$username" &>/dev/null; then
         if is_novaxtunnel_orphan_user "$username"; then
             echo -e "\n${C_YELLOW}⚠️ User '$username' already exists on the system but is missing from users.db.${C_RESET}"
             echo -e "${C_DIM}This usually happens after uninstalling the script without deleting the SSH users.${C_RESET}"
-            read -p "👉 Do you want to take control of this existing user and manage it with NOVA XTUNNEL? (y/n): " adopt_confirm
+            read -p "👉 Do you want to take control of this existing user and manage it with Surfeo? (y/n): " adopt_confirm
             if [[ "$adopt_confirm" == "y" || "$adopt_confirm" == "Y" ]]; then
                 adopt_existing=true
             else
@@ -1704,7 +1704,7 @@ create_user() {
                 return
             fi
         else
-            echo -e "\n${C_RED}❌ Error: System user '$username' already exists and does not look like a NOVA XTUNNEL SSH account.${C_RESET}"
+            echo -e "\n${C_RED}❌ Error: System user '$username' already exists and does not look like a Surfeo SSH account.${C_RESET}"
             return
         fi
     fi
@@ -1745,7 +1745,7 @@ create_user() {
     
     clear; show_banner
     if [[ "$adopt_existing" == "true" ]]; then
-        echo -e "${C_GREEN}✅ Existing system user '$username' has been imported into NOVA XTUNNEL!${C_RESET}\n"
+        echo -e "${C_GREEN}✅ Existing system user '$username' has been imported into Surfeo!${C_RESET}\n"
     else
         echo -e "${C_GREEN}✅ User '$username' created successfully!${C_RESET}\n"
     fi
@@ -1768,7 +1768,7 @@ create_user() {
 }
 
 delete_user() {
-    _select_multi_user_interface "--- 🗑️ Delete NOVA XTUNNEL Users ---" "true"
+    _select_multi_user_interface "--- 🗑️ Delete Surfeo Users ---" "true"
     if [[ ${#SELECTED_USERS[@]} -eq 0 || "${SELECTED_USERS[0]}" == "NO_USERS" ]]; then return; fi
     
     echo -e "\n${C_RED}⚠️ You selected ${#SELECTED_USERS[@]} user(s) to delete: ${C_YELLOW}${SELECTED_USERS[*]}${C_RESET}"
@@ -2068,8 +2068,8 @@ cleanup_expired() {
 backup_user_data() {
     clear; show_banner
     echo -e "${C_BOLD}${C_PURPLE}--- 💾 Backup User Data ---${C_RESET}"
-    read -p "👉 Enter path for backup file [/root/novaxtunnel_users.tar.gz]: " backup_path
-    backup_path=${backup_path:-/root/novaxtunnel_users.tar.gz}
+    read -p "👉 Enter path for backup file [/root/surfeo_users.tar.gz]: " backup_path
+    backup_path=${backup_path:-/root/surfeo_users.tar.gz}
     if [ ! -d "$DB_DIR" ] || [ ! -s "$DB_FILE" ]; then
         echo -e "\n${C_YELLOW}ℹ️ No user data found to back up.${C_RESET}"
         return
@@ -2086,8 +2086,8 @@ backup_user_data() {
 restore_user_data() {
     clear; show_banner
     echo -e "${C_BOLD}${C_PURPLE}--- 📥 Restore User Data ---${C_RESET}"
-    read -p "👉 Enter the full path to the user data backup file [/root/novaxtunnel_users.tar.gz]: " backup_path
-    backup_path=${backup_path:-/root/novaxtunnel_users.tar.gz}
+    read -p "👉 Enter the full path to the user data backup file [/root/surfeo_users.tar.gz]: " backup_path
+    backup_path=${backup_path:-/root/surfeo_users.tar.gz}
     if [ ! -f "$backup_path" ]; then
         echo -e "\n${C_RED}❌ ERROR: Backup file not found at '$backup_path'.${C_RESET}"
         return
@@ -2150,7 +2150,7 @@ _enable_banner_in_sshd_config() {
     disable_dynamic_ssh_banner_system
     sed -i.bak -E 's/^( *Banner *).*/#\1/' /etc/ssh/sshd_config
     if ! grep -q -E "^Banner $SSH_BANNER_FILE" /etc/ssh/sshd_config; then
-        echo -e "\n# NOVA XTUNNEL SSH Banner\nBanner $SSH_BANNER_FILE" >> /etc/ssh/sshd_config
+        echo -e "\n# Surfeo SSH Banner\nBanner $SSH_BANNER_FILE" >> /etc/ssh/sshd_config
     fi
     echo -e "${C_GREEN}✅ sshd_config updated.${C_RESET}"
 }
@@ -2339,7 +2339,7 @@ EOF
     echo -e "\n${C_GREEN}📝 Creating systemd service file...${C_RESET}"
     cat > "$UDP_CUSTOM_SERVICE_FILE" <<EOF
 [Unit]
-Description=UDP Custom by NOVA XTUNNEL
+Description=UDP Custom by Surfeo
 After=network.target
 
 [Service]
@@ -3114,7 +3114,7 @@ install_ssl_tunnel() {
     echo -e "   • Loopback SSL decryptor on ${C_WHITE}${HAPROXY_INTERNAL_DECRYPT_PORT}${C_RESET}"
 
     if [ -f "$HAPROXY_CONFIG" ] || [ -f "$NGINX_CONFIG_FILE" ]; then
-        echo -e "\n${C_YELLOW}⚠️ Existing HAProxy/Nginx configs will be replaced with the NOVA XTUNNEL edge layout.${C_RESET}"
+        echo -e "\n${C_YELLOW}⚠️ Existing HAProxy/Nginx configs will be replaced with the Surfeo edge layout.${C_RESET}"
         read -p "👉 Continue with the replacement? (y/n): " confirm_replace
         if [[ "$confirm_replace" != "y" && "$confirm_replace" != "Y" ]]; then
             echo -e "${C_RED}❌ Installation cancelled.${C_RESET}"
@@ -3206,7 +3206,7 @@ _write_pyproxy_script() {
     cat > "$PYPROXY_SCRIPT" <<'PYEOF'
 #!/usr/bin/env python3
 # encoding: utf-8
-# NOVA XTUNNEL asyncio epoll proxy v3 - high-throughput (1MB buffers) CONNECT/WS tunnel
+# Surfeo asyncio epoll proxy v3 - high-throughput (1MB buffers) CONNECT/WS tunnel
 import asyncio
 import socket
 import argparse
@@ -3332,17 +3332,17 @@ async def run_server(bind_host, port, response_bytes, default_host):
         backlog=4096,
         reuse_address=True
     )
-    print("NOVA XTUNNEL asyncio epoll Proxy - listening on {}:{}".format(bind_host, port), flush=True)
+    print("Surfeo asyncio epoll Proxy - listening on {}:{}".format(bind_host, port), flush=True)
     async with server:
         await server.serve_forever()
 
 
 def main():
-    parser = argparse.ArgumentParser(description='NOVA XTUNNEL - Asyncio SOCKS/WS proxy')
+    parser = argparse.ArgumentParser(description='Surfeo - Asyncio SOCKS/WS proxy')
     parser.add_argument('-b', '--bind', default='0.0.0.0')
     parser.add_argument('-p', '--port', type=int, required=True)
     parser.add_argument('--response-code', default='101')
-    parser.add_argument('--response-msg', default='@NOVAXTUNNEL')
+    parser.add_argument('--response-msg', default='Surfeo')
     parser.add_argument('--default-host', default='127.0.0.1:22')
     args = parser.parse_args()
 
@@ -3405,13 +3405,13 @@ install_pyproxy() {
     echo -e "${C_GREEN}📝 Creating systemd services...${C_RESET}"
     cat > "$PYPROXY_SOCKS_SERVICE" <<EOF
 [Unit]
-Description=NOVA XTUNNEL PY SOCKS Proxy
+Description=Surfeo PY SOCKS Proxy
 After=network.target
 
 [Service]
 User=root
 Type=simple
-ExecStart=$proxy_exec -p $socks_port --response-code 200 --response-msg @Labokingfreesurf --default-host 0.0.0.0:22
+ExecStart=$proxy_exec -p $socks_port --response-code 200 --response-msg Panel-de-gestion --default-host 0.0.0.0:22
 Restart=always
 RestartSec=2s
 LimitNOFILE=1048576
@@ -3422,13 +3422,13 @@ EOF
 
     cat > "$PYPROXY_WS_SERVICE" <<EOF
 [Unit]
-Description=NOVA XTUNNEL PY WebSocket Proxy
+Description=Surfeo PY WebSocket Proxy
 After=network.target
 
 [Service]
 User=root
 Type=simple
-ExecStart=$proxy_exec -p $ws_port --response-code 101 --response-msg @Labokingfreesurf --default-host 127.0.0.1:22
+ExecStart=$proxy_exec -p $ws_port --response-code 101 --response-msg Panel-de-gestion --default-host 127.0.0.1:22
 Restart=always
 RestartSec=2s
 
@@ -3740,7 +3740,7 @@ zivpn_cleanup_expired_passwords() {
 _zivpn_install_cleanup_cron() {
     cat > "$ZIVPN_CLEANUP_SCRIPT" << CLEOF
 #!/bin/bash
-# NOVA XTUNNEL - ZiVPN expired password sweeper
+# Surfeo - ZiVPN expired password sweeper
 ZIVPN_CONFIG_FILE="$ZIVPN_CONFIG_FILE"
 ZIVPN_META_FILE="$ZIVPN_META_FILE"
 command -v jq >/dev/null 2>&1 || exit 0
@@ -3957,7 +3957,7 @@ purge_nginx() {
     rm -f "${NGINX_CONFIG_FILE}.bak.novaxtunnel"
     rm -f "$NGINX_PORTS_FILE"
     if [[ "$mode" != "silent" ]]; then
-        echo -e "\n${C_GREEN}✅ Internal Nginx proxy purged. Shared NOVA XTUNNEL certificates were kept.${C_RESET}"
+        echo -e "\n${C_GREEN}✅ Internal Nginx proxy purged. Shared Surfeo certificates were kept.${C_RESET}"
     fi
 }
 
@@ -3967,7 +3967,7 @@ install_nginx_proxy() {
     echo -e "\n${C_CYAN}This keeps HAProxy on ${EDGE_PUBLIC_HTTP_PORT}/${EDGE_PUBLIC_TLS_PORT} and rewrites the internal Nginx proxy on ${NGINX_INTERNAL_HTTP_PORT}/${NGINX_INTERNAL_TLS_PORT}.${C_RESET}"
 
     if [ ! -s "$SSL_CERT_FILE" ] || [ ! -s "$SSL_CERT_CHAIN_FILE" ] || [ ! -s "$SSL_CERT_KEY_FILE" ]; then
-        echo -e "\n${C_YELLOW}⚠️ No shared NOVA XTUNNEL certificate was found.${C_RESET}"
+        echo -e "\n${C_YELLOW}⚠️ No shared Surfeo certificate was found.${C_RESET}"
         echo -e "${C_DIM}Running the full HAProxy edge installer so the certificate and both services stay aligned.${C_RESET}"
         install_ssl_tunnel
         return
@@ -4389,22 +4389,7 @@ show_banner() {
     [[ -t 1 ]] && clear
 
     echo
-    echo -e "${C_TITLE}${C_BOLD}"
-
-    cat << 'EOF'
-███╗   ██╗ ██████╗ ███████╗████████╗██████╗  █████╗
-████╗  ██║██╔═══██╗██╔════╝╚══██╔══╝██╔══██╗██╔══██╗
-██╔██╗ ██║██║   ██║███████╗   ██║   ██████╔╝███████║
-██║╚██╗██║██║   ██║╚════██║   ██║   ██╔══██╗██╔══██║
-██║ ╚████║╚██████╔╝███████║   ██║   ██║  ██║██║  ██║
-╚═╝  ╚═══╝ ╚═════╝ ╚══════╝   ╚═╝   ╚═╝  ╚═╝╚═╝  ╚═╝
-EOF
-
-    echo -e "${C_RESET}"
-
-    echo -e "${C_BOLD}${C_TITLE}       SEN PANEL TUNNEL MANAGER ${C_DIM}v2.0.0${C_RESET}"
-    echo -e "${C_DIM}                by ${C_RESET}${C_BOLD}NOSTRA${C_RESET}"
-    echo -e "${C_CYAN}              📢 t.me/labokingfreesurf${C_RESET}"
+    echo -e "${C_BOLD}${C_TITLE}  Surfeo${C_RESET} ${C_DIM}panel de gestion${C_RESET}"
     echo
 
     local BOX_W=56
@@ -4503,7 +4488,7 @@ uninstall_script() {
     local remove_users_on_uninstall=false
     mapfile -t removable_users < <(get_novaxtunnel_known_users)
     if [[ ${#removable_users[@]} -gt 0 ]]; then
-        echo -e "\n${C_YELLOW}NOVA XTUNNEL SSH users detected on this VPS:${C_RESET} ${removable_users[*]}"
+        echo -e "\n${C_YELLOW}Surfeo SSH users detected on this VPS:${C_RESET} ${removable_users[*]}"
         read -p "👉 Do you also want to permanently delete these SSH users before uninstalling? (y/n): " remove_users_confirm
         if [[ "$remove_users_confirm" == "y" || "$remove_users_confirm" == "Y" ]]; then
             remove_users_on_uninstall=true
@@ -4513,7 +4498,7 @@ uninstall_script() {
     echo -e "\n${C_BLUE}--- 💥 Starting Uninstallation 💥 ---${C_RESET}"
     
     if [[ "$remove_users_on_uninstall" == "true" ]]; then
-        echo -e "\n${C_BLUE}🗑️ Removing NOVA XTUNNEL SSH users before uninstall...${C_RESET}"
+        echo -e "\n${C_BLUE}🗑️ Removing Surfeo SSH users before uninstall...${C_RESET}"
         delete_novaxtunnel_user_accounts "${removable_users[@]}"
     fi
     

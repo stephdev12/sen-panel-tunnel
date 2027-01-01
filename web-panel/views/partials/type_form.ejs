@@ -1,0 +1,45 @@
+<% const v2 = t ? t.v2 : defaultV2; const conf = { defaults, paths, nodes, fixed: t ? { kind: t.kind, node: t.node_id } : null }; const V2 = 'v2ray_vless|v2ray_trojan'; %>
+<%- include('sheet_head', { title: t ? t.name : 'Nouveau type' }) %>
+<div class="sheet-b">
+<% if (!nodes.length) { %><div class="empty"><%- icon('server') %><h2>Ajoutez d'abord un serveur</h2><p>Un type utilise l'adresse d'un serveur.</p><a class="btn main-btn" href="/admin/nodes?nouveau=1">Ajouter un serveur</a></div><% } else { %>
+<form class="form" method="post" action="<%= t ? '/admin/types/' + t.id + '/edit' : '/admin/types' %>" data-guide="type" data-conf="<%= JSON.stringify(conf) %>">
+  <div class="wizard"><div class="steps">
+    <% if (!t) { %>
+    <div class="step"><span class="lab">Choisissez la connexion</span><div class="pick two" role="radiogroup"><% Object.entries(kinds).forEach(([k, x], i) => { %><label><input type="radio" name="kind" value="<%= k %>"<%= i === 0 ? ' checked' : '' %>><span class="tile-ic"><%- icon(x.icon) %></span><span class="grow"><span class="t"><%= x.label %></span><span class="d"><%= x.text %></span></span></label><% }) %></div></div>
+    <% } else { %><input type="hidden" name="kind" value="<%= t.kind %>"><% } %>
+    <div class="step"><span class="lab">Donnez-lui un nom</span><div class="field"><input name="name" required maxlength="60" aria-label="Nom du type" value="<%= t ? t.name : '' %>" placeholder="MTN illimité" autocomplete="off"><p class="hint">C'est le nom que vos revendeurs verront.</p></div>
+      <% if (!t && nodes.length > 1) { %><div class="field"><span class="lab">Sur quels serveurs ?</span><div class="chips"><% nodes.forEach((n, i) => { %><label><input type="checkbox" name="node_ids" value="<%= n.id %>"<%= i === 0 ? ' checked' : '' %>><span><%= n.name %></span></label><% }) %></div><p class="hint">L'adresse de chaque serveur est mise toute seule.</p></div>
+      <% } else if (!t) { %><input type="hidden" name="node_ids" value="<%= nodes[0].id %>"><% } %>
+    </div>
+    <div class="step"><span class="lab">Vérifiez les réglages</span><p class="hint">Tout est déjà rempli. Ne changez que ce qui est particulier à votre opérateur.</p>
+      <div class="form" data-when="kind=<%= V2 %>">
+        <div class="field"><label for="lk">Vous avez déjà un lien qui marche ?</label><input id="lk" data-paste inputmode="url" autocapitalize="none" autocomplete="off" spellcheck="false" placeholder="Collez-le ici : vless://… ou trojan://…"></div>
+        <div class="pair a3"><div class="field"><label for="va">Adresse</label><input id="va" name="v2_address" value="<%= v2.address %>" autocapitalize="none" autocomplete="off" spellcheck="false" required></div><div class="field"><label for="vp">Port</label><input id="vp" name="v2_port" value="<%= v2.port %>" inputmode="numeric" required></div></div>
+        <div class="field"><label for="vh">Host</label><input id="vh" name="v2_host" value="<%= v2.host %>" autocapitalize="none" autocomplete="off" spellcheck="false"></div>
+        <div class="field"><label for="vs">SNI <span class="opt">le site que l'opérateur laisse passer</span></label><input id="vs" name="v2_sni" value="<%= v2.sni %>" autocapitalize="none" autocomplete="off" spellcheck="false"></div>
+        <div class="field"><label for="vc">Chemin</label><input id="vc" name="v2_path" value="<%= v2.path %>" autocapitalize="none" autocomplete="off" spellcheck="false" placeholder="/vless"></div>
+        <input type="hidden" name="v2_tls" value="0"><label class="switch"><span class="grow"><span class="t">Connexion chiffrée (TLS)</span><span class="d">À garder allumé avec le port 443</span></span><input type="checkbox" name="v2_tls" value="1"<%= v2.tls !== '0' ? ' checked' : '' %>><span class="sw" aria-hidden="true"></span></label>
+      </div>
+      <details class="more" data-when="kind=ssh|udp_custom|<%= V2 %>"<%= t && t.kind.startsWith('v2ray') ? '' : ' data-open-ssh' %>><summary><%- icon('list') %>Lignes envoyées au client<%- icon('chevron-down') %></summary><div class="in-more">
+        <div class="lines" data-lines></div>
+        <div style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn on-bg" type="button" data-add-line><%- icon('plus') %>Ajouter une ligne</button><button class="btn on-bg" type="button" data-reset-lines><%- icon('rotate-ccw') %>Par défaut</button></div>
+        <p class="hint">Mots remplacés tout seuls : {user} {pass} {cdn} {ip} {domain} {path} {expiry} {conn} {link}. Une ligne vide n'est pas envoyée.</p>
+        <textarea name="lines" hidden aria-hidden="true" tabindex="-1"><%= t ? t.lines : '' %></textarea>
+      </div></details>
+      <details class="more"><summary><%- icon('settings') %>Options<%- icon('chevron-down') %></summary><div class="in-more">
+        <div class="field"><label for="tn">Note <span class="opt">pour vous</span></label><input id="tn" name="note" maxlength="300" value="<%= t ? t.note || '' : '' %>" autocomplete="off"></div>
+        <% if (t) { %><input type="hidden" name="is_active" value="0"><label class="switch"><span class="grow"><span class="t">Proposé aux revendeurs</span><span class="d">Éteint : plus de nouveau client avec ce type</span></span><input type="checkbox" name="is_active" value="1"<%= t.is_active ? ' checked' : '' %>><span class="sw" aria-hidden="true"></span></label>
+        <% } else { %><label class="switch" data-when="kind=ssh|<%= V2 %>"><span class="grow"><span class="t">Créer aussi pour l'appli Surfeo</span><span class="d">La même connexion, prête pour vos comptes à clé</span></span><input type="checkbox" name="with_profile" value="1"<%= noProfile ? ' checked' : '' %>><span class="sw" aria-hidden="true"></span></label><% } %>
+      </div></details>
+    </div>
+  </div>
+  <aside class="preview"><div><h3>Ce que votre client recevra</h3><p class="hint" data-preview-hint></p></div><div class="kv" data-preview></div></aside></div>
+  <div class="note bad form-err" role="alert"><%- icon('circle-alert') %><span></span></div>
+  <button class="btn main-btn full" type="submit"><%= t ? 'Enregistrer' : 'Créer le type' %></button>
+</form>
+<% if (t) { const others = nodes.filter((n) => n.id !== t.node_id); %>
+  <% if (used) { %><p class="hint"><%= plural(used, 'client') %> l'utilise<%= used > 1 ? 'nt' : '' %>. Après un changement, renvoyez-leur leur fiche.</p><% } %>
+  <% if (others.length) { %><details class="more"><summary><%- icon('copy') %>Copier sur un autre serveur<%- icon('chevron-down') %></summary><div class="in-more"><form class="form" method="post" action="/admin/types/<%= t.id %>/copy"><div class="chips"><% others.forEach((n) => { %><label><input type="checkbox" name="node_ids" value="<%= n.id %>"><span><%= n.name %></span></label><% }) %></div><div class="note bad form-err" role="alert"><%- icon('circle-alert') %><span></span></div><button class="btn full on-bg" type="submit">Copier</button></form></div></details><% } %>
+  <form method="post" action="/admin/types/<%= t.id %>/delete" data-confirm="<%= used ? 'Il est utilisé : il sera seulement retiré de la liste des revendeurs. Les clients actuels gardent leur accès.' : 'Aucun client ne l\'utilise.' %>" data-confirm-title="Supprimer « <%= t.name %> » ?" data-confirm-ok="Supprimer"><button class="btn full danger" type="submit"><%- icon('trash-2') %>Supprimer ce type</button></form>
+<% } %>
+<% } %></div>

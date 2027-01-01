@@ -1,0 +1,3 @@
+<% activity.forEach((a) => { %>
+<div class="row" data-name="<%= a.message %> <%= a.actor_name %>"><span class="grow"><span style="display:block;overflow-wrap:anywhere"><%= a.message %></span><span class="d"><%= a.actor_type === 'system' ? 'Automatique' : a.actor_name %> · <%= ago(a.created_at) %></span></span></div>
+<% }) %>

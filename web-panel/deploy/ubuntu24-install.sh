@@ -2,7 +2,7 @@
 set -Eeuo pipefail
 
 # ==========================================================
-# SEN PANEL TUNNEL INSTALLER
+# Installation de Surfeo
 # Ubuntu 24.04
 # Node.js + systemd + Nginx (Port 2045) + Let's Encrypt / SSL
 # ==========================================================
@@ -52,7 +52,7 @@ source /etc/os-release
 
 echo
 echo -e "${CYAN}==========================================${NC}"
-echo -e "${CYAN}       SEN PANEL TUNNEL INSTALLER         ${NC}"
+echo -e "${CYAN}        Installation de Surfeo         ${NC}"
 echo -e "${CYAN}    Panel Web sur le port ${PANEL_PORT} par défaut ${NC}"
 echo -e "${CYAN}==========================================${NC}"
 
@@ -86,8 +86,8 @@ while true; do
     info "Mot de passe généré automatiquement : $ADMIN_PASS"
     break
   fi
-  if [[ ${#ADMIN_PASS} -lt 6 ]]; then
-    warn "Le mot de passe doit comporter au moins 6 caractères."
+  if [[ ${#ADMIN_PASS} -lt 8 ]]; then
+    warn "Le mot de passe doit comporter au moins 8 caractères."
     continue
   fi
   read_tty -rsp "👉 Confirmez le mot de passe : " ADMIN_PASS_CONFIRM
@@ -115,7 +115,7 @@ info "Chemin WebSocket retenu : $WS_PATH"
 
 # ================= BACKUP =================
 
-BACKUP_DIR="/root/senpanel-backup-$(date +%Y%m%d-%H%M%S)"
+BACKUP_DIR="/root/surfeo-backup-$(date +%Y%m%d-%H%M%S)"
 mkdir -p "$BACKUP_DIR"
 
 for FILE in \
@@ -176,8 +176,8 @@ if [ ! -f .env ]; then
     else
         touch .env
     fi
-    SESSION_SECRET=$(openssl rand -hex 32 2>/dev/null || echo "senpanel-session-secret-$(date +%s)")
-    echo "SESSION_SECRET=${SESSION_SECRET}" >> .env
+    sed -i '/^SESSION_SECRET=/d' .env
+    echo "SESSION_SECRET=$(openssl rand -hex 32)" >> .env
 fi
 
 # Configuration des variables d'environnement
@@ -186,15 +186,15 @@ sed -i '/^PUBLIC_PORT=/d' .env && echo "PUBLIC_PORT=${PANEL_PORT}" >> .env
 sed -i '/^DOMAIN=/d' .env && echo "DOMAIN=${DOMAIN}" >> .env
 sed -i '/^BEHIND_TLS_PROXY=/d' .env && echo "BEHIND_TLS_PROXY=true" >> .env
 sed -i '/^TLS_MODE=/d' .env && echo "TLS_MODE=nginx" >> .env
-sed -i '/^DEFAULT_ADMIN_USER=/d' .env && echo "DEFAULT_ADMIN_USER=${ADMIN_USER}" >> .env
-sed -i '/^DEFAULT_ADMIN_PASS=/d' .env && echo "DEFAULT_ADMIN_PASS=${ADMIN_PASS}" >> .env
+sed -i '/^DEFAULT_ADMIN_USER=/d; /^DEFAULT_ADMIN_PASS=/d' .env   # le compte est créé plus bas, son mot de passe n'est écrit nulle part
+chmod 600 .env
 sed -i '/^WS_PATH=/d' .env && echo "WS_PATH=${WS_PATH}" >> .env
 
 info "Installation des dépendances npm..."
 npm install --omit=dev --silent 2>/dev/null || npm install --omit=dev
 
 info "Configuration du compte administrateur ($ADMIN_USER)..."
-node "$APP_DIR/deploy/admin-tool.js" upsert "$ADMIN_USER" "$ADMIN_PASS"
+NEW_PASSWORD="$ADMIN_PASS" node "$APP_DIR/deploy/admin-tool.js" upsert "$ADMIN_USER"
 
 # Mise à jour des profils de connexion existants avec le chemin WebSocket
 if [[ -f "$APP_DIR/db/panel.sqlite3" ]]; then
@@ -222,7 +222,7 @@ info "Configuration du service systemd ($SERVICE_NAME)..."
 
 cat > "/etc/systemd/system/${SERVICE_NAME}.service" <<EOF
 [Unit]
-Description=SEN Panel Tunnel Web Panel
+Description=Surfeo, panel de gestion
 After=network.target
 
 [Service]
@@ -244,12 +244,9 @@ systemctl daemon-reload
 systemctl enable "$SERVICE_NAME"
 systemctl restart "$SERVICE_NAME"
 
-# Installer la commande CLI novaxpanel
-if [[ -f "$APP_DIR/deploy/novaxpanel-cli.sh" ]]; then
-    info "Installation de la commande CLI 'novaxpanel'..."
-    sed -e "s|__PROJECT_DIR__|$APP_DIR|g" "$APP_DIR/deploy/novaxpanel-cli.sh" > /usr/local/bin/novaxpanel
-    chmod +x /usr/local/bin/novaxpanel
-fi
+# Commande « surfeo »
+printf '#!/bin/bash\nexec bash "%s/deploy/surfeo-cli.sh" "$@"\n' "$APP_DIR" > /usr/local/bin/surfeo
+chmod 755 /usr/local/bin/surfeo
 
 sleep 2
 
@@ -296,7 +293,7 @@ fi
 # Fallback sur certificat SSL auto-signé fort si pas de Let's Encrypt
 if [[ -z "$SSL_CERT" || ! -f "$SSL_CERT" ]]; then
     info "Génération d'un certificat SSL auto-signé dédié pour le port ${PANEL_PORT}..."
-    SSL_DIR="/etc/ssl/senpanel"
+    SSL_DIR="/etc/ssl/surfeo"
     mkdir -p "$SSL_DIR"
     chmod 755 "$SSL_DIR"
     SSL_CERT="$SSL_DIR/cert.pem"
@@ -305,8 +302,8 @@ if [[ -z "$SSL_CERT" || ! -f "$SSL_CERT" ]]; then
     openssl req -x509 -nodes -days 3650 -newkey rsa:2048 \
         -keyout "$SSL_KEY" \
         -out "$SSL_CERT" \
-        -subj "/C=FR/ST=Global/L=Cloud/O=SenPanel/CN=${DOMAIN}" 2>/dev/null
-    chmod 644 "$SSL_KEY"
+        -subj "/C=FR/ST=Global/L=Cloud/O=Surfeo/CN=${DOMAIN}" 2>/dev/null
+    chmod 600 "$SSL_KEY"
     chmod 644 "$SSL_CERT"
 fi
 
@@ -471,5 +468,5 @@ echo -e " Votre navigateur affichera un avertissement : ${YELLOW}'Votre connexio
 echo -e " 👉 Cliquez sur ${BOLD}'Paramètres avancés'${NC} puis sur ${BOLD}'Continuer vers le site'${NC}."
 echo
 fi
-echo -e " Pour gérer le panel en console à tout moment : tapez ${CYAN}novaxpanel${NC}"
+echo -e " Pour gérer le panel en console à tout moment : tapez ${CYAN}surfeo${NC}"
 echo -e "${GREEN}==========================================${NC}"

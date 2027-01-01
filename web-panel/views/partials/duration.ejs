@@ -1,0 +1,7 @@
+<%# Durée d'un nouveau compte : des raccourcis, ou une date précise. Champs duration_days et `dateName`. %>
+<div class="field"><span class="lab">Valable pendant</span>
+  <div class="chips" role="radiogroup">
+    <% [[1, '1 jour'], [7, '7 jours'], [30, '30 jours'], [90, '90 jours'], [0, 'Autre date']].forEach(([v, t]) => { %><label><input type="radio" name="duration_days" value="<%= v %>"<%= v === 30 ? ' checked' : '' %>><span><%= t %></span></label><% }) %>
+  </div>
+  <div data-when="duration_days=0" hidden><input class="in" type="datetime-local" name="<%= dateName %>" aria-label="Date de fin" disabled><p class="hint" style="margin-top:7px">Laissez vide pour un compte sans fin.</p></div>
+</div>

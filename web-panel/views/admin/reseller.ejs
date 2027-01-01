@@ -1,0 +1,38 @@
+<% const on = r.status === 'active'; const u = '/admin/resellers/' + r.id; const maxS = r.max_surfeo_users == null ? 5 : r.max_surfeo_users;
+   const why = { quota: 'Son enveloppe est épuisée. Augmentez-la ou remettez le compteur à zéro : il repart tout seul.', expired: 'Sa date de fin est dépassée. Changez-la dans ses réglages : il repart tout seul.', parent: 'Son sous-admin est en pause. Il repartira avec lui.' }[r.lock_reason]; %>
+<%- include('../partials/top', { title: r.username, autoload }) %>
+<a class="back" href="/admin/resellers"><%- icon('arrow-left') %>Revendeurs</a>
+<div class="head"><div><h1><%= r.username %></h1><p style="display:flex;gap:8px;flex-wrap:wrap;align-items:center"><%- pill(on ? 'active' : 'locked') %><span class="tag"><%= r.is_subadmin ? 'Sous-admin' : 'Revendeur' %></span><span class="tag"><%= server.node ? server.node.name : 'Sans serveur' %></span><% if (parent) { %><a class="tag" href="/admin/resellers/<%= parent.id %>">Chez <%= parent.username %></a><% } %></p></div>
+  <div class="acts"><form method="post" action="<%= u %>/impersonate"><button class="btn on-bg" type="submit"><%- icon('eye') %>Voir son espace</button></form><a class="btn on-bg" href="<%= u %>/edit" data-load><%- icon('settings') %>Réglages</a></div></div>
+
+<% if (!on && why) { %><div class="note warn" style="margin-bottom:12px"><%- icon('pause') %><span><%= why %></span></div><% } %>
+<% if (!server.node) { %><div class="note warn" style="margin-bottom:12px"><%- icon('server') %><span>Attribuez-lui un serveur dans ses réglages pour qu'il puisse créer des clients.</span></div><% } %>
+<% if (r.notes) { %><div class="note" style="margin-bottom:12px"><%- icon('info') %><span><%= r.notes %></span></div><% } %>
+
+<div class="grid g3">
+  <div class="card stack"><h2>Données</h2><% const d = sizeParts(st.envelopeConsumedGb); %><div class="big"><%= d.n %><span class="u"><%= d.u %> <%= r.data_quota_gb > 0 ? 'sur ' + size(r.data_quota_gb) : 'consommés' %></span></div><%- meter(st.envelopeConsumedGb, r.data_quota_gb) %><p class="small mute"><%= r.data_quota_gb > 0 ? `Il lui reste ${size(st.remainingRealGb)}.` : 'Sans limite.' %><%= r.is_subadmin ? ' Comprend ses revendeurs.' : '' %></p></div>
+  <div class="card stack"><h2>Surfeo</h2><% if (maxS > 0) { const e = sizeParts(st.surfeoEnvelopeConsumedGb); %><div class="big"><%= e.n %><span class="u"><%= e.u %> <%= r.surfeo_quota_gb > 0 ? 'sur ' + size(r.surfeo_quota_gb) : 'consommés' %></span></div><%- meter(st.surfeoEnvelopeConsumedGb, r.surfeo_quota_gb) %><p class="small mute"><%= st.surfeoAccountCount %> compte<%= st.surfeoAccountCount > 1 ? 's' : '' %> sur <%= maxS %>.</p><% } else { %><p class="mute">Non inclus dans son offre.</p><% } %></div>
+  <div class="card stack"><h2>En bref</h2><dl class="facts2"><div><dt>Places</dt><dd><%= st.allocatedConnections %> sur <%= r.max_users %></dd></div><div><dt>En ligne</dt><dd><%= st.onlineClientCount + st.surfeoOnlineCount %></dd></div><div><dt>Fin</dt><dd><%= r.expiry_date ? left(r.expiry_date) : 'Sans fin' %></dd></div><div><dt>Créé le</dt><dd><%= String(r.created_at || '').slice(0, 10).split('-').reverse().join('/') %></dd></div></dl></div>
+</div>
+
+<section class="section"><div class="sec-h"><h2>Ses clients</h2><a class="btn main-btn" href="<%= u %>/clients/new" data-load><%- icon('plus') %>Nouveau client</a></div>
+<% if (clients.length) { %><%- include('../partials/client_tools', { clients }) %><%- include('../partials/client_rows', { clients, base: '/admin/clients' }) %>
+<% } else { %><div class="card empty"><%- icon('users') %><h2>Aucun client</h2><p>Il peut les créer depuis son espace, ou vous le faites ici.</p></div><% } %></section>
+
+<% if (surfeo.length) { %><section class="section"><div class="sec-h"><h2>Ses comptes Surfeo</h2></div><%- include('../partials/surfeo_tools', { accounts: surfeo }) %><%- include('../partials/surfeo_rows', { accounts: surfeo, base: '/admin/app-accounts' }) %></section><% } %>
+
+<% if (children.length) { %><section class="section"><div class="sec-h"><h2>Ses revendeurs</h2></div><div class="list"><div class="rows"><% children.forEach((c) => { %><a class="row" href="/admin/resellers/<%= c.id %>"><span class="tile-ic"><%- initials(c.username) %></span><span class="grow"><span class="t"><%= c.username %></span><span class="d"><%= plural(c.max_users, 'place') %>, <%= c.data_quota_gb > 0 ? size(c.data_quota_gb) : 'données illimitées' %></span></span><%- pill(c.status === 'active' ? 'active' : 'locked') %></a><% }) %></div></div></section><% } %>
+
+<div class="grid g2 section" style="align-items:start">
+  <% if (activity.length) { %><div class="card"><div class="card-h"><h2>Dernières actions</h2></div><div class="rows"><%- include('../partials/activity_rows', { activity }) %></div></div><% } %>
+  <div class="card stack"><h2>Gérer</h2>
+    <% if (on || r.status === 'locked_manual') { %><form method="post" action="<%= u %>/toggle-lock"<% if (on) { %> data-confirm="Son espace et tous ses clients classiques seront coupés." data-confirm-title="Mettre <%= r.username %> en pause ?" data-confirm-ok="Mettre en pause" data-confirm-soft<% } %>><button class="btn full" type="submit"><%- icon(on ? 'pause' : 'play') %><%= on ? 'Mettre en pause' : 'Réactiver' %></button></form><% } %>
+    <form method="post" action="<%= u %>/reset-quota" data-confirm="Son enveloppe repart pleine. Ses clients gardent leur propre compteur." data-confirm-title="Remettre ses données à zéro ?" data-confirm-ok="Remettre à zéro" data-confirm-soft><button class="btn full" type="submit"><%- icon('rotate-ccw') %>Remettre ses données à zéro</button></form>
+    <% if (maxS > 0) { %><form method="post" action="<%= u %>/reset-surfeo-quota" data-confirm="Son enveloppe Surfeo repart pleine. Ses comptes gardent leur propre compteur." data-confirm-title="Remettre ses données Surfeo à zéro ?" data-confirm-ok="Remettre à zéro" data-confirm-soft><button class="btn full" type="submit"><%- icon('rotate-ccw') %>Remettre ses données Surfeo à zéro</button></form><% } %>
+    <form method="post" action="<%= u %>/delete" data-confirm="Tous ses clients et ses comptes Surfeo seront supprimés aussi. C'est définitif." data-confirm-title="Supprimer <%= r.username %> ?" data-confirm-ok="Supprimer"><button class="btn full danger" type="submit"><%- icon('trash-2') %>Supprimer ce revendeur</button></form>
+  </div>
+  <% if (relays.relays.length) { %><div class="card"><div class="card-h"><h2>Ses hosts V2Ray</h2></div><div class="rows"><% relays.relays.forEach((h) => { %><div class="row"><span class="grow"><span class="t cut"><%= h.host %></span><span class="d"><%= h.used %> appareils sur <%= h.capacity %></span></span></div><% }) %></div></div><% } %>
+  <% if (deleted.length) { %><details class="more" style="background:var(--card);border-radius:var(--r)"><summary><%- icon('trash-2') %>Clients supprimés<%- icon('chevron-down') %></summary><div class="in-more"><div class="rows"><% deleted.forEach((c) => { %><div class="row"><span class="grow"><span class="t"><%= c.identifier %></span><span class="d">Supprimé <%= ago(c.deleted_at) %></span></span></div><% }) %></div></div></details><% } %>
+</div>
+<%- include('../partials/key_dialog') %>
+<%- include('../partials/bottom') %>

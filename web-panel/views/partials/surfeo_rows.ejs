@@ -1,0 +1,12 @@
+<div class="list"><div class="rows" data-list="surfeo">
+<% accounts.forEach((a) => { const s = surfeoState(a); const nm = a.client_name || a.username; const soon = s === 'active' && daysLeft(a.expiry_date) != null && daysLeft(a.expiry_date) <= 3; %>
+  <a class="row acc" href="<%= base %>/<%= a.id %>" data-load data-name="<%= nm %> <%= a.username %> <%= a.client_whatsapp || '' %> <%= a.reseller_name || '' %>" data-state="<%= s === 'active' ? 'ok' : (s === 'pending' ? 'attente' : 'fin') %><%= soon ? ' bientot' : '' %>">
+    <span class="who"><span class="tile-ic blue"><%- initials(nm) %></span><span><span class="t cut"><%= nm %></span><span class="d cut"><span class="dot-on <%= a.online > 0 ? 'on' : '' %>" data-live="ao<%= a.id %>" data-live-on="ao<%= a.id %>"><%= a.online %>/<%= a.max_devices %> en ligne</span><%= locals.showReseller ? (a.reseller_name || 'Admin') : (a.profile_name || 'Sans connexion') %></span></span></span>
+    <span class="st"><%- pill(s) %></span>
+    <span class="use"><%- meter(a.usageGb, a.quota_gb, { live: 'a' + a.id }) %>
+      <span class="facts"><span data-live="a<%= a.id %>"><%= usageText(a.usageGb, a.quota_gb) %></span><span><%= ['active', 'pending'].includes(s) ? left(a.expiry_date) : (a.expiry_date ? date(a.expiry_date).split(' ')[0] : 'Sans fin') %></span></span>
+    </span>
+  </a>
+<% }) %>
+</div></div>
+<div class="empty" data-none="surfeo" hidden><h2>Aucun compte ici</h2><p>Changez de filtre ou cherchez un autre nom.</p></div>

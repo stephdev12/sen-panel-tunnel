@@ -53,6 +53,11 @@ function dailyFromDb(ownerKind, ownerId, dateStr) {
   return row ? row.bytes : 0;
 }
 
+/** "2026-05-01" (heure du serveur) */
+function dayOf(d = new Date()) {
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+}
+
 /** Last N days as [{ date, bytes }], most-recent last. */
 function last14(ownerKind, row) {
   const days = [];
@@ -62,10 +67,11 @@ function last14(ownerKind, row) {
   for (let i = 13; i >= 0; i--) {
     const d = new Date(now);
     d.setDate(d.getDate() - i);
-    const dateStr = d.toISOString().slice(0, 10);
+    // date locale du serveur, comme usage_daily (en UTC, la consommation du soir tombait le mauvais jour)
+    const dateStr = dayOf(d);
     days.push({ date: dateStr, bytes: onNode ? dailyFromDb(ownerKind, row.id, dateStr) : localDay(username, dateStr) });
   }
   return days;
 }
 
-module.exports = { clientBytes, appBytes, last14, isLocal, localNodeId };
+module.exports = { dayOf, clientBytes, appBytes, last14, isLocal, localNodeId };

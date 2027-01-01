@@ -1,0 +1,3 @@
+<div class="card"><div class="card-h"><span class="tile-ic blue"><%- icon('inbox') %></span><h2><%= requests.length > 1 ? requests.length + ' clients attendent un forfait' : '1 client attend un forfait' %></h2></div><div class="rows">
+<% requests.forEach((q) => { %><a class="row" href="/reseller/requests/<%= q.id %>" data-load><span class="tile-ic"><%- initials(q.client_name) %></span><span class="grow"><span class="t cut"><%= q.client_name %></span><span class="d"><%= q.current ? 'Veut renouveler' : 'Nouveau client' %>, <%= ago(q.created_at) %></span></span><span class="btn"><%= q.current ? 'Renouveler' : 'Livrer' %></span></a><% }) %>
+</div></div>

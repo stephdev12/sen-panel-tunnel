@@ -9,13 +9,13 @@ fi
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
-echo "Installing SEN PANEL TUNNEL Manager..."
+echo "Installing Surfeo Manager..."
 
 # Install menu (copied from this repo, no external download needed)
 cp "$SCRIPT_DIR/menu.sh" /usr/local/bin/menu
 chmod +x /usr/local/bin/menu
 
-echo "Applying SEN PANEL TUNNEL SSH configuration..."
+echo "Applying Surfeo SSH configuration..."
 
 SSHD_CONFIG="/etc/ssh/sshd_config"
 BACKUP="/etc/ssh/sshd_config.backup.$(date +%F-%H%M%S)"
@@ -23,7 +23,7 @@ BACKUP="/etc/ssh/sshd_config.backup.$(date +%F-%H%M%S)"
 # Backup current SSH config
 cp "$SSHD_CONFIG" "$BACKUP"
 
-# Install NOVA X Tunnel SSH config (copied from this repo)
+# Install Surfeo SSH config (copied from this repo)
 cp "$SCRIPT_DIR/ssh" "$SSHD_CONFIG"
 chmod 600 "$SSHD_CONFIG"
 
@@ -67,9 +67,9 @@ else
     echo "SSH config applied but service was not restarted automatically."
 fi
 
-# Run NOVA X Tunnel setup
+# Run Surfeo setup
 bash /usr/local/bin/menu --install-setup
-bash /opt/nova-x-tunnel/terminal-panel/nostra.sh
+bash /opt/nova-x-tunnel/terminal-panel/banner.sh
 
 echo "Installation complete!"
 echo "Type 'menu' to start."

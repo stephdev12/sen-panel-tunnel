@@ -1,44 +1,9 @@
-<%- include('partials/head', { title: 'SEN PANEL TUNNEL — ' + t('nav.activity') }) %>
-<div class="shell">
-  <%- include('partials/sidebar', { pageTitle: t('nav.activity') }) %>
-  <main class="main">
-    <div class="page-header">
-      <div>
-        <h1><%= t('nav.activity') %></h1>
-        <p class="page-sub muted">Historique des actions et des événements automatiques.</p>
-      </div>
-      <a href="<%= backUrl %>" class="btn subtle"><i data-lucide="arrow-left"></i> <%= t('common.back') %></a>
-    </div>
-
-    <div class="toolbar">
-      <label class="search" style="margin:0;">
-        <i data-lucide="search"></i>
-        <input type="text" placeholder="Filtrer l'historique…" data-search-for="activity-list" aria-label="Rechercher">
-      </label>
-    </div>
-    <div class="chips" data-filter-for="activity-list" style="margin-bottom:12px;">
-      <button type="button" class="chip active" data-filter="all">Tout</button>
-      <button type="button" class="chip" data-filter="admin">Admin</button>
-      <button type="button" class="chip" data-filter="reseller">Revendeurs</button>
-      <button type="button" class="chip" data-filter="system">Système</button>
-    </div>
-
-    <div class="panel">
-      <% if (activity.length === 0) { %>
-        <div class="list-empty" style="border:none;"><i data-lucide="history"></i><div><%= t('activity.empty') %></div></div>
-      <% } else { %>
-      <div class="timeline" id="activity-list" data-list>
-        <% activity.forEach(a => { %>
-          <div class="tl-item" data-search="<%= a.actor_name %> <%= a.message %>" data-tags="<%= a.actor_type %>">
-            <span class="tl-dot <%= a.actor_type %>"></span>
-            <div><div class="tl-msg"><%= a.message %></div><div class="tl-meta"><b><%= a.actor_name %></b> · <%= a.actor_type %> · <%= a.created_at %></div></div>
-          </div>
-        <% }) %>
-        <div class="list-empty no-match" data-empty-for="activity-list" style="border:none;">Aucun résultat.</div>
-      </div>
-      <% } %>
-    </div>
-  </main>
-</div>
-</body>
-</html>
+<%- include('partials/top', { title: 'Activité' }) %>
+<a class="back" href="<%= backTo %>"><%- icon('arrow-left') %>Retour</a>
+<div class="head"><div><h1>Activité</h1><p>Les 300 dernières actions.</p></div></div>
+<% if (activity.length) { %>
+<div class="tools"><label class="find"><%- icon('search') %><span class="sr">Chercher</span><input type="search" data-find="log" placeholder="Chercher un nom, une action" autocapitalize="none" enterkeyhint="search"></label></div>
+<div class="list"><div class="rows" data-list="log"><%- include('partials/activity_rows', { activity }) %></div></div>
+<div class="empty" data-none="log" hidden><h2>Rien trouvé</h2><p>Essayez un autre mot.</p></div>
+<% } else { %><div class="card empty"><%- icon('activity') %><h2>Rien pour l'instant</h2><p>Les actions faites dans le panel apparaîtront ici.</p></div><% } %>
+<%- include('partials/bottom') %>

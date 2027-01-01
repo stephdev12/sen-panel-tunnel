@@ -1,0 +1,41 @@
+<% const t = totals; const all = sizeParts(t.consumedGb + t.surfeoGb); const maxNode = Math.max(...perNode.map((n) => n.gb), 0.001); const maxTop = Math.max(...top.map((n) => n.gb), 0.001); const off = nodeList.filter((n) => n.status !== 'disabled' && !n.isOnline); const down = off.filter((n) => n.last_seen).length; %>
+<%- include('../partials/top', { title: 'Accueil', live: '/admin/live' }) %>
+<div class="head"><div><h1>Bonjour <%= username %></h1><p><%= alerts.length ? `${plural(alerts.length, 'point')} à regarder.` : 'Tout fonctionne.' %></p></div>
+  <div class="acts"><a class="btn main-btn" href="/admin/resellers/new" data-load><%- icon('plus') %>Nouveau revendeur</a></div></div>
+
+<% if (!nodeList.length || !resellers.length) { %>
+<div class="card" style="margin-bottom:12px"><div class="card-h"><h2>Pour commencer</h2></div><div class="rows">
+  <% [[nodeList.some((n) => n.isOnline), '/admin/nodes', 'Connecter un serveur', 'Une commande à copier sur votre serveur'], [locals.hasTypes, '/admin/types', 'Préparer une connexion', 'Ce que vos clients mettront dans leur appli'], [resellers.length > 0, '/admin/resellers', 'Ajouter un revendeur', 'Il crée ensuite ses clients lui-même']].forEach(([ok, href, a, b]) => { %>
+  <a class="row" href="<%= href %>"><span class="tile-ic <%= ok ? 'ok' : '' %>"><%- icon(ok ? 'check' : 'move-right') %></span><span class="grow"><span class="t"><%= a %></span><span class="d"><%= b %></span></span><%- icon('chevron-right') %></a>
+  <% }) %>
+</div></div>
+<% } %>
+
+<div class="grid g4">
+  <div class="stat ink"><span class="k">En ligne maintenant</span><span class="go"><%- icon('wifi') %></span><span><span class="big" data-live="online"><%= nb(t.online, 0) %></span></span><span class="s">appareils connectés</span></div>
+  <a class="stat" href="/admin/resellers"><span class="k">Clients actifs</span><span class="go"><%- icon('arrow-up-right') %></span><span class="big" data-live="clients"><%= nb(t.clients, 0) %></span><span class="s"><%= t.clientsLocked ? `${t.clientsLocked} arrêté${t.clientsLocked > 1 ? 's' : ''}` : `chez ${plural(t.resellers, 'revendeur')}` %></span></a>
+  <a class="stat" href="/admin/app-accounts"><span class="k">Comptes Surfeo</span><span class="go"><%- icon('arrow-up-right') %></span><span class="big" data-live="surfeo"><%= nb(t.surfeo, 0) %></span><span class="s"><%= t.surfeoOnline %> en ligne</span></a>
+  <a class="stat" href="/admin/nodes"><span class="k">Serveurs</span><span class="go"><%- icon('arrow-up-right') %></span><span class="big"><%= nodeList.length %></span><span class="s"><%= down ? `${down} ne répond${down > 1 ? 'ent' : ''} plus` : (off.length ? `${off.length} à connecter` : 'Tous connectés') %></span></a>
+</div>
+
+<div class="grid wide-l" style="margin-top:12px">
+  <div class="card"><div class="card-h"><h2>Données consommées</h2></div>
+    <div class="big" style="margin-bottom:18px"><span data-live="total"><%= all.n %></span><span class="u"><%= all.u %> au total</span></div>
+    <%- include('../partials/chart14', { history }) %></div>
+  <div class="card"><div class="card-h"><h2>À regarder</h2></div>
+    <% if (alerts.length) { %><div class="rows"><% alerts.slice(0, 5).forEach((a) => { %>
+      <a class="row" href="<%= a.href %>"><span class="tile-ic <%= a.level %>"><%- icon(a.icon) %></span><span class="grow"><span class="t"><%= a.text %></span><span class="d"><%= a.detail %></span></span><%- icon('chevron-right') %></a>
+    <% }) %></div><% if (alerts.length > 5) { %><p class="hint" style="margin-top:12px">Et <%= plural(alerts.length - 5, 'autre') %> dans Revendeurs et Serveurs.</p><% } %>
+    <% } else { %><div class="empty" style="padding:26px 12px"><span class="tile-ic ok"><%- icon('check') %></span><p>Rien à signaler.</p></div><% } %></div>
+</div>
+
+<div class="grid g2" style="margin-top:12px">
+  <% if (top.length) { %><div class="card"><div class="card-h"><h2>Les plus gros revendeurs</h2></div><div class="hbars">
+    <% top.forEach((n) => { %><a class="hbar" href="/admin/resellers/<%= n.id %>"><span class="cut"><%= n.name %></span><span class="v"><%= size(n.gb) %></span><span class="meter slim" style="--v:<%= Math.round(n.gb / maxTop * 100) %>%"><i></i></span></a><% }) %>
+  </div></div><% } %>
+  <% if (perNode.length > 1) { %><div class="card"><div class="card-h"><h2>Par serveur</h2></div><div class="hbars">
+    <% perNode.forEach((n) => { %><div class="hbar"><span class="cut"><%= n.name %></span><span class="v"><%= size(n.gb) %></span><span class="meter slim" style="--v:<%= Math.round(n.gb / maxNode * 100) %>%"><i></i></span></div><% }) %>
+  </div></div><% } %>
+  <% if (activity.length) { %><div class="card"><div class="card-h"><h2>Dernières actions</h2><a class="round" href="/admin/activity" aria-label="Toute l'activité"><%- icon('arrow-up-right') %></a></div><div class="rows"><%- include('../partials/activity_rows', { activity }) %></div></div><% } %>
+</div>
+<%- include('../partials/bottom') %>

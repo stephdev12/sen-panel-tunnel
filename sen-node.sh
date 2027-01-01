@@ -13,7 +13,7 @@
 # puis : proxy natif senproxy + BBR (sen-turbo), V2Ray (Xray : /vless et /trojan),
 # limiteur, et sen-agent qui synchronise les comptes avec le maître toutes les 30 s.
 #
-# Serveur qui a DÉJÀ son propre panel SEN : ajoute --convert. Ses données (revendeurs
+# Serveur qui a DÉJÀ son propre panel Surfeo : ajoute --convert. Ses données (revendeurs
 # avec identifiants et mots de passe, clients, mots de passe SSH, consommation) sont
 # envoyées au maître, son panel local est arrêté, ses protocoles restent en place.
 # Ensuite il suffit de faire pointer une distribution CloudFront (origine HTTP, port 80)
@@ -76,7 +76,7 @@ PORT="$port"
 EOF
     cat > /etc/systemd/system/sen-relay.service <<'EOF'
 [Unit]
-Description=SEN PANEL relay (ancien panel -> panel maître)
+Description=Surfeo relay (ancien panel -> panel maître)
 After=network-online.target
 
 [Service]
@@ -112,7 +112,7 @@ if (( RELAY_ONLY )); then
 fi
 [[ -n "$MASTER" && -n "$TOKEN" ]] || { err "Usage : sen-node.sh --master URL --token JETON [--ws-path /sen]"; exit 1; }
 if [[ -f "$INSTALL_DIR/web-panel/.env" ]] && (( ! CONVERT )); then
-    err "Ce serveur a déjà son propre panel SEN. Pour le rattacher au maître en reprenant"
+    err "Ce serveur a déjà son propre panel Surfeo. Pour le rattacher au maître en reprenant"
     err "ses revendeurs et clients, relance la commande avec --convert."
     exit 1
 fi
@@ -129,7 +129,7 @@ else
     ok "Paquets installés"
 fi
 
-info "2/9 Code SEN PANEL"
+info "2/9 Code Surfeo"
 if [[ -d "$INSTALL_DIR/.git" ]]; then git -C "$INSTALL_DIR" pull -q; else git clone -q "$REPO_URL" "$INSTALL_DIR"; fi
 cd "$INSTALL_DIR" || exit 1
 ok "Dépôt dans $INSTALL_DIR"
@@ -146,7 +146,7 @@ ok "Maître joignable, jeton accepté"
 
 # Re-send the old panel's data only (e.g. Surfeo accounts after a first conversion)
 send_import() {
-    local PANEL_DIR="$INSTALL_DIR/web-panel" EXPORT="/root/sen-panel-export-$(date +%Y%m%d-%H%M%S).json"
+    local PANEL_DIR="$INSTALL_DIR/web-panel" EXPORT="/root/surfeo-export-$(date +%Y%m%d-%H%M%S).json"
     if ! (cd "$PANEL_DIR" && node deploy/export-for-master.js > "$EXPORT"); then
         err "Export de l'ancien panel impossible."; return 1
     fi
@@ -169,7 +169,7 @@ EOF
     chmod 600 /etc/novaxtunnel/agent.conf
     cat > /etc/systemd/system/sen-agent.service <<'EOF'
 [Unit]
-Description=SEN PANEL agent (synchronisation avec le panel maître)
+Description=Surfeo agent (synchronisation avec le panel maître)
 After=network-online.target
 StartLimitIntervalSec=0
 
@@ -182,6 +182,7 @@ RestartSec=10
 WantedBy=multi-user.target
 EOF
     systemctl daemon-reload
+    systemctl stop sen-agent 2>/dev/null   # jamais deux agents à la fois : ils partagent leurs compteurs
     if /usr/bin/python3 /usr/local/bin/sen-agent --once; then ok "Échange avec le maître réussi"; else warn "Premier échange en échec (journalctl -u sen-agent -n 20)"; fi
     systemctl enable --now sen-agent >/dev/null 2>&1
     systemctl restart sen-agent
@@ -214,7 +215,7 @@ fi
 info "5/9 SSH (connexion par mot de passe, redirection de ports)"
 mkdir -p /etc/ssh/sshd_config.d
 cat > /etc/ssh/sshd_config.d/00-sen-node.conf <<'EOF'
-# SEN PANEL node: tunnel accounts log in with a password and forward ports
+# Surfeo node: tunnel accounts log in with a password and forward ports
 PasswordAuthentication yes
 KbdInteractiveAuthentication yes
 UsePAM yes
@@ -313,10 +314,10 @@ fi
 info "9/9 Agent de synchronisation avec le maître"
 setup_agent
 
-# Every night the agent is refreshed from the repository.
-cat > /etc/cron.d/sen-node-update <<EOF
-17 4 * * * root cd $INSTALL_DIR && git pull -q && install -m 755 agent/sen-agent.py /usr/local/bin/sen-agent && systemctl restart sen-agent && cp terminal-panel/menu.sh /usr/local/bin/menu && /usr/local/bin/menu --exec sync_runtime_components_if_needed >/dev/null 2>&1
-EOF
+# Chaque nuit, le serveur prend la dernière version (rien ne bouge s'il n'y a pas de nouveauté)
+echo "17 4 * * * root bash $INSTALL_DIR/surfeo-update.sh --nightly >/dev/null 2>&1" > /etc/cron.d/sen-node-update
+printf '#!/bin/bash\nexec bash "%s/web-panel/deploy/surfeo-cli.sh" "$@"\n' "$INSTALL_DIR" > /usr/local/bin/surfeo
+chmod 755 /usr/local/bin/surfeo
 
 echo
 echo "=================================================="

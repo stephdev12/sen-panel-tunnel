@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # =============================================================================
-# sen-turbo.sh - Accélération du trafic SEN PANEL TUNNEL (sans couper les clients)
+# sen-turbo.sh - Accélération du trafic Surfeo (sans couper les clients)
 #
 # Phase 1 (immédiate, AUCUNE déconnexion) :
 #   1. senproxy  : proxy natif Go multi-cœur + zero-copy (splice) sur 127.0.0.1:2444
@@ -45,11 +45,11 @@ mkdir -p "$STATE_DIR"
 
 backup() { mkdir -p "$BACKUP_DIR"; [[ -f "$1" ]] && cp -a "$1" "$BACKUP_DIR/$(basename "$1")"; }
 
-# Message de réponse utilisé actuellement (ex: @Labokingfreesurf), pour rester identique.
+# Message de réponse utilisé actuellement (ex: Panel-de-gestion), pour rester identique.
 current_resp_msg() {
     local m
     m=$(systemctl cat pyproxy-ws 2>/dev/null | sed -n 's/.*--response-msg[ =]\([^ ]*\).*/\1/p' | head -1)
-    echo "${m:-@SENPANEL}"
+    echo "${m:-Surfeo}"
 }
 
 install_binary() {
@@ -86,7 +86,7 @@ phase1() {
     local old_unit=""; [[ -f "$SVC_WS" ]] && old_unit=$(cat "$SVC_WS")
     cat > "$SVC_WS" <<EOF
 [Unit]
-Description=SEN PANEL senproxy (WebSocket/payload, natif multi-coeur)
+Description=Surfeo senproxy (WebSocket/payload, natif multi-coeur)
 After=network.target
 
 [Service]
@@ -206,7 +206,7 @@ torrent_apply_chain() {
 
 kernel_tuning() {
     cat > /etc/sysctl.d/97-sen-turbo.conf <<'EOF'
-# SEN PANEL turbo - conntrack adapté à des centaines de tunnels SSH
+# Surfeo turbo - conntrack adapté à des centaines de tunnels SSH
 net.netfilter.nf_conntrack_acct=1
 net.netfilter.nf_conntrack_tcp_timeout_established=7200
 net.netfilter.nf_conntrack_tcp_timeout_time_wait=30
@@ -246,7 +246,7 @@ EOF
     chmod 755 /usr/local/bin/sen-netboost
     cat > /etc/systemd/system/sen-netboost.service <<'EOF'
 [Unit]
-Description=SEN PANEL network boost (RPS/RFS, conntrack hash)
+Description=Surfeo network boost (RPS/RFS, conntrack hash)
 After=network-online.target
 
 [Service]
@@ -269,7 +269,7 @@ schedule_finish() {
     fi
     cat > "$FINISH_SVC" <<EOF
 [Unit]
-Description=SEN PANEL turbo - phase 2 (heures creuses)
+Description=Surfeo turbo - phase 2 (heures creuses)
 
 [Service]
 Type=oneshot
@@ -277,7 +277,7 @@ ExecStart=/bin/bash $SCRIPT_DIR/sen-turbo.sh --finish
 EOF
     cat > "$FINISH_TIMER" <<'EOF'
 [Unit]
-Description=SEN PANEL turbo - phase 2 à 04:00
+Description=Surfeo turbo - phase 2 à 04:00
 
 [Timer]
 OnCalendar=*-*-* 04:00:00

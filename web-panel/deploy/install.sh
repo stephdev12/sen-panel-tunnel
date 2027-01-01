@@ -1,5 +1,5 @@
 #!/bin/bash
-# NOVA X Tunnel - Web Panel deployment script
+# Surfeo - Web Panel deployment script
 #
 # Fully interactive: asks for the domain, the TLS mode, admin username/password,
 # ports and a session secret key. Every value can also be passed as a flag for
@@ -60,7 +60,7 @@ while [[ $# -gt 0 ]]; do
 done
 
 echo "=================================================="
-echo " NOVA X Tunnel — Web Panel Deployment"
+echo " Surfeo — Web Panel Deployment"
 echo "=================================================="
 echo
 
@@ -187,8 +187,6 @@ sed_escape_repl() {
   s="${s//|/\\|}"
   printf '%s' "$s"
 }
-ADMIN_USER_ESC="$(sed_escape_repl "$ADMIN_USER")"
-ADMIN_PASS_ESC="$(sed_escape_repl "$ADMIN_PASS")"
 SECRET_ESC="$(sed_escape_repl "$SECRET")"
 DOMAIN_ESC="$(sed_escape_repl "$DOMAIN")"
 
@@ -232,12 +230,12 @@ done
 cd "$PROJECT_DIR"
 echo "📝 Writing .env file..."
 cp .env.example .env
+chmod 600 .env
 sed -i "s|^SESSION_SECRET=.*|SESSION_SECRET=$SECRET_ESC|" .env
 sed -i "s|^PORT=.*|PORT=$APP_PORT|" .env
 sed -i "s|^DOMAIN=.*|DOMAIN=$DOMAIN_ESC|" .env
 sed -i "s|^PUBLIC_PORT=.*|PUBLIC_PORT=$PUBLIC_PORT|" .env
-sed -i "s|^DEFAULT_ADMIN_USER=.*|DEFAULT_ADMIN_USER=$ADMIN_USER_ESC|" .env
-sed -i "s|^DEFAULT_ADMIN_PASS=.*|DEFAULT_ADMIN_PASS=$ADMIN_PASS_ESC|" .env
+sed -i '/^DEFAULT_ADMIN_USER=/d; /^DEFAULT_ADMIN_PASS=/d' .env   # the account is created below, its password is not written anywhere
 sed -i '/^WS_PATH=/d' .env && echo "WS_PATH=$WS_PATH" >> .env
 
 if [[ "$TLS_MODE" == "node" ]]; then
@@ -257,7 +255,7 @@ echo "📦 Installing Node dependencies..."
 npm install --omit=dev
 
 echo "👤 Setting up admin account ($ADMIN_USER)..."
-node "$PROJECT_DIR/deploy/admin-tool.js" upsert "$ADMIN_USER" "$ADMIN_PASS"
+NEW_PASSWORD="$ADMIN_PASS" node "$PROJECT_DIR/deploy/admin-tool.js" upsert "$ADMIN_USER"
 
 # Update existing connection profiles with WS_PATH
 if [[ -f "$PROJECT_DIR/db/panel.sqlite3" ]]; then
@@ -282,13 +280,12 @@ fi
 
 echo "⚙️  Configuring systemd..."
 sed -e "s|__PROJECT_DIR__|$PROJECT_DIR|g" \
-    "$PROJECT_DIR/deploy/novaxpanel.service.template" > /etc/systemd/system/novaxpanel.service
+    "$PROJECT_DIR/deploy/surfeo.service.template" > /etc/systemd/system/novaxpanel.service
 systemctl daemon-reload
 
-echo "⚙️  Installing the 'novaxpanel' command (3x-ui-style maintenance panel)..."
-sed -e "s|__PROJECT_DIR__|$PROJECT_DIR|g" \
-    "$PROJECT_DIR/deploy/novaxpanel-cli.sh" > /usr/local/bin/novaxpanel
-chmod +x /usr/local/bin/novaxpanel
+echo "⚙️  Installing the 'surfeo' command..."
+printf '#!/bin/bash\nexec bash "%s/deploy/surfeo-cli.sh" "$@"\n' "$PROJECT_DIR" > /usr/local/bin/surfeo
+chmod 755 /usr/local/bin/surfeo
 
 # ---------- 6. TLS certificate (Cloudflare-aware, or self-signed for a bare IP) ----------
 if $NO_DOMAIN; then
@@ -299,8 +296,8 @@ if $NO_DOMAIN; then
 else
   obtain_certificate_interactive "$DOMAIN" || {
     echo "❌ Failed to obtain TLS certificate for $DOMAIN."
-    echo "   The service and command 'novaxpanel' are already installed: fix the issue"
-    echo "   DNS/Cloudflare then run 'novaxpanel domain' (or 'novaxpanel tls-mode') to try again."
+    echo "   The service and command 'surfeo' are already installed: fix the issue"
+    echo "   DNS/Cloudflare then run 'surfeo domaine' (or 'surfeo certificat') to try again."
     exit 1
   }
 fi
@@ -311,7 +308,7 @@ if [[ "$TLS_MODE" == "nginx" ]]; then
   sed -e "s|__DOMAIN__|$DOMAIN|g" \
       -e "s|__PUBLIC_PORT__|$PUBLIC_PORT|g" \
       -e "s|__APP_PORT__|$APP_PORT|g" \
-      "$PROJECT_DIR/deploy/nginx-novaxpanel.conf.template" > /etc/nginx/sites-available/novaxpanel
+      "$PROJECT_DIR/deploy/nginx-surfeo.conf.template" > /etc/nginx/sites-available/novaxpanel
   ln -sf /etc/nginx/sites-available/novaxpanel /etc/nginx/sites-enabled/novaxpanel
   nginx -t
   systemctl reload nginx
@@ -358,10 +355,10 @@ echo " ✅ Deployment completed !"
 echo "    Panel accessible at : https://$DOMAIN:$PUBLIC_PORT"
 echo "    Admin username       : $ADMIN_USER"
 echo "    Admin password       : $ADMIN_PASS"
-echo "    (changeable at any time from the panel or via: novaxpanel)"
+echo "    (changeable at any time from the panel or via: surfeo)"
 echo
 echo "    Service Node : systemctl status novaxpanel"
 echo "    Logs         : journalctl -u novaxpanel -f"
-echo "    Maintenance  : type 'novaxpanel' at any time (update, uninstall,"
+echo "    Maintenance  : type 'surfeo' at any time (update, uninstall,"
 echo "                   change domain/port/credentials, backup...)"
 echo "=================================================="

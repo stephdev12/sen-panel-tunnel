@@ -1,0 +1,14 @@
+<%# Renouveler en deux touches : une durée, et le compteur à zéro si on veut. action, canReset %>
+<form class="form" method="post" action="<%= action %>" style="gap:14px">
+  <div class="field"><span class="lab">Renouveler pour</span>
+    <div class="chips" role="radiogroup">
+      <% [7, 30, 60, 90].forEach((d) => { %><label><input type="radio" name="days" value="<%= d %>"<%= d === 30 ? ' checked' : '' %>><span><%= d %> jours</span></label><% }) %>
+    </div>
+    <p class="hint"><%= end && daysLeft(end) > 0 ? 'Les jours s\'ajoutent à ce qu\'il lui reste.' : 'À compter d\'aujourd\'hui.' %></p>
+  </div>
+  <% if (canReset) { %>
+  <label class="switch"><span class="grow"><span class="t">Remettre les données à zéro</span><span class="d">Il repart avec son quota complet</span></span><input type="checkbox" name="reset_usage" value="1" checked><span class="sw" aria-hidden="true"></span></label>
+  <% } %>
+  <div class="note bad form-err" role="alert"><%- icon('circle-alert') %><span></span></div>
+  <button class="btn main-btn full" type="submit"><%- icon('calendar-plus') %>Renouveler</button>
+</form>

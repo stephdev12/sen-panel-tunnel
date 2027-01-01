@@ -1,0 +1,32 @@
+  </main>
+</div>
+<%
+  const A2 = role === 'admin'; const cur2 = locals.nav || ''; const reqs2 = locals.pendingCount || 0; const sub2 = !A2 && locals.me && me.is_subadmin;
+  const tabs2 = A2
+    ? [['home', '/admin', 'house', 'Accueil'], ['resellers', '/admin/resellers', 'users', 'Revendeurs'], ['surfeo', '/admin/app-accounts', 'smartphone', 'Surfeo'], ['nodes', '/admin/nodes', 'server', 'Serveurs']]
+    : [['home', '/reseller', 'house', 'Accueil'], ['clients', '/reseller/clients', 'users', 'Clients'], ['surfeo', '/reseller/surfeo', 'smartphone', 'Surfeo'],
+       ...(sub2 ? [['team', '/reseller/team', 'contact', 'Revendeurs']] : []), ['settings', '/reseller/settings', 'settings', 'Réglages']];
+%>
+<% if (role) { %>
+<nav class="tabs" aria-label="Menu principal">
+  <% tabs2.forEach(([k, href, ic, label]) => { %>
+    <a href="<%= href %>" class="<%= cur2 === k ? 'on' : '' %>"<% if (cur2 === k) { %> aria-current="page"<% } %>><%- icon(ic) %><%= label %><% if (k === 'surfeo' && !A2) { %><span class="badge" data-badge="requests"<%= reqs2 ? '' : ' hidden' %>><%= reqs2 %></span><% } %></a>
+  <% }) %>
+  <% if (A2) { %><button type="button" data-sheet="#plus" class="<%= ['more', 'connections'].includes(cur2) ? 'on' : '' %>"><%- icon('ellipsis') %>Plus</button><% } %>
+</nav>
+<% if (A2) { %>
+<dialog class="sheet" id="plus" aria-labelledby="plus-t">
+  <div class="grab"></div>
+  <div class="sheet-h"><h2 id="plus-t">Plus</h2><button class="round" type="button" data-close aria-label="Fermer"><%- icon('x') %></button></div>
+  <div class="sheet-b"><div class="rows">
+    <% [['/admin/types', 'plug', 'Connexions', 'Types de compte et profils Surfeo'], ['/admin/system', 'gauge', 'Système', 'État du serveur principal'], ['/admin/activity', 'activity', 'Activité', 'Qui a fait quoi'], ['/admin/servers', 'waypoints', 'Annuaire Surfeo', 'Panels que l\'appli peut trouver'], ['/admin/account', 'settings', 'Mon compte', 'Mot de passe et apparence']].forEach(([href, ic, t, d]) => { %>
+      <a class="row" href="<%= href %>"><span class="tile-ic"><%- icon(ic) %></span><span class="grow"><span class="t"><%= t %></span><span class="d"><%= d %></span></span><%- icon('chevron-right') %></a>
+    <% }) %>
+  </div>
+  <form method="post" action="/logout" data-plain><button class="btn full" type="submit"><%- icon('log-out') %>Se déconnecter</button></form></div>
+</dialog>
+<% } %>
+<% } %>
+<%- include('dialogs') %>
+</body>
+</html>

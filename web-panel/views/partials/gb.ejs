@@ -1,0 +1,7 @@
+<%# Quota en Go avec raccourcis : name, label, value, hint, list %>
+<% const gid = 'gb-' + name; %>
+<div class="field"><label for="<%= gid %>"><%= label %> <span class="opt"><%= locals.opt || '' %></span></label>
+  <div class="with-unit"><input id="<%= gid %>" name="<%= name %>" value="<%= value > 0 ? String(value).replace('.', ',') : '' %>" inputmode="decimal" placeholder="Illimité" autocomplete="off"><span>Go</span></div>
+  <div class="chips"><% (locals.list || [5, 10, 20, 50]).forEach((g) => { %><button type="button" data-fill="#<%= gid %>" data-value="<%= g %>"><%= g %> Go</button><% }) %><button type="button" data-fill="#<%= gid %>" data-value="">Illimité</button></div>
+  <% if (locals.hint) { %><p class="hint"><%= hint %></p><% } %>
+</div>

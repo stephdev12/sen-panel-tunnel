@@ -11,10 +11,10 @@ const db = require('../db/database');
 const nodes = require('./nodes');
 
 const KINDS = {
-  ssh: { label: 'SSH (payload / WebSocket / SSL)', clientType: 'ssh' },
-  udp_custom: { label: 'UDP Custom', clientType: 'ssh' },
-  v2ray_vless: { label: 'V2Ray VLESS', clientType: 'xray' },
-  v2ray_trojan: { label: 'V2Ray Trojan', clientType: 'xray' }
+  ssh: { label: 'SSH WebSocket', clientType: 'ssh', icon: 'globe', apps: 'HTTP Custom, HTTP Injector, NPV Tunnel', text: 'Le plus courant. Le client recopie un host et un payload.' },
+  v2ray_vless: { label: 'V2Ray VLESS', clientType: 'xray', icon: 'zap', apps: 'v2rayNG, NPV Tunnel, Hiddify', text: 'Le plus simple pour le client : un seul lien à coller.' },
+  udp_custom: { label: 'UDP Custom', clientType: 'ssh', icon: 'radio', apps: 'UDP Custom', text: 'Une seule ligne à coller. Bon pour les appels et les jeux.' },
+  v2ray_trojan: { label: 'V2Ray Trojan', clientType: 'xray', icon: 'shield-check', apps: 'v2rayNG, NPV Tunnel', text: 'Comme VLESS, à choisir si VLESS est bloqué.' }
 };
 
 const DEFAULT_LINES = {
@@ -27,14 +27,14 @@ const DEFAULT_LINES = {
     'Proxy: ',
     'SNI: ',
     'Expiration: {expiry}',
-    'Connexions: {conn}'
+    'Appareils: {conn}'
   ].join('\n'),
   udp_custom: [
     'Utilisateur: {user}',
     'Mot de passe: {pass}',
     'UDP Custom: {ip}:1-65535@{user}:{pass}',
     'Expiration: {expiry}',
-    'Connexions: {conn}'
+    'Appareils: {conn}'
   ].join('\n'),
   v2ray_vless: ['Lien: {link}', 'Chemin WebSocket: {path}', 'Expiration: {expiry}'].join('\n'),
   v2ray_trojan: ['Lien: {link}', 'Chemin WebSocket: {path}', 'Expiration: {expiry}'].join('\n')
@@ -70,8 +70,13 @@ function get(id) {
 }
 
 function save({ id, nodeId, name, kind, lines, v2, note, isActive }) {
-  if (!KINDS[kind]) throw new Error('Genre de type inconnu.');
-  if (!name || !String(name).trim()) throw new Error('Donnez un nom au type.');
+  if (!KINDS[kind]) throw new Error('Choisissez une connexion.');
+  if (!name || !String(name).trim()) throw new Error('Donnez un nom à ce type.');
+  if (String(name).trim().length > 60) throw new Error('Nom trop long (60 caractères au maximum).');
+  // (un ancien doublon reste modifiable : seul un nouveau nom est contrôlé)
+  const before = id ? db.prepare('SELECT name FROM client_types WHERE id = ?').get(id) : null;
+  const same = db.prepare('SELECT 1 FROM client_types WHERE node_id = ? AND name = ? COLLATE NOCASE AND id != ?').get(nodeId, String(name).trim(), id || 0);
+  if (same && !(before && before.name === String(name).trim())) throw new Error(`Un type « ${String(name).trim()} » existe déjà sur ce serveur.`);
   if (!db.prepare('SELECT 1 FROM nodes WHERE id = ?').get(nodeId)) throw new Error('Serveur introuvable.');
   const fields = JSON.stringify({
     lines: String(lines || '').replace(/\r/g, '').trim(),
@@ -184,6 +189,38 @@ function resolveForClient(client) {
   return { ...t, ...parseFields(t) };
 }
 
+/**
+ * Réglages d'un profil Surfeo équivalents à ce type sur ce serveur : en créant un type, l'admin
+ * peut créer du même coup la connexion de l'appli Surfeo. null si l'appli n'a pas d'équivalent.
+ */
+function toSurfeoProfile(type, node) {
+  const vars = nodes.templateVars(node);
+  const fill = (v) => String(v || '').replace(/\{(\w+)\}/g, (all, k) => (k in vars ? vars[k] : '')).trim();
+  const dns = ['1.1.1.1', '8.8.8.8'];
+  if (type.kind.startsWith('v2ray')) {
+    const protocol = type.kind === 'v2ray_vless' ? 'vless' : 'trojan';
+    const tls = type.v2.tls !== '0';
+    const address = fill(type.v2.address);
+    if (!address) return null;
+    return { type: 'v2ray', params: {
+      protocol, address, port: parseInt(fill(type.v2.port), 10) || (tls ? 443 : 80), tls, sni: fill(type.v2.sni) || null, host: fill(type.v2.host) || address,
+      hosts: [], path: fill(type.v2.path) || V2_DEFAULT_PATH[type.kind], insecure: false, pin: null, mux: 8, proxy: null, payload: null, dns
+    } };
+  }
+  if (type.kind !== 'ssh') return null;
+  const f = {};
+  for (const l of type.lines.split('\n')) { const i = l.indexOf(':'); if (i > 0) f[l.slice(0, i).trim().toLowerCase()] = l.slice(i + 1).trim(); }
+  const host = fill(f.host || f['hôte'] || f.serveur || '{cdn}');
+  if (!host) return null;
+  const port = parseInt(f.port, 10) || 80;
+  const proxy = String(fill(f.proxy)).match(/^([^:\s]+):(\d+)/);
+  return { type: 'ssh', params: {
+    host, port, tls: port === 443, sni: fill(f.sni) || null,
+    payload: fill(f.payload) || null, proxy: proxy ? { enabled: true, host: proxy[1], port: parseInt(proxy[2], 10) } : { enabled: false, host: null, port: null },
+    udpgwPort: 7300, dns
+  } };
+}
+
 function fmtExpiry(v) {
   if (!v) return 'Jamais';
   const m = String(v).replace('.', ':').match(/^(\d{4})-(\d{2})-(\d{2})(?:[T ](\d{2}):(\d{2}))?/);
@@ -227,7 +264,7 @@ function buildSheet(client) {
   const title = `${type ? type.name : (client.type === 'xray' ? 'V2Ray' : 'SSH')} · ${client.identifier}`;
   const copyAll = [`━━━ ${title} ━━━`, ...lines.map((l) => `${l.label} : ${l.value}`), node ? `Serveur : ${node.name}` : null]
     .filter(Boolean).join('\n');
-  return { title, typeName: type ? type.name : null, server: node ? node.name : null, lines, copyAll };
+  return { title, typeName: type ? type.name : null, kind: type ? type.kind : null, server: node ? node.name : null, link: vars.link || null, lines, copyAll };
 }
 
-module.exports = { KINDS, DEFAULT_LINES, DEFAULT_V2, V2_DEFAULT_PATH, list, get, save, namesForReseller, serversForReseller, resellerServerTypes, allNames, pickForCreation, resolveForClient, buildSheet };
+module.exports = { KINDS, DEFAULT_LINES, DEFAULT_V2, V2_DEFAULT_PATH, list, get, save, namesForReseller, serversForReseller, resellerServerTypes, allNames, pickForCreation, resolveForClient, toSurfeoProfile, buildSheet };

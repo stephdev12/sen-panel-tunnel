@@ -1,0 +1,9 @@
+<%- include('../partials/top', { title: 'Comptes Surfeo' }) %>
+<div class="head"><div><h1>Comptes Surfeo</h1><p>Les clients qui utilisent l'appli Surfeo, chez vous et chez vos revendeurs.</p></div>
+  <div class="acts"><a class="btn on-bg" href="/admin/profiles"><%- icon('plug') %>Connexions</a><a class="btn main-btn" href="/admin/app-accounts/new" data-load data-new><%- icon('plus') %>Nouveau compte</a></div></div>
+<% if (!hasProfiles) { %><div class="note warn" style="margin-bottom:12px"><%- icon('plug') %><span>Créez d'abord une <a href="/admin/profiles?nouveau=1">connexion pour l'appli</a> : sans elle, personne ne peut se connecter.</span></div><% } %>
+<% if (accounts.length) { %>
+<%- include('../partials/surfeo_tools', { accounts }) %><%- include('../partials/surfeo_rows', { accounts, base: '/admin/app-accounts', showReseller: true }) %>
+<% } else { %><div class="card empty"><%- icon('smartphone') %><h2>Aucun compte Surfeo</h2><p>Créez un compte, envoyez la clé : le client la colle dans l'appli et c'est prêt.</p><a class="btn main-btn" href="/admin/app-accounts/new" data-load>Créer un compte</a></div><% } %>
+<%- include('../partials/key_dialog') %>
+<%- include('../partials/bottom') %>

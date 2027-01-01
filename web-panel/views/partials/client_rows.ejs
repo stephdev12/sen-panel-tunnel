@@ -1,0 +1,13 @@
+<%# Liste de clients. Chaque ligne ouvre sa fiche : mêmes écrans pour l'admin et le revendeur. %>
+<div class="list"><div class="rows" data-list="clients">
+<% clients.forEach((c) => { const s = clientState(c); const soon = s === 'active' && daysLeft(c.expiry_date) != null && daysLeft(c.expiry_date) <= 3; %>
+  <a class="row acc" href="<%= base %>/<%= c.id %>" data-load data-name="<%= c.identifier %> <%= c.typeName %>" data-state="<%= s === 'active' ? 'ok' : (s === 'locked' ? 'pause' : 'fin') %><%= soon ? ' bientot' : '' %><%= c.online > 0 ? ' enligne' : '' %>">
+    <span class="who"><span class="tile-ic"><%- initials(c.identifier) %></span><span><span class="t cut"><%= c.identifier %></span><span class="d cut"><% if (c.type !== 'zivpn') { %><span class="dot-on <%= c.online > 0 ? 'on' : '' %> <%= c.over ? 'over' : '' %>" data-live="co<%= c.id %>" data-live-on="co<%= c.id %>"><%= c.max_connections ? `${c.online}/${c.max_connections} en ligne` : `${c.online} en ligne` %></span><% } %><%= c.typeName %></span></span></span>
+    <span class="st" style="order:0"><%- pill(s) %></span>
+    <span class="use"><%- meter(c.usageGb, c.quota_gb, { live: 'c' + c.id }) %>
+      <span class="facts"><span data-live="c<%= c.id %>"><%= usageText(c.usageGb, c.quota_gb) %></span><span><%= s === 'active' ? left(c.expiry_date) : (c.expiry_date ? date(c.expiry_date).split(' ')[0] : 'Sans fin') %></span></span>
+    </span>
+  </a>
+<% }) %>
+</div></div>
+<div class="empty" data-none="clients" hidden><h2>Aucun client ici</h2><p>Changez de filtre ou cherchez un autre nom.</p></div>

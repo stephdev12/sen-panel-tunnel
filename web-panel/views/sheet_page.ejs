@@ -1,0 +1,4 @@
+<%- include('partials/top', { title: 'Surfeo' }) %>
+<a class="back" href="<%= backTo %>"><%- icon('arrow-left') %>Retour</a>
+<div class="card solo-sheet" style="padding:0"><%- include(sheetView, { ...locals }) %></div>
+<%- include('partials/bottom') %>

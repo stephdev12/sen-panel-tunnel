@@ -1,7 +1,7 @@
 {
-  "name": "sen-panel-tunnel",
-  "version": "3.0.0",
-  "description": "SEN PANEL TUNNEL - Admin/Reseller web panel",
+  "name": "surfeo-panel",
+  "version": "4.0.0",
+  "description": "Surfeo - Admin/Reseller web panel",
   "main": "server.js",
   "scripts": {
     "start": "node server.js"

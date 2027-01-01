@@ -100,17 +100,7 @@ function checkDevice(deviceId, publicKey) {
  * clé pas encore activée), pas expiré, quota pas épuisé. MÊME règle que les serveurs
  * (/api/node/v1/state) : un compte que le serveur laisse passer n'est jamais « en attente ».
  */
-function usable(acc) {
-  if (!acc || !(acc.state === 'active' || acc.state === 'pending')) return false;
-  if (require('./expiry').isExpired(acc.expiry_date || null, new Date())) return false;
-  const q = parseFloat(acc.quota_gb) || 0;
-  if (q > 0) {
-    let used = 0;
-    try { used = require('./system').appAccountUsageBytes(acc); } catch {}
-    if (used >= q * 1024 * 1024 * 1024) return false;
-  }
-  return true;
-}
+function usable(acc) { return require('./surfeo').isUsable(acc); }
 
 /**
  * Le compte d'un téléphone. Un même ID peut être lié à plusieurs comptes (ID saisi à la création,
@@ -141,6 +131,8 @@ function accountOfDevice(deviceId) {
 
 /** Un téléphone = un forfait : retire ce téléphone de ses AUTRES comptes (leur place se libère). */
 function unbindOthers(deviceId, keepAccountId) {
+  // l'ancien compte garde son historique mais n'est plus « celui de ce téléphone »
+  db.prepare("UPDATE app_accounts SET device_id = '' WHERE device_id = ? AND id != ?").run(deviceId, keepAccountId || 0);
   return db.prepare('DELETE FROM app_account_devices WHERE device_id = ? AND app_account_id != ?')
     .run(deviceId, keepAccountId || 0).changes;
 }
@@ -211,7 +203,7 @@ function notifyReseller(reseller, reg, { force = false, renewal = false } = {}) 
     const payload = {
       title: renewal ? 'Renouvellement Surfeo' : 'Nouvelle demande Surfeo',
       body: `${reg.client_name} ${renewal ? 'veut renouveler son forfait' : 'attend son forfait'}. ID ${reg.device_id}`,
-      url: '/reseller', tag: 'surfeo-req-' + reg.id
+      url: '/reseller/surfeo', tag: 'surfeo-req-' + reg.id
     };
     for (const s of subs) {
       Promise.resolve(push.send(s, payload)).then((r) => {
@@ -306,12 +298,6 @@ function deleteRegistration(reseller, regId) {
   return reg;
 }
 
-function expiryInDays(days) {
-  const d = new Date(Date.now() + days * 86400000);
-  const p = (n) => String(n).padStart(2, '0');
-  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}T${p(d.getHours())}:${p(d.getMinutes())}`;
-}
-
 /** Nom d'utilisateur libre sur le serveur, tiré du nom du client (ex. "Aminata K." -> "AminataK417"). */
 function makeUsername(clientName, nodeId) {
   const surfeo = require('./surfeo');
@@ -339,16 +325,16 @@ function deliver(reseller, regId, { profile, quotaGb, days, maxDevices }) {
   if (!profile) throw fail('bad_profile', 'Choisissez un profil de connexion.');
   const nDays = parseInt(days, 10);
   if (!(nDays >= 1 && nDays <= 3650)) throw fail('bad_days', 'Durée invalide (1 à 3650 jours).');
-  const q = quotaGb === '' || quotaGb == null ? 0 : (parseFloat(quotaGb) || 0);
-  if (q < 0) throw fail('bad_quota', 'Quota invalide.');
-  const maxDev = Math.max(1, Math.min(10, parseInt(maxDevices, 10) || 1));
+  const input = require('./input');
+  const q = input.quotaGb(quotaGb) || 0;
+  const maxDev = input.int(maxDevices, { def: 1, min: 1, max: 10, label: 'Nombre d\'appareils' });
   quota.assertCanCreateSurfeoAccount(reseller, q);
 
   const nodeId = reseller.node_id || null;
   surfeo.assertProfileFits(profile, nodeId);
   const username = makeUsername(reg.client_name, nodeId);
   const password = system.randomPassword(16);
-  const expiryDate = expiryInDays(nDays);
+  const expiryDate = input.extend(null, nDays);
 
   // V2Ray : place sur un host (hosts du revendeur ou relais partagés) ; refus si tout est plein
   let relayHost = null;

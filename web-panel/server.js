@@ -1,4 +1,4 @@
-require('dotenv').config();
+require('dotenv').config({ path: require('path').join(__dirname, '.env') });
 const express = require('express');
 const session = require('express-session');
 const SqliteSessionStore = require('./lib/sessionStore');
@@ -11,19 +11,12 @@ const cron = require('node-cron');
 const config = require('./config');
 require('./db/database'); // bootstraps schema + default admin
 
-const authRoutes = require('./routes/auth');
-const adminRoutes = require('./routes/admin');
-const resellerRoutes = require('./routes/reseller');
-const appApiRoutes = require('./routes/appApi');
-const profilesRoutes = require('./routes/profiles');
-const serversRoutes = require('./routes/servers');
-const appAccountsRoutes = require('./routes/appAccounts');
-const clientStatusRoutes = require('./routes/client');
 const { runEnforcement } = require('./cron/enforcement');
-const i18n = require('./lib/i18n');
-const format = require('./lib/format');
+const { sameOrigin } = require('./middleware/auth');
+const ui = require('./lib/ui');
 
 const app = express();
+app.disable('x-powered-by');
 
 // The panel usually runs behind Nginx (TLS termination + reverse proxy). Trusting the
 // proxy lets Express read the real client IP (X-Forwarded-For) for rate limiting/logging,
@@ -34,58 +27,122 @@ const servesHttpsDirectly = config.TLS_MODE === 'node';
 if (config.BEHIND_TLS_PROXY) app.set('trust proxy', 1);
 const useSecureCookies = config.BEHIND_TLS_PROXY || servesHttpsDirectly;
 
+// Aucun script dans les pages : tout le JavaScript vient de /js. Un texte malveillant affiché
+// quelque part (nom de client, note…) ne peut donc pas s'exécuter.
 app.use(helmet({
-  contentSecurityPolicy: false, // panel views use inline styles/scripts; CSP kept simple on purpose
+  contentSecurityPolicy: {
+    useDefaults: false,
+    directives: {
+      defaultSrc: ["'self'"],
+      scriptSrc: ["'self'"],
+      scriptSrcAttr: ["'none'"],
+      styleSrc: ["'self'", "'unsafe-inline'"], // largeurs des barres (style="--v:42%")
+      imgSrc: ["'self'", 'data:'],
+      fontSrc: ["'self'"],
+      connectSrc: ["'self'"],
+      workerSrc: ["'self'"],
+      manifestSrc: ["'self'"],
+      objectSrc: ["'none'"],
+      baseUri: ["'none'"],
+      formAction: ["'self'"],
+      frameAncestors: ["'none'"]
+    }
+  },
+  // « same-origin » : le lien de suivi d'un client ne fuit pas vers d'autres sites, et le
+  // navigateur annonce bien l'origine des formulaires (contrôle anti-CSRF)
+  referrerPolicy: { policy: 'same-origin' },
+  hsts: false // réglé par Nginx ; un certificat auto-signé + HSTS rendrait le panel inaccessible
 }));
 
 app.set('view engine', 'ejs');
 app.set('views', path.join(__dirname, 'views'));
+if (process.env.NODE_ENV !== 'development') app.enable('view cache');
 
-app.use(express.json({ limit: '5mb', verify: (req, res, buf) => { req.rawBody = buf.toString('utf8'); } })); // old-panel imports can be large
-app.use(express.urlencoded({ extended: true }));
-app.use(express.static(path.join(__dirname, 'public')));
+// Fichiers du design : adresse avec version (?v=…) donc gardés en cache ; le reste est revérifié
+app.use(express.static(path.join(__dirname, 'public'), {
+  setHeaders(res, file) {
+    const long = res.req && res.req.query && res.req.query.v && !file.endsWith('.html');
+    res.set('Cache-Control', long ? 'public, max-age=31536000, immutable' : 'public, max-age=3600');
+  }
+}));
+
 // Pages and live data are never cached (browser, CDN): consumption must always be current.
 app.use((req, res, next) => { res.set('Cache-Control', 'no-store'); next(); });
 
+// API des serveurs : jeton propre à chaque serveur, pas de session. Montée avant le lecteur
+// JSON général car elle seule accepte de gros envois (import d'un ancien panel).
+app.use('/api/node/v1', require('./routes/nodeApi'));
+
+app.use(express.json({ limit: '100kb', verify: (req, res, buf) => { req.rawBody = buf.toString('utf8'); } }));
+app.use('/api/app/v1', require('./routes/appApi'));
+
+app.use(express.urlencoded({ extended: false, limit: '200kb', parameterLimit: 2000 }));
+// Un champ envoyé deux fois ne garde que sa dernière valeur (case à cocher précédée de son « non »).
+// Seuls les champs « …_ids » sont des listes.
+app.use((req, res, next) => {
+  for (const [k, v] of Object.entries(req.body || {})) if (Array.isArray(v) && !k.endsWith('_ids')) req.body[k] = v[v.length - 1];
+  next();
+});
+
+// Valeurs disponibles dans toutes les pages
+app.use((req, res, next) => {
+  Object.assign(res.locals, ui.helpers, {
+    brand: config.BRAND,
+    version: config.VERSION,
+    assetV: ui.assetVersion,
+    currentPath: req.path,
+    role: null, username: null, impersonator: null,
+    success: null, error: null
+  });
+  // Adresse publique du panel, quel que soit le domaine ou l'IP utilisé
+  const port = process.env.PUBLIC_PORT || '';
+  const std = !port || port === '80' || port === '443';
+  res.locals.panelBaseUrl = req.protocol + '://' + req.hostname + (std ? '' : ':' + port);
+  next();
+});
+
+app.use(sameOrigin);
+// Page publique du client : sans session ni cookie
+app.use('/client', require('./routes/client'));
+
 app.use(session({
-  name: 'novaxpanel.sid',
-  store: new SqliteSessionStore({ dbPath: path.join(__dirname, 'db', 'sessions.sqlite3') }),
+  name: 'surfeo.sid',
+  store: new SqliteSessionStore({ dbPath: path.join(path.dirname(config.PANEL_DB_FILE), 'sessions.sqlite3') }),
   secret: config.SESSION_SECRET,
   resave: false,
   saveUninitialized: false,
+  rolling: true, // 12 h sans activité
   cookie: {
-    maxAge: 1000 * 60 * 60 * 12, // 12h
+    maxAge: 1000 * 60 * 60 * 12,
     httpOnly: true,
     sameSite: 'lax',
     secure: useSecureCookies
   }
 }));
 
-// Make role/username available to every EJS view without repeating it in every render() call.
 app.use((req, res, next) => {
-  res.locals.role = req.session ? req.session.role : null;
-  res.locals.username = req.session ? req.session.username : null;
-  res.locals.version = config.VERSION;
-  res.locals.currentPath = req.path;
-  res.locals.impersonator = req.session && req.session.impersonator ? req.session.impersonator : null;
-  const lang = (req.session && req.session.lang === 'en') ? 'en' : 'fr';
-  res.locals.lang = lang;
-  res.locals.t = (key) => i18n.t(key, lang);
-  // Dynamic-unit data size formatter (Ko/Mo/Go/... instead of always "Go") for use in views.
-  res.locals.fmtData = (gb) => format.formatDataSize(gb, lang);
-  // Dynamic panel base URL: works on any server / domain automatically
-  const pubPort = process.env.PUBLIC_PORT || '';
-  const isStdPort = !pubPort || pubPort === '80' || pubPort === '443';
-  res.locals.panelBaseUrl = req.protocol + '://' + req.hostname + (isStdPort ? '' : ':' + pubPort);
+  const s = req.session || {};
+  res.locals.role = s.role || null;
+  res.locals.username = s.username || null;
+  res.locals.impersonator = s.impersonator || null;
+  // Message affiché une fois après une action (gardé dans la session, pas dans l'adresse)
+  if (s.flash && req.method === 'GET' && !require('./middleware/auth').wantsJson(req)) {
+    res.locals[s.flash.kind] = s.flash.text;
+    delete s.flash;
+  }
+  const { wantsJson } = require('./middleware/auth');
+  // Fin d'une action : message + retour à la page. Envoyé par la page (fetch), on répond en JSON ;
+  // une erreur s'affiche alors dans le formulaire, sans perdre ce qui a été saisi.
+  res.done = (to, text, kind = 'success') => {
+    if (kind === 'error' && wantsJson(req)) return res.status(422).json({ error: String(text) });
+    if (req.session && text) req.session.flash = { kind, text: String(text).slice(0, 600) };
+    const go = () => (wantsJson(req) ? res.json({ ok: true, to }) : res.redirect(303, to));
+    return req.session ? req.session.save(go) : go();
+  };
+  // Feuille (détail d'un client, formulaire…) : seule si demandée par la page, sinon page complète
+  res.sheet = (view, data) => res.render(wantsJson(req) ? view : 'sheet_page', { ...data, sheetView: view });
+  res.fail = (to, e) => res.done(to, e && e.message ? e.message : String(e), 'error');
   next();
-});
-
-// Language switcher — works pre-login too (stored in the session, defaults to French).
-app.get('/lang/:code', (req, res) => {
-  const code = req.params.code === 'en' ? 'en' : 'fr';
-  if (req.session) req.session.lang = code;
-  const back = req.get('Referer') || '/';
-  res.redirect(back);
 });
 
 app.get('/', (req, res) => {
@@ -94,32 +151,37 @@ app.get('/', (req, res) => {
   res.redirect('/login');
 });
 
-// Public - no login required, just project/company info.
+// Public - no login required
 app.get('/about', (req, res) => res.render('about'));
 
-app.use('/api/app/v1', appApiRoutes);
-app.use('/api/node/v1', require('./routes/nodeApi'));
-app.use('/client', clientStatusRoutes);
-app.use(authRoutes);
-app.use('/admin/profiles', profilesRoutes);
-app.use('/admin/servers', serversRoutes);
+app.use(require('./routes/auth'));
+app.use('/admin/profiles', require('./routes/profiles'));
+app.use('/admin/servers', require('./routes/servers'));
 app.use('/admin/nodes', require('./routes/nodes'));
 app.use('/admin/types', require('./routes/types'));
-app.use('/admin/app-accounts', appAccountsRoutes);
-app.use('/admin', adminRoutes);
-app.use('/reseller', resellerRoutes);
+app.use('/admin/app-accounts', require('./routes/appAccounts'));
+app.use('/admin', require('./routes/admin'));
+app.use('/reseller', require('./routes/reseller'));
 
-app.use((req, res) => res.status(404).send('Page introuvable.'));
+app.use((req, res) => res.status(404).render('message', { title: 'Page introuvable', text: 'Cette page n\'existe pas ou a été déplacée.' }));
+
+// Une erreur imprévue ne montre jamais de détails techniques
+app.use((err, req, res, next) => { // eslint-disable-line no-unused-vars
+  const status = err.status >= 400 && err.status < 500 ? err.status : 500;
+  if (status === 500) console.error('Erreur', req.method, req.path, err);
+  if (res.headersSent) return res.end();
+  if (req.path.startsWith('/api/')) return res.status(status).json({ error: status === 500 ? 'server_error' : 'bad_request' });
+  res.status(status).render('message', { title: 'Un problème est survenu', text: 'L\'action n\'a pas abouti. Réessayez ; si cela continue, prévenez votre administrateur.' });
+});
 
 // Multi-server model: this machine is the "Serveur principal" node; existing clients are
 // attached to it once. Accounts (SSH and V2Ray) are applied by sen-agent on every node.
 try { require('./lib/nodes').ensureLocalNode(); } catch (e) { console.error('Nœud local :', e.message); }
 
 // Run enforcement once at boot, then every 2 minutes.
-try { runEnforcement(); } catch (e) { console.error('Enforcement error (boot):', e.message); }
-cron.schedule('*/2 * * * *', () => {
-  try { runEnforcement(); } catch (e) { console.error('Enforcement error:', e.message); }
-});
+const enforce = () => { try { runEnforcement(); } catch (e) { console.error('Enforcement error:', e.message); } };
+enforce();
+cron.schedule('*/2 * * * *', enforce);
 
 // Data alerts (push notifications) for clients who turned them on from their status page
 const { runPushAlerts } = require('./cron/pushAlerts');
@@ -137,15 +199,13 @@ if (servesHttpsDirectly) {
     key: fs.readFileSync(config.KEY_PATH)
   };
   https.createServer(httpsOptions, app).listen(config.PORT, () => {
-    console.log(`NOVA XTUNNEL panel listening directly on https://0.0.0.0:${config.PORT} (TLS_MODE=node, no Nginx)`);
+    console.log(`Surfeo : panel en ligne sur https://0.0.0.0:${config.PORT} (TLS_MODE=node, sans Nginx)`);
   });
 } else {
-
   app.listen(config.PORT, '127.0.0.1', () => {
-    console.log(`NOVA XTUNNEL panel listening on http://127.0.0.1:${config.PORT} (local only, behind Nginx)`);
+    console.log(`Surfeo : panel en ligne sur http://127.0.0.1:${config.PORT} (derrière Nginx)`);
   });
 }
-
 
 process.on('unhandledRejection', (reason) => {
   console.error('Unhandled promise rejection (panel kept running):', reason);

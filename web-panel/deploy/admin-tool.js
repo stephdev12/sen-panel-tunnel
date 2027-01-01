@@ -1,12 +1,12 @@
 #!/usr/bin/env node
-// NOVA XTUNNEL - admin account maintenance helper.
-// Used by the `novaxpanel` bash CLI so that admin username/password changes go through
+// Surfeo - admin account maintenance helper.
+// Used by the `surfeo` command so that admin username/password changes go through
 // the exact same bcrypt hashing as the web app (bcryptjs), instead of juggling SQL by hand.
 //
 // Usage:
 //   node admin-tool.js list
 //   node admin-tool.js set-username <old_username> <new_username>
-//   node admin-tool.js set-password <username> <new_password>
+//   NEW_PASSWORD=... node admin-tool.js set-password <username>   (hors de la liste des processus)
 //   node admin-tool.js create <username> <password>   (only if no admin exists yet)
 
 const path = require('path');
@@ -15,7 +15,8 @@ const bcrypt = require('bcryptjs');
 // Charge la base de données via le module officiel pour garantir la création des tables et migrations
 const db = require(path.join(__dirname, '..', 'db', 'database'));
 
-const [, , cmd, a, b] = process.argv;
+const [, , cmd, a] = process.argv;
+const b = process.argv[4] || process.env.NEW_PASSWORD;
 
 function fail(msg) {
   console.error('ERREUR: ' + msg);
@@ -33,38 +34,39 @@ switch (cmd) {
   case 'set-username': {
     if (!a || !b) fail('usage: set-username <ancien_username> <nouveau_username>');
     const existing = db.prepare('SELECT * FROM admins WHERE username = ?').get(a);
-    if (!existing) fail(`Aucun admin trouvé avec le nom "${a}".`);
+    if (!existing) fail(`Aucun admin trouvé avec le nom « ${a} ».`);
     const clash = db.prepare('SELECT * FROM admins WHERE username = ?').get(b);
-    if (clash) fail(`Le nom d'utilisateur "${b}" est déjà utilisé.`);
+    if (clash) fail(`Le nom d'utilisateur « ${b} » est déjà utilisé.`);
     db.prepare('UPDATE admins SET username = ? WHERE id = ?').run(b, existing.id);
-    console.log(`OK: "${a}" renommé en "${b}".`);
+    console.log(`OK: « ${a} » renommé en « ${b} ».`);
     break;
   }
 
   case 'set-password': {
     if (!a || !b) fail('usage: set-password <username> <nouveau_mot_de_passe>');
-    if (b.length < 6) fail('Le mot de passe doit contenir au moins 6 caractères.');
+    if (b.length < 8) fail('Le mot de passe doit contenir au moins 8 caractères.');
     const existing = db.prepare('SELECT * FROM admins WHERE username = ?').get(a);
-    if (!existing) fail(`Aucun admin trouvé avec le nom "${a}".`);
+    if (!existing) fail(`Aucun admin trouvé avec le nom « ${a} ».`);
     const hash = bcrypt.hashSync(b, 10);
     db.prepare('UPDATE admins SET password_hash = ? WHERE id = ?').run(hash, existing.id);
-    console.log(`OK: mot de passe mis à jour pour "${a}".`);
+    console.log(`OK: mot de passe mis à jour pour « ${a} ».`);
     break;
   }
 
   case 'create': {
     if (!a || !b) fail('usage: create <username> <password>');
+    if (b.length < 8) fail('Le mot de passe doit contenir au moins 8 caractères.');
     const count = db.prepare('SELECT COUNT(*) AS c FROM admins').get().c;
     if (count > 0) fail('Un compte admin existe déjà — utilisez set-username / set-password.');
     const hash = bcrypt.hashSync(b, 10);
     db.prepare('INSERT INTO admins (username, password_hash) VALUES (?, ?)').run(a, hash);
-    console.log(`OK: admin "${a}" créé.`);
+    console.log(`OK: admin « ${a} » créé.`);
     break;
   }
 
   case 'upsert': {
     if (!a || !b) fail('usage: upsert <username> <password>');
-    if (b.length < 6) fail('Le mot de passe doit contenir au moins 6 caractères.');
+    if (b.length < 8) fail('Le mot de passe doit contenir au moins 8 caractères.');
     const hash = bcrypt.hashSync(b, 10);
     const firstAdmin = db.prepare('SELECT * FROM admins ORDER BY id ASC LIMIT 1').get();
     if (firstAdmin) {
@@ -72,7 +74,7 @@ switch (cmd) {
       console.log(`OK: compte administrateur #${firstAdmin.id} mis à jour avec succès (${a}).`);
     } else {
       db.prepare('INSERT INTO admins (username, password_hash) VALUES (?, ?)').run(a, hash);
-      console.log(`OK: compte administrateur "${a}" créé avec succès.`);
+      console.log(`OK: compte administrateur « ${a} » créé avec succès.`);
     }
     break;
   }

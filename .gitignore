@@ -6,7 +6,12 @@ web-panel/.env
 # keys generated on the server (never in git)
 web-panel/db/vapid.json
 web-panel/db/*.pem
+web-panel/db/session.key
 
 # OS / editor cruft
 .DS_Store
 *.swp
+
+# Python
+__pycache__/
+*.pyc

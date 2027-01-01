@@ -56,6 +56,23 @@ function isOnline(node) {
   return Number.isFinite(seen) && (Date.now() - seen) / 1000 < ONLINE_WINDOW_SEC;
 }
 
+let _live = { at: 0, ids: null };
+/** Serveurs qui ont donné signe de vie depuis moins de 2 minutes (leurs compteurs sont à jour). */
+function liveNodeIds() {
+  if (!_live.ids || Date.now() - _live.at > 3000) {
+    _live = { at: Date.now(), ids: new Set(db.prepare('SELECT id, last_seen FROM nodes').all().filter(isOnline).map((n) => n.id)) };
+  }
+  return _live.ids;
+}
+
+/** Le trafic déjà mesuré d'un compte supprimé ou déplacé arrive au prochain rapport : à qui le compter. */
+function forwardUsage(nodeId, username, kind, targetId, resellerId) {
+  if (!nodeId) return;
+  db.prepare(`INSERT INTO usage_forward (node_id, username, kind, target_id, reseller_id, created_at) VALUES (?, ?, ?, ?, ?, datetime('now'))
+    ON CONFLICT(node_id, username) DO UPDATE SET kind = excluded.kind, target_id = excluded.target_id,
+      reseller_id = excluded.reseller_id, created_at = excluded.created_at`).run(nodeId, username, kind, targetId || null, resellerId || null);
+}
+
 /** Every node with its live figures, for the admin screens. */
 function listWithStats() {
   return db.prepare('SELECT * FROM nodes ORDER BY is_local DESC, id ASC').all().map((n) => {
@@ -70,14 +87,23 @@ function listWithStats() {
       } catch { /* systemInfo unavailable */ }
     }
     const accounts = accountCount(n.id);
-    const online = db.prepare('SELECT COALESCE(SUM(online), 0) AS n FROM clients WHERE node_id = ? AND deleted = 0').get(n.id).n;
+    const up = isOnline(n);
+    const online = up ? db.prepare('SELECT COALESCE(SUM(online), 0) AS n FROM clients WHERE node_id = ? AND deleted = 0').get(n.id).n : 0;
+    let surfeoOnline = 0;
+    if (up) {
+      const surfeo = require('./surfeo');
+      for (const a of db.prepare('SELECT * FROM app_accounts WHERE node_id = ? AND online > 0').all(n.id)) surfeoOnline += surfeo.devicesOnline(a, a.online);
+    }
+    const surfeoAccounts = db.prepare('SELECT COUNT(*) AS n FROM app_accounts WHERE node_id = ?').get(n.id).n;
     return {
       ...n,
       metrics,
       accounts,
       onlineSessions: online,
+      surfeoAccounts,
+      surfeoOnline,
       fillPct: Math.min(100, Math.round((accounts / Math.max(1, n.max_accounts)) * 100)),
-      isOnline: isOnline(n)
+      isOnline: up
     };
   });
 }
@@ -104,11 +130,17 @@ function migrateAccounts(fromId, toId, actor) {
   if (from.id === to.id) throw new Error('Choisissez un serveur de destination différent.');
   if (to.status === 'disabled') throw new Error('Le serveur de destination est désactivé.');
   // Accounts whose name already exists on the destination stay where they are.
-  const moved = db.prepare(`
-    UPDATE clients SET node_id = ?, online = 0
+  const moving = db.prepare(`
+    SELECT id, identifier, reseller_id FROM clients
     WHERE node_id = ? AND deleted = 0 AND type IN ('ssh','xray')
-      AND identifier NOT IN (SELECT identifier FROM clients WHERE node_id = ? AND deleted = 0)
-  `).run(to.id, from.id, to.id).changes;
+      AND identifier COLLATE NOCASE NOT IN (SELECT identifier FROM clients WHERE node_id = ? AND deleted = 0)
+      AND identifier COLLATE NOCASE NOT IN (SELECT username FROM app_accounts WHERE node_id = ?)
+  `).all(from.id, to.id, to.id);
+  const move = db.prepare('UPDATE clients SET node_id = ?, online = 0 WHERE id = ?');
+  db.transaction(() => {
+    for (const c of moving) { move.run(to.id, c.id); forwardUsage(from.id, c.identifier, 'client', c.id, c.reseller_id); }
+  })();
+  const moved = moving.length;
   const left = accountCount(from.id);
   audit.log(actor.type, actor.name, 'node_migrate',
     `Migration de ${moved} compte(s) de "${from.name}" vers "${to.name}"` + (left ? ` (${left} non déplacé(s) : nom déjà pris sur la destination)` : ''), null);
@@ -223,5 +255,7 @@ module.exports = {
   migrateAccounts,
   templateVars,
   ensureLocalNode,
+  liveNodeIds,
+  forwardUsage,
   isOnline
 };

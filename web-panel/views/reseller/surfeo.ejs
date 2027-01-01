@@ -1,0 +1,11 @@
+<% const S = maxSurfeo > 0 || accounts.length; %>
+<%- include('../partials/top', { title: 'Surfeo', live: '/reseller/live' }) %>
+<div class="head"><div><h1>Surfeo</h1><p><% if (S) { %><%= accounts.length %> compte<%= accounts.length > 1 ? 's' : '' %> sur <%= maxSurfeo %><%= st.surfeoRemainingGb != null ? `, ${size(st.surfeoRemainingGb)} restants` : '' %>.<% } else { %>Votre offre ne comprend pas l'appli Surfeo.<% } %></p></div>
+  <% if (S) { %><div class="acts"><a class="btn main-btn" href="/reseller/surfeo/new" data-load data-new><%- icon('plus') %>Nouveau compte</a></div><% } %></div>
+<% if (S && !r.whatsapp) { %><a class="note info" href="/reseller/settings" style="margin-bottom:12px;text-decoration:none"><%- icon('message-circle') %><span>Enregistrez votre numéro WhatsApp : vos clients s'inscriront eux-mêmes depuis l'appli, sans clé.</span></a><% } %>
+<% if (requests.length) { %><section style="margin-bottom:12px"><%- include('../partials/requests', { requests }) %></section><% } %>
+<% if (accounts.length) { %><%- include('../partials/surfeo_tools', { accounts }) %><%- include('../partials/surfeo_rows', { accounts, base: '/reseller/surfeo' }) %>
+<% } else if (S) { %><div class="card empty"><%- icon('smartphone') %><h2>Aucun compte Surfeo</h2><p>Créez un compte et envoyez la clé. Le client la colle dans l'appli et c'est prêt.</p><a class="btn main-btn" href="/reseller/surfeo/new" data-load>Créer un compte</a></div>
+<% } else { %><div class="card empty"><%- icon('smartphone') %><h2>Surfeo non inclus</h2><p>Demandez à votre administrateur d'ajouter des comptes Surfeo à votre offre.</p></div><% } %>
+<%- include('../partials/key_dialog') %>
+<%- include('../partials/bottom') %>

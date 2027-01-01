@@ -1,27 +1,35 @@
 #!/usr/bin/env python3
 """
-sen-agent - keeps this tunnel server in line with the SEN PANEL master.
+sen-agent - keeps this tunnel server in line with the Surfeo master panel.
 
+Every 5 s:   reads the traffic of each open SSH session, so that a short session counts too.
 Every 30 s:
-  1. GET  <master>/api/node/v1/state   accounts that must exist here
-  2. applies them: SSH system users (+ users.db for the limiter), V2Ray (Xray) users
-  3. POST <master>/api/node/v1/report  traffic deltas, online sessions, load
+  1. counts the traffic so far (before anything is cut or deleted)
+  2. GET  <master>/api/node/v1/state   accounts that must exist here
+  3. applies them: SSH system users (+ users.db for the limiter), V2Ray (Xray) users
+  4. POST <master>/api/node/v1/report  traffic, online sessions, load
 
-Traffic that could not be reported (master unreachable) is kept and sent later.
-Only accounts the master asked for are ever touched or deleted ("managed" set).
+Traffic is sent in numbered batches: a batch whose answer got lost is sent again with the
+same number, and the master counts it once. Nothing is lost while the master is unreachable.
+Only accounts the master asked for are ever touched or deleted ("managed" set), and never
+a system or administrator account.
 Standard library only.
 """
+import grp
 import json
 import os
 import pwd
 import re
+import signal
 import ssl
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import urllib.error
 import urllib.request
+import uuid
 
 CONF = '/etc/novaxtunnel/agent.conf'
 STATE = '/etc/novaxtunnel/agent-state.json'
@@ -32,7 +40,8 @@ XRAY_CFG = '/usr/local/etc/xray/config.json'
 XRAY_SETTINGS = '/etc/novaxtunnel/xray.conf'
 GROUP = 'ffusers'
 INTERVAL = 30
-VERSION = '1.5.0'
+SAMPLE = 5            # seconds between two readings of the SSH sessions
+VERSION = '1.6.0'
 USER_RE = re.compile(r'^[a-zA-Z][a-zA-Z0-9_-]{2,31}$')
 TAG_VLESS, TAG_TROJAN = 'vless-ws', 'trojan-ws'
 TAG_VMESS, TAG_SS = 'vmess-ws', 'ss-ws'
@@ -85,7 +94,8 @@ def load_state():
     s.setdefault('pw', {})            # user -> secret applied
     s.setdefault('locked', {})        # user -> bool
     s.setdefault('last_usage', {})    # user -> last .usage value seen (ssh)
-    s.setdefault('pending', {})       # user -> bytes not yet reported
+    s.setdefault('pending', {})       # user -> bytes not yet put in a batch
+    s.setdefault('batch', None)       # {id, usage} sent, waiting for the master's answer
     s.setdefault('net', None)
     return s
 
@@ -121,6 +131,33 @@ def user_exists(u):
         return False
 
 
+ADMIN_GROUPS = ('root', 'sudo', 'wheel', 'admin')
+
+
+def is_protected(u):
+    """An existing system or administrator account (root, ubuntu, www-data...). A client with
+    that name must never take it over: its password would change, then it would be deleted."""
+    try:
+        p = pwd.getpwnam(u)
+    except KeyError:
+        return False
+    if p.pw_uid < 1000:
+        return True
+    for g in ADMIN_GROUPS:
+        try:
+            e = grp.getgrnam(g)
+        except KeyError:
+            continue
+        if u in e.gr_mem or p.pw_gid == e.gr_gid:
+            return True
+    return False
+
+
+def is_clean_secret(x):
+    """chpasswd and users.db are line based: a line break would reach another account."""
+    return isinstance(x, str) and 0 < len(x) <= 256 and not re.search(r'[\x00-\x1f\x7f]', x)
+
+
 def usage_file(u):
     return os.path.join(BW_DIR, u + '.usage')
 
@@ -150,6 +187,9 @@ def apply_ssh(state, wanted):
     """wanted: {user: account} for kind ssh."""
     ensure_group()
     managed = state['managed']
+    for u in [x for x in wanted if managed.get(x) != 'ssh' and is_protected(x)]:
+        log(f'{u} est un compte du système : ignoré, renommez ce client dans le panel')
+        wanted.pop(u)
     for u, a in wanted.items():
         secret = a['secret']
         if not user_exists(u):
@@ -233,6 +273,15 @@ def online_sessions(users):
     return counts
 
 
+def start_time(pid):
+    """Start time of a process (clock ticks): a reused pid is then a new session."""
+    try:
+        with open(f'/proc/{pid}/stat') as f:
+            return f.read().rsplit(')', 1)[1].split()[19]
+    except (OSError, IndexError):
+        return None
+
+
 def read_wchar(pid):
     try:
         with open(f'/proc/{pid}/io') as f:
@@ -269,16 +318,17 @@ def collect_ssh_usage(state):
         u = by_uid.get(int(parts[1]))
         if not u:
             continue  # root-owned privsep monitor, or an account not managed here
-        w = read_wchar(parts[0])
-        if w is None:
+        w, born = read_wchar(parts[0]), start_time(parts[0])
+        if w is None or born is None:
             continue
-        seen.add(parts[0])
-        prev = io.get(parts[0])
+        key = f'{parts[0]}:{born}'
+        seen.add(key)
+        prev = io.get(key) or io.get(parts[0])   # agents before 1.6 stored the pid alone
         if prev is None or prev[0] != u:
             delta = 0 if baseline else w  # new session: everything since it started
         else:
             delta = w - prev[1] if w >= prev[1] else w
-        io[parts[0]] = [u, w]
+        io[key] = [u, w]
         if delta > 0:
             state['pending'][u] = state['pending'].get(u, 0) + delta
     for pid in [k for k in io if k not in seen]:
@@ -581,7 +631,33 @@ def explain(e):
     return str(e)
 
 
+def send_report(master, state, online, load):
+    """Sends the waiting batch first, then what was counted since. False when the master did
+    not answer: the same batch, with the same number, goes again at the next cycle."""
+    while True:
+        if not state['batch'] and state['pending']:
+            state['batch'] = {'id': uuid.uuid4().hex, 'usage': state['pending']}
+            state['pending'] = {}
+            save_state(state)   # the number must survive a restart, or it could count twice
+        batch = state['batch']
+        body = {'usage': batch['usage'] if batch else {}, 'online': online, 'metrics': load}
+        if batch:
+            body['id'] = batch['id']
+        try:
+            master.call('POST', '/report', body)
+        except Exception as e:  # noqa: BLE001
+            log(f'rapport non envoyé (gardé pour plus tard) : {explain(e)}')
+            return False
+        state['batch'] = None
+        if not state['pending']:
+            return True
+
+
 def cycle(master, state):
+    # Counted first: the sessions of an account that is paused or deleted below still count
+    collect_ssh_usage(state)
+    collect_xray_usage(state)
+    save_state(state)
     try:
         desired = master.call('GET', '/state')
     except Exception as e:  # noqa: BLE001
@@ -589,27 +665,16 @@ def cycle(master, state):
         log(f'maître injoignable : {explain(e)}')
 
     if desired is not None:
-        accounts = [a for a in desired.get('accounts', []) if USER_RE.match(str(a.get('user', '')))]
+        accounts = [a for a in desired.get('accounts', [])
+                    if USER_RE.match(str(a.get('user', ''))) and is_clean_secret(a.get('secret'))]
         ssh = {a['user']: a for a in accounts if a.get('kind') == 'ssh'}
         xray = [a for a in accounts if a.get('kind') == 'xray']
         apply_ssh(state, ssh)
         apply_xray(state, xray)
 
-    collect_ssh_usage(state)
-    collect_xray_usage(state)
     online = online_sessions([u for u, k in state['managed'].items() if k == 'ssh'])
     online.update(xray_online(state))   # V2Ray users: devices online (distinct IPs)
-
-    report = {
-        'usage': {u: b for u, b in state['pending'].items() if b > 0},
-        'online': online,
-        'metrics': metrics(state, sum(online.values())),
-    }
-    try:
-        master.call('POST', '/report', report)
-        state['pending'] = {}
-    except Exception as e:  # noqa: BLE001
-        log(f'rapport non envoyé (gardé pour plus tard) : {explain(e)}')
+    send_report(master, state, online, metrics(state, sum(online.values())))
     save_state(state)
     return desired is not None
 
@@ -622,7 +687,10 @@ def main():
     master = Master(conf)
     state = load_state()
     once = '--once' in sys.argv
-    while True:
+    stop = threading.Event()
+    for sig in (signal.SIGTERM, signal.SIGINT):
+        signal.signal(sig, lambda *_: stop.set())
+    while not stop.is_set():
         started = time.time()
         # agent.conf re-read every cycle: a new token works without a restart
         fresh = read_vars(CONF)
@@ -635,7 +703,13 @@ def main():
             log(f'erreur de cycle : {e}')
         if once:
             sys.exit(0 if ok else 1)
-        time.sleep(max(5, INTERVAL - (time.time() - started)))
+        end = max(started + INTERVAL, time.time() + SAMPLE)
+        while time.time() < end and not stop.wait(min(SAMPLE, max(0.1, end - time.time()))):
+            try:
+                collect_ssh_usage(state)
+            except Exception as e:  # noqa: BLE001
+                log(f'erreur de mesure : {e}')
+    save_state(state)
 
 
 if __name__ == '__main__':

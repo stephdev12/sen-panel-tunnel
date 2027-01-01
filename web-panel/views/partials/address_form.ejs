@@ -1,0 +1,7 @@
+<%- include('sheet_head', { title: 'Changer d\'adresse partout' }) %>
+<div class="sheet-b"><p class="mute">Votre domaine ou votre CloudFront a changé ? Mettez le nouveau ici : vos <%= plural(count, 'connexion') %> SSH sont corrigées d'un coup. Un champ vide ne change rien.</p>
+<form class="form" method="post" action="/admin/profiles/address">
+  <div class="field"><label for="ah">Nouveau host</label><input id="ah" name="host" inputmode="url" autocapitalize="none" autocomplete="off" spellcheck="false" placeholder="d1234.cloudfront.net"></div>
+  <div class="pair"><div class="field"><label for="ap">Port</label><input id="ap" name="port" type="number" inputmode="numeric" min="1" max="65535" placeholder="Inchangé"></div><div class="field"><label for="ac">Chemin</label><input id="ac" name="path" autocapitalize="none" autocomplete="off" spellcheck="false" placeholder="<%= currentWsPath %>"></div></div>
+  <div class="field"><label for="as">SNI</label><input id="as" name="sni" autocapitalize="none" autocomplete="off" spellcheck="false" placeholder="Inchangé"></div>
+  <div class="note bad form-err" role="alert"><%- icon('circle-alert') %><span></span></div><button class="btn main-btn full" type="submit">Changer partout</button></form></div>

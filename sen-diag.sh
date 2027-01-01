@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # =============================================================================
-# sen-diag.sh - Diagnostic de performance SEN PANEL TUNNEL (lecture seule)
+# sen-diag.sh - Diagnostic de performance Surfeo (lecture seule)
 #
 # À lancer AU MOMENT où le débit baisse (beaucoup d'utilisateurs connectés) :
 #   sudo bash /opt/nova-x-tunnel/sen-diag.sh
@@ -21,7 +21,7 @@ if (( FIX )); then
   echo "== CORRECTIONS"
   mkdir -p /etc/ssh/sshd_config.d
   cat > /etc/ssh/sshd_config.d/01-sen-limits.conf <<'EOF'
-# SEN PANEL: many clients connect at once (and Surfeo opens several sessions per phone).
+# Surfeo: many clients connect at once (and Surfeo opens several sessions per phone).
 # Default MaxStartups 10:30:100 randomly drops new SSH handshakes under load.
 MaxStartups 500:30:1000
 MaxSessions 200
@@ -36,7 +36,7 @@ EOF
     rm -f /etc/ssh/sshd_config.d/01-sen-limits.conf; echo "  sshd : configuration refusée, rien changé"
   fi
   cat > /etc/sysctl.d/97-sen-capacity.conf <<'EOF'
-# SEN PANEL: room for many simultaneous connections
+# Surfeo: room for many simultaneous connections
 net.netfilter.nf_conntrack_max = 524288
 net.core.somaxconn = 4096
 net.ipv4.tcp_max_syn_backlog = 8192
@@ -49,7 +49,7 @@ EOF
   FIF=$(ip -4 route ls 2>/dev/null | awk '/^default/ {for(i=1;i<=NF;i++) if($i=="dev") {print $(i+1); exit}}')
   if [[ -n "$FIF" ]] && ! tc qdisc show dev "$FIF" 2>/dev/null | head -1 | grep -q ' fq '; then
     tc qdisc replace dev "$FIF" root fq 2>/dev/null && echo "  interface $FIF : file d'attente fq (adaptée à BBR)"
-    printf '[Unit]\nDescription=SEN PANEL: fq qdisc on %s (BBR pacing)\nAfter=network-online.target\n[Service]\nType=oneshot\nExecStart=/usr/sbin/tc qdisc replace dev %s root fq\n[Install]\nWantedBy=multi-user.target\n' "$FIF" "$FIF" > /etc/systemd/system/sen-qdisc.service
+    printf '[Unit]\nDescription=Surfeo: fq qdisc on %s (BBR pacing)\nAfter=network-online.target\n[Service]\nType=oneshot\nExecStart=/usr/sbin/tc qdisc replace dev %s root fq\n[Install]\nWantedBy=multi-user.target\n' "$FIF" "$FIF" > /etc/systemd/system/sen-qdisc.service
     systemctl daemon-reload; systemctl enable sen-qdisc >/dev/null 2>&1
   fi
   echo

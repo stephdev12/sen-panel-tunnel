@@ -1,0 +1,16 @@
+<% if (locals.createdKey) { const k = createdKey; const msg = `Votre accès Surfeo\n\nOuvrez l'appli Surfeo et collez cette clé d'activation :\n${k.key}`; %>
+<dialog class="sheet" id="key" data-auto aria-labelledby="key-t"><div class="grab"></div>
+  <div class="sheet-h"><h2 id="key-t">Clé de <%= k.name %></h2><button class="round" type="button" data-close aria-label="Fermer"><%- icon('x') %></button></div>
+  <div class="sheet-b">
+    <div class="note warn"><%- icon('triangle-alert') %><span>Envoyez-la maintenant : elle ne sera plus affichée.</span></div>
+    <div class="kv"><button type="button" data-copy="<%= k.key %>" data-copied="Clé copiée"><span class="grow"><span class="k">Clé d'activation</span><span class="v mono" style="font-size:17px"><%= k.key %></span></span><%- icon('copy') %></button></div>
+    <div class="tiles">
+      <a class="tile key" href="https://wa.me/?text=<%= encodeURIComponent(msg) %>" target="_blank" rel="noopener noreferrer"><%- icon('message-circle') %>WhatsApp</a>
+      <button class="tile" type="button" data-copy="<%= k.key %>" data-copied="Clé copiée"><%- icon('copy') %>Copier</button>
+      <button class="tile" type="button" data-share="<%= msg %>"><%- icon('share-2') %>Partager</button>
+    </div>
+    <p class="hint"><%= k.deviceId ? `Elle ne marche que sur le téléphone ${k.deviceId}.` : `Elle s'attache au premier téléphone qui l'utilise (${plural(k.maxDevices || 1, 'téléphone')} au maximum).` %></p>
+    <button class="btn full" type="button" data-close>J'ai envoyé la clé</button>
+  </div>
+</dialog>
+<% } %>

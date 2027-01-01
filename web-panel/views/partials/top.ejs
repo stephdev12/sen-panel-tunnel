@@ -1,0 +1,37 @@
+<%- include('head', { title }) %>
+<%
+  const cur = locals.nav || '';
+  const reqs = locals.pendingCount || 0;
+  const A = role === 'admin';
+  const sub = !A && locals.me && me.is_subadmin;
+  // Barre du bas (téléphone) : 5 entrées au plus. Barre latérale (ordinateur) : tout.
+  const tabs = A
+    ? [['home', '/admin', 'house', 'Accueil'], ['resellers', '/admin/resellers', 'users', 'Revendeurs'], ['surfeo', '/admin/app-accounts', 'smartphone', 'Surfeo'], ['nodes', '/admin/nodes', 'server', 'Serveurs']]
+    : [['home', '/reseller', 'house', 'Accueil'], ['clients', '/reseller/clients', 'users', 'Clients'], ['surfeo', '/reseller/surfeo', 'smartphone', 'Surfeo'],
+       ...(sub ? [['team', '/reseller/team', 'contact', 'Revendeurs']] : []), ['settings', '/reseller/settings', 'settings', 'Réglages']];
+  const more = A ? [['/admin/types', 'plug', 'Connexions', 'connections'], ['/admin/system', 'gauge', 'Système'], ['/admin/activity', 'activity', 'Activité'], ['/admin/servers', 'waypoints', 'Annuaire Surfeo'], ['/admin/account', 'settings', 'Mon compte']] : [];
+%>
+<body<% if (locals.live) { %> data-live="<%= live %>"<% } %><% if (locals.autoload) { %> data-autoload="<%= autoload %>"<% } %>>
+<div class="shell">
+  <nav class="side" aria-label="Menu">
+    <a class="brand" href="<%= A ? '/admin' : '/reseller' %>"><img src="/img/logo.png?v=<%= assetV %>" alt="" width="34" height="34">Surfeo</a>
+    <% tabs.forEach(([k, href, ic, label]) => { %>
+      <a class="it <%= cur === k ? 'on' : '' %>" href="<%= href %>"<% if (cur === k) { %> aria-current="page"<% } %>><%- icon(ic) %><%= label %><% if (k === 'surfeo' && !A) { %><span class="badge" data-badge="requests"<%= reqs ? '' : ' hidden' %>><%= reqs %></span><% } %></a>
+    <% }) %>
+    <% if (A) { %>
+      <div class="cap">Configuration</div>
+      <% more.forEach(([href, ic, label, k]) => { const on = k ? cur === k : currentPath === href; %>
+        <a class="it <%= on ? 'on' : '' %>" href="<%= href %>"<% if (on) { %> aria-current="page"<% } %>><%- icon(ic) %><%= label %></a>
+      <% }) %>
+    <% } %>
+    <div class="end">
+      <form method="post" action="/logout" data-plain><button class="it" type="submit"><%- icon('log-out') %>Se déconnecter</button></form>
+    </div>
+  </nav>
+  <main class="main">
+    <div class="topbar">
+      <a class="brand" href="<%= A ? '/admin' : '/reseller' %>"><img src="/img/logo.png?v=<%= assetV %>" alt="" width="30" height="30">Surfeo</a>
+    </div>
+    <% if (impersonator) { %>
+      <div class="visit"><span>Vous êtes dans l'espace de <b><%= username %></b>.</span><form method="post" action="/reseller/exit-impersonation"><button class="btn on-bg" type="submit">Revenir</button></form></div>
+    <% } %>

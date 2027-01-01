@@ -82,7 +82,10 @@ process.stdout.write(JSON.stringify({
   clients,
   surfeo: {
     // keys are HMAC-hashed with this panel's secret: needed for unused keys to keep working
-    keySecret: env.ACTIVATION_KEY_SECRET || env.SESSION_SECRET || 'sen-panel-secret-key-salt',
+    // (mémorisé dans la base depuis la v4 ; la dernière valeur est l'ancien défaut, à ne pas changer)
+    keySecret: env.ACTIVATION_KEY_SECRET
+      || (tableExists('settings') ? (all("SELECT value FROM settings WHERE key = 'activation_key_secret'")[0] || {}).value : '')
+      || env.SESSION_SECRET || 'change-this-secret-in-.env',
     serverCode: (env.SERVER_CODE || 'SEN').toUpperCase(),
     profiles: tableExists('connection_profiles') ? all('SELECT * FROM connection_profiles') : [],
     accounts: appAccounts,
