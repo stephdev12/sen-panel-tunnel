@@ -43,7 +43,7 @@
         var val = function (k) { return fill(form.elements['v2_' + k].value, v); }, tls = box(form, 'v2_tls').checked, path = val('path') || conf.paths[kind()];
         if (path[0] !== '/') path = '/' + path;
         v.path = path; v.host = val('host');
-        v.link = (kind() === 'v2ray_vless' ? 'vless' : 'trojan') + '://5f1c…e2@' + val('address') + ':' + val('port') + '?security=' + (tls ? 'tls&sni=' + val('sni') : 'none') + '&type=ws&host=' + val('host') + '&path=' + path;
+        v.link = (kind() === 'v2ray_vless' ? 'vless' : 'trojan') + '://5f1c…e2@' + val('address') + ':' + val('port') + '?security=' + (tls ? 'tls&sni=' + val('sni') + (box(form, 'v2_insecure').checked ? '&allowInsecure=1' : '') : 'none') + '&type=ws&host=' + val('host') + '&path=' + path;
       }
       return v;
     }

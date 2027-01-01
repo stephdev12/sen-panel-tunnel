@@ -44,6 +44,9 @@ L'ancien nom, `novaxpanel`, marche toujours.
   il remarche dès que le revendeur colle la clé.
 - SSH : jamais d'abonnement. NPV Tunnel refuse le SSH dans un abonnement, donc il
   n'affiche pas le forfait : le message d'ouverture donne la page de suivi.
+- V2Ray : `allowInsecure` est allumé dans chaque lien, fichier et abonnement (type → **Accepter tous les
+  certificats**). Les applis au moteur Xray de mi-2026 ou plus récent, comme v2rayNG, refusent ces
+  liens : éteindre l'option dans le type qui leur est destiné.
 - L'abonnement (`/sub/…`) demande un panel ouvert par son nom de domaine, en https.
 - Le mode SSH de NPV se déduit des lignes du type (port, payload, proxy, SNI). Un type avec plusieurs
   lignes « Payload … » donne une connexion par payload.

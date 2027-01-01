@@ -122,7 +122,7 @@ function normPin(v) {
 }
 
 /**
- * Certificate pin for a V2Ray profile marked "certificat auto-signé": the manual fingerprint
+ * Certificate pin for a V2Ray profile that accepts any certificate ("accepter tous les certificats"): the manual fingerprint
  * of the profile, else the one reported by the agent of the account's server (port 443).
  * Xray 26 removed allowInsecure: a self-signed certificate is accepted only when pinned.
  */
