@@ -18,7 +18,7 @@ function view(o) {
   const app = kind === 'app';
   const used = app ? usage.appBytes(row) : usage.clientBytes(row);
   const total = row.quota_gb > 0 ? Math.round(row.quota_gb * 1024 ** 3) : 0;
-  let state = app ? ui.surfeoState(row) : ui.clientState({ ...row, usageGb: clientUsageGb(row) });
+  let state = app ? ui.surfeoState({ ...row, usageGb: used / 1024 ** 3 }) : ui.clientState({ ...row, usageGb: clientUsageGb(row) });
   // même règle que les serveurs : si l'accès est coupé, la page ne dit pas « actif »
   if (app && state === 'active' && !surfeo.isUsable(row)) state = 'locked';
   if (state === 'active' && total && used >= total) state = 'quota';

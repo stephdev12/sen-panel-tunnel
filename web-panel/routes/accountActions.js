@@ -142,7 +142,7 @@ function surfeoActions(router, { prefix, find, home, actor, base, byAdmin }) {
     const a = find(req, req.params.id);
     if (!a) return res.status(404).render('message', { title: 'Compte introuvable', text: 'Il a peut-être été supprimé.' });
     return res.sheet('partials/surfeo_detail', {
-      nav: 'surfeo', backTo: home(req, a), base: prefixUrl(req), byAdmin, a: viewSurfeo('a.id = ?', a.id)[0], history: usage.last14('app', a)
+      nav: 'surfeo', backTo: home(req, a), base: prefixUrl(req), byAdmin, a: viewSurfeo('a.id = ?', a.id)[0], paused: surfeo.pauseReason(a), history: usage.last14('app', a)
     });
   });
   const prefixUrl = (req) => req.baseUrl + prefix;

@@ -229,7 +229,7 @@ function move(fromId, toId, { remove = false, actor }) {
       const p = profileOf.get(a.profile_id);
       const used = a.node_id ? a.usage_bytes : system.appAccountUsageBytes(a);
       putApp.run(to.id, rename(a.username, a.reseller_id), p && ofFrom(p) ? eq.profileFor(p, to) : a.profile_id, used || 0, a.id);
-      if (a.node_id) nodes.forwardUsage(from.id, a.username, 'app', a.id, a.reseller_id); else legacy.push(a);
+      if (a.node_id) nodes.forwardUsage(from.id, a.username, 'app', a.id, a.reseller_id, offers.surfeo.nameOf(a)); else legacy.push(a);
     }
 
     // Revendeurs et sous-admins : ils créent désormais là-bas, avec les mêmes types et connexions

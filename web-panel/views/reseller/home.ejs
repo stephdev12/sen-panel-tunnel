@@ -20,16 +20,20 @@
   <% if (S) { quota('Quota Surfeo', 'smartphone', st.surfeo, 'surfeo', `${plural(st.surfeo.count, 'compte')} sur ${nb(maxS, 0)}`, '/reseller/surfeo'); } %>
 </div>
 
-<div class="grid wide-l" style="margin-top:12px;align-items:start">
+<% const both = [st.offers, st.surfeoOffers].filter((x) => x && x.length).length === 2; %>
+<div class="grid <%= both ? 'g2' : 'wide-l' %>" style="margin-top:12px;align-items:start">
   <% if (st.offers && st.offers.length) { %><div class="card"><div class="card-h"><h2>Par type</h2></div><%- include('../partials/offer_rows', { offers: st.offers }) %></div><% } %>
+  <% if (st.surfeoOffers && st.surfeoOffers.length) { %><div class="card"><div class="card-h"><h2>Par connexion Surfeo</h2></div><%- include('../partials/offer_rows', { offers: st.surfeoOffers, live: 's' }) %></div><% } %>
+<% if (both) { %></div>
+<div class="grid" style="margin-top:12px"><% } %>
   <div class="card"><div class="card-h"><h2>Bientôt finis</h2></div>
   <% if (ending.length) { %><div class="rows"><% ending.slice(0, 8).forEach((c) => { %><a class="row" href="/reseller/<%= c.kind %>/<%= c.id %>" data-load><span class="tile-ic warn"><%- initials(c.name) %></span><span class="grow"><span class="t cut"><%= c.name %></span><span class="d"><%= c.sub %>, <%= left(c.end).toLowerCase() %></span></span><span class="btn">Renouveler</span></a><% }) %></div>
   <% } else { %><p class="mute">Aucun forfait ne se termine dans les 3 jours.</p><% } %>
   <% if (stopped || surfeoStopped) { %><div class="rows" style="margin-top:8px"><% if (stopped) { %><a class="row" href="/reseller/clients#fin"><span class="grow"><span class="t"><%= plural(stopped, 'client') %> à l'arrêt</span><span class="d">Date ou données épuisées</span></span><%- icon('chevron-right') %></a><% } %><% if (surfeoStopped) { %><a class="row" href="/reseller/surfeo#fin"><span class="grow"><span class="t"><%= plural(surfeoStopped, 'compte') %> Surfeo à l'arrêt</span><span class="d">Date ou données épuisées</span></span><%- icon('chevron-right') %></a><% } %></div><% } %></div>
 </div>
-<% if (sub || r.expiry_date || st.surfeo.end) { %><div class="list" style="margin-top:12px"><div class="rows">
+<% if (sub || r.expiry_date || (st.surfeo.end && !st.surfeoOffers)) { %><div class="list" style="margin-top:12px"><div class="rows">
   <% if (r.expiry_date) { %><div class="row"><span class="tile-ic"><%- icon('calendar') %></span><span class="grow"><span class="t">Votre compte</span><span class="d">Jusqu'au <%= date(r.expiry_date) %></span></span><span class="tag"><%= left(r.expiry_date) %></span></div><% } %>
-  <% if (S && st.surfeo.end) { %><div class="row"><span class="tile-ic blue"><%- icon('calendar') %></span><span class="grow"><span class="t">Votre offre Surfeo</span><span class="d">Jusqu'au <%= date(st.surfeo.end) %></span></span><span class="tag"><%= left(st.surfeo.end) %></span></div><% } %>
+  <% if (S && st.surfeo.end && !st.surfeoOffers) { %><div class="row"><span class="tile-ic blue"><%- icon('calendar') %></span><span class="grow"><span class="t">Votre offre Surfeo</span><span class="d">Jusqu'au <%= date(st.surfeo.end) %></span></span><span class="tag"><%= left(st.surfeo.end) %></span></div><% } %>
   <% if (sub) { %><a class="row" href="/reseller/team"><span class="tile-ic"><%- icon('contact') %></span><span class="grow"><span class="t"><%= plural(sub.childCount, 'revendeur') %><%= r.child_limit > 0 ? ' sur ' + r.child_limit : '' %></span><span class="d">Ce qu'ils consomment est compté dans vos quotas</span></span><%- icon('chevron-right') %></a><% } %>
 </div></div><% } %>
 

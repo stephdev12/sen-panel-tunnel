@@ -1,6 +1,9 @@
 <% const PI = { ssh: 'globe', v2ray: 'zap' }; const PT = { ssh: 'SSH WebSocket', v2ray: 'V2Ray' }; %>
+<%# Connexion Surfeo du compte. Avec un quota par connexion : ce qu'il reste sur chacune, et celles qui sont fermées. %>
+<% const shut = (p) => !!(p.offer && (p.offer.blocked || !p.offer.placesLeft)); const first = profiles.find((p) => !shut(p)); %>
 <% if (profiles.length > 1) { %>
 <div class="field"><span class="lab">Connexion</span><div class="pick" role="radiogroup">
-  <% profiles.forEach((p, i) => { %><label><input type="radio" name="profile_id" value="<%= p.id %>"<%= i === 0 ? ' checked' : '' %>><span class="tile-ic"><%- icon(PI[p.type] || 'radio') %></span><span class="grow"><span class="t"><%= p.name %></span><span class="d"><%= PT[p.type] || 'UDP' %><%= p.node_name ? ' · ' + p.node_name : '' %></span></span></label><% }) %>
+  <% profiles.forEach((p) => { %><label><input type="radio" name="profile_id" value="<%= p.id %>"<%= p === first ? ' checked' : '' %><%= shut(p) ? ' disabled' : '' %>><span class="tile-ic"><%- icon(PI[p.type] || 'radio') %></span><span class="grow"><span class="t"><%= p.name %></span><span class="d"><%= p.offer ? offerLeft(p.offer) : (PT[p.type] || 'UDP') + (p.node_name ? ' · ' + p.node_name : '') %></span></span></label><% }) %>
 </div></div>
 <% } else { %><input type="hidden" name="profile_id" value="<%= profiles[0].id %>"><% } %>
+<% profiles.filter((p) => p.offer && p.offer.end && !shut(p)).forEach((p) => { %><p class="note" data-when="profile_id=<%= p.id %>"><%- icon('calendar') %><span>L'offre « <%= p.offer.name %> » s'arrête le <%= date(p.offer.end).split(' à ')[0] %> : ses comptes aussi, sauf si elle est prolongée.</span></p><% }) %>

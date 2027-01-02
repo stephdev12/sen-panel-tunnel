@@ -39,7 +39,14 @@ const usageText = (usedGb, quotaGb) => (quotaGb > 0 ? `${size(usedGb)} sur ${siz
 /** « 12 Go consommés, 38 Go restants » pour une offre ou un total */
 const quotaText = (o) => (o.leftGb == null ? `${size(o.usedGb)} consommés` : `${size(o.usedGb)} consommés, ${size(o.leftGb)} restants`);
 /** Une ligne d'offre : « 12 Go sur 50 Go · 4 places sur 10 » */
-const offerText = (o) => [o.measured === false ? '' : (o.quotaGb ? `${size(o.usedGb)} sur ${size(o.quotaGb)}` : `${size(o.usedGb)}, sans limite`), `${plural(o.places, 'place')} sur ${nb(o.max, 0)}`].filter(Boolean).join(' · ');
+const offerText = (o) => [o.measured === false ? '' : (o.quotaGb ? `${size(o.usedGb)} sur ${size(o.quotaGb)}` : `${size(o.usedGb)}, sans limite`), `${plural(o.places, o.unit)} sur ${nb(o.max, 0)}`].filter(Boolean).join(' · ');
+/** Ce qu'il reste à vendre sur une ligne : « 38 Go, 6 places restants », ou pourquoi elle est fermée */
+function offerLeft(o) {
+  if (o.blocked) return o.blocked === 'expired' ? 'Terminé' : 'Données épuisées';
+  if (!o.placesLeft) return o.unit === 'place' ? 'Plus de place' : 'Plus de compte libre';
+  const end = o.leftGb != null || o.unit === 'compte' ? 'restant' : 'restante';
+  return [o.leftGb != null ? size(o.leftGb) : '', plural(o.placesLeft, o.unit)].filter(Boolean).join(', ') + ' ' + end + (o.leftGb != null || o.placesLeft > 1 ? 's' : '');
+}
 
 /** « 14/05/2026 à 18:30 » ; vide = « Sans fin » */
 function date(v) {
@@ -116,13 +123,15 @@ function surfeoState(a) {
   if (expiry.isExpired(a.expiry_date)) return 'expired';
   if (a.state === 'pending') return 'pending';
   if (a.state === 'active') return 'active';
-  return a.state === 'expired' ? 'expired' : 'quota';
+  if (a.state === 'expired') return 'expired';
+  // arrêté alors qu'il lui reste des données : c'est l'offre de son revendeur qui est épuisée ou terminée
+  return a.usageGb != null && !(a.quota_gb > 0 && a.usageGb >= a.quota_gb) ? 'locked' : 'quota';
 }
 
 const initials = (s) => esc(String(s || '?').replace(/[^\p{L}\p{N}]+/gu, ' ').trim().split(' ').map((w) => w[0]).slice(0, 2).join('').toUpperCase() || '?');
 
 const helpers = {
-  esc, nb, plural, icon, leftMs, bytes, bytesParts, size, sizeParts, usageText, quotaText, offerText, date, ago, left, daysLeft, dateInput, pct, meter, pill,
+  esc, nb, plural, icon, leftMs, bytes, bytesParts, size, sizeParts, usageText, quotaText, offerText, offerLeft, date, ago, left, daysLeft, dateInput, pct, meter, pill,
   clientState, surfeoState, initials
 };
 

@@ -101,7 +101,7 @@ function save({ id, nodeId, name, kind, lines, v2, note, isActive }) {
     if (!before || before.name === String(name).trim()) { write(); return id; }
     // les revendeurs qui ont ce type dans leur offre le gardent sous son nouveau nom
     const offers = require('./offers');
-    offers.keepUsed(() => { write(); offers.typeRenamed(nodeId, before.name, String(name).trim()); });
+    offers.keepUsed(() => { write(); offers.renamedOn(nodeId, before.name, String(name).trim()); });
     return id;
   }
   return db.prepare('INSERT INTO client_types (node_id, name, kind, fields, note, is_active) VALUES (?, ?, ?, ?, ?, ?)')

@@ -2,7 +2,6 @@
    const Z = st.offers ? st.offers.find((o) => o.key === '#zivpn') : null; const zok = zivpn && (!Z || !Z.blocked);
    const list = server.types.slice(); const ko = (t) => !!(t.offer && (t.offer.blocked || !t.offer.placesLeft)); const open = list.filter((t) => !ko(t));
    const sold = (list.length || zivpn) && !open.length && !zok;
-   const rest = (o) => (o.blocked ? (o.blocked === 'expired' ? 'Terminé' : 'Données épuisées') : (!o.placesLeft ? 'Plus de place' : [o.leftGb != null ? size(o.leftGb) : '', plural(o.placesLeft, 'place')].filter(Boolean).join(', ') + ' restant' + (o.leftGb != null || o.placesLeft > 1 ? 's' : 'e')));
    const first = open[0] || null; const none = !list.length && !zivpn; const KI = { ssh: 'globe', udp_custom: 'radio', v2ray_vless: 'zap', v2ray_trojan: 'shield-check' };
    const freeDev = st.total.free;
    const ask = list.filter((t) => t.ask); const withPwd = [...list.filter((t) => !t.kind.startsWith('v2ray')).map((t) => t.id), ...(zivpn ? ['zivpn'] : [])]; %>
@@ -20,8 +19,8 @@
   <form class="form" method="post" action="<%= action %>">
     <% if (list.length + (zivpn ? 1 : 0) > 1) { %>
     <div class="field"><span class="lab">Type de compte</span><div class="pick" role="radiogroup">
-      <% list.forEach((t) => { %><label><input type="radio" name="type_id" value="<%= t.id %>"<%= t === first ? ' checked' : '' %><%= ko(t) ? ' disabled' : '' %>><span class="tile-ic"><%- icon(KI[t.kind] || 'plug') %></span><span class="grow"><span class="t"><%= t.name %></span><span class="d"><%= t.offer ? rest(t.offer) : t.kindLabel %></span></span></label><% }) %>
-      <% if (zivpn) { %><label><input type="radio" name="type_id" value="zivpn"<%= open.length ? '' : ' checked' %><%= zok ? '' : ' disabled' %>><span class="tile-ic"><%- icon('radio') %></span><span class="grow"><span class="t">ZiVPN</span><span class="d"><%= Z ? rest(Z) : 'Un mot de passe seulement' %></span></span></label><% } %>
+      <% list.forEach((t) => { %><label><input type="radio" name="type_id" value="<%= t.id %>"<%= t === first ? ' checked' : '' %><%= ko(t) ? ' disabled' : '' %>><span class="tile-ic"><%- icon(KI[t.kind] || 'plug') %></span><span class="grow"><span class="t"><%= t.name %></span><span class="d"><%= t.offer ? offerLeft(t.offer) : t.kindLabel %></span></span></label><% }) %>
+      <% if (zivpn) { %><label><input type="radio" name="type_id" value="zivpn"<%= open.length ? '' : ' checked' %><%= zok ? '' : ' disabled' %>><span class="tile-ic"><%- icon('radio') %></span><span class="grow"><span class="t">ZiVPN</span><span class="d"><%= Z ? offerLeft(Z) : 'Un mot de passe seulement' %></span></span></label><% } %>
     </div></div>
     <% } else { %><input type="hidden" name="type_id" value="<%= list.length ? list[0].id : 'zivpn' %>"><% } %>
     <% if (list.length) { %>
@@ -31,7 +30,7 @@
       <div class="field"><label for="uu">UUID <span class="opt">facultatif</span></label><input id="uu" name="uuid" class="mono" autocomplete="off" autocapitalize="none" spellcheck="false" placeholder="Vide : créé pour vous"></div></div><% } %>
     <% if (withPwd.length) { %><div class="field" data-when="type_id=<%= withPwd.join('|') %>"><label for="pw">Mot de passe <span class="opt">facultatif</span></label><input id="pw" name="password" autocomplete="off" autocapitalize="none" spellcheck="false" placeholder="Vide : choisi pour vous"></div><% } %>
     <%- include('duration', { dateName: 'expiryDate' }) %>
-    <%- include('gb', { name: 'quotaGb', label: 'Quota de données', value: null, hint: st.remainingRealGb != null ? `Il reste ${size(st.remainingRealGb)} dans l'enveloppe.` : '' }) %>
+    <%- include('gb', { name: 'quotaGb', label: 'Quota de données', value: null, hint: list.length === 1 && !zivpn && list[0].offer ? offerLeft(list[0].offer) + '.' : st.remainingRealGb != null ? `Il reste ${size(st.remainingRealGb)} dans l'enveloppe.` : '' }) %>
     <% list.filter((t) => t.offer && t.offer.end && !ko(t)).forEach((t) => { %><p class="note" data-when="type_id=<%= t.id %>"><%- icon('calendar') %><span>L'offre « <%= t.name %> » s'arrête le <%= date(t.offer.end).split(' à ')[0] %> : ses clients aussi, sauf si elle est prolongée.</span></p><% }) %>
     <details class="more"><summary><%- icon('settings') %>Options<%- icon('chevron-down') %></summary><div class="in-more">
       <% if (list.length) { %><div class="field"<% if (zivpn) { %> data-when="type_id=<%= list.map((t) => t.id).join('|') %>"<% } %>><label for="mx">Nombre d'appareils</label><input id="mx" name="maxConnections" type="number" inputmode="numeric" min="1" value="1"><p class="hint">Combien de téléphones à la fois. En SSH, chacun prend une place<%= st.offers ? '' : ` : encore ${freeDev} disponible${freeDev > 1 ? 's' : ''}` %>.</p></div><% } %>

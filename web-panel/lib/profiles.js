@@ -1,4 +1,5 @@
 // Connexions de l'appli Surfeo (table connection_profiles) : lecture du formulaire et réglages.
+const db = require('../db/database');
 const surfeo = require('./surfeo');
 const settings = require('./settings');
 const input = require('./input');
@@ -76,4 +77,12 @@ function toForm(type, p) {
   };
 }
 
-module.exports = { KINDS, read, toForm, payloadFor, withSlash };
+/** Un serveur change de nom : ses connexions nommées « Orange (ancien nom) » suivent. */
+function followNodeName(node, name) {
+  const end = ` (${node.name})`.toLowerCase();
+  for (const p of db.prepare(`SELECT id, name FROM connection_profiles WHERE node_id = ? ${node.is_local ? 'OR node_id IS NULL' : ''}`).all(node.id)) {
+    if (p.name.toLowerCase().endsWith(end)) db.prepare('UPDATE connection_profiles SET name = ? WHERE id = ?').run(`${p.name.slice(0, -end.length)} (${name})`, p.id);
+  }
+}
+
+module.exports = { KINDS, read, toForm, payloadFor, withSlash, followNodeName };

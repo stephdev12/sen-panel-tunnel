@@ -53,15 +53,22 @@ const act = (to, fn) => async (req, res) => {
   try { return res.done(to, await fn(req, res)); } catch (e) { return res.fail(to, e); }
 };
 
-/** Profils Surfeo du serveur attribué au revendeur : les seuls qu'il peut utiliser. */
-function profilesForNode(nodeId) {
-  const node = nodeId ? db.prepare('SELECT id, is_local FROM nodes WHERE id = ?').get(nodeId) : null;
+/**
+ * Connexions Surfeo qu'il peut vendre : celles de son serveur, et avec un quota par connexion seulement
+ * celles que l'admin lui a données. `offer` = ce qu'il lui reste pour chacune.
+ */
+function profilesOf(reseller) {
+  const node = reseller.node_id ? db.prepare('SELECT id, is_local FROM nodes WHERE id = ?').get(reseller.node_id) : null;
   if (!node) return [];
-  // Les profils sans serveur appartiennent au serveur principal
-  return db.prepare(`SELECT * FROM connection_profiles WHERE is_active = 1 AND (node_id = ? ${node.is_local ? 'OR node_id IS NULL' : ''}) ORDER BY name COLLATE NOCASE`).all(node.id);
+  const mine = offers.surfeo.offersOf(reseller);
+  const up = offers.surfeo.parentOffers(reseller);
+  // Les connexions sans serveur appartiennent au serveur principal
+  return db.prepare(`SELECT * FROM connection_profiles WHERE is_active = 1 AND (node_id = ? ${node.is_local ? 'OR node_id IS NULL' : ''}) ORDER BY name COLLATE NOCASE`).all(node.id)
+    .map((p) => { const key = offers.surfeo.keyOf({ profile_id: p.id }); return { ...p, key, offer: mine ? mine.find((o) => o.key === key) || null : null }; })
+    .filter((p) => (!mine || p.offer) && (!up || offers.findIn(up, p.key)));
 }
 function pickProfile(reseller, id) {
-  const p = profilesForNode(reseller.node_id).find((x) => String(x.id) === String(id));
+  const p = profilesOf(reseller).find((x) => String(x.id) === String(id));
   if (!p) throw new Error('Choisissez une connexion de la liste.');
   return p;
 }
@@ -98,7 +105,7 @@ router.get('/', (req, res) => {
       ...endingSoon(accounts.filter((a) => a.state !== 'revoked')).map((a) => ({ id: a.id, kind: 'surfeo', name: a.client_name || a.username, sub: 'Surfeo', end: a.expiry_date }))]
       .sort((a, b) => String(a.end).localeCompare(String(b.end))),
     stopped: clients.filter((c) => ['expired', 'quota'].includes(ui.clientState(c))).length,
-    surfeoStopped: accounts.filter((a) => ['expired', 'quota'].includes(ui.surfeoState(a))).length,
+    surfeoStopped: accounts.filter((a) => ['expired', 'quota', 'locked'].includes(ui.surfeoState(a))).length,
     sub: r.is_subadmin ? subadmin.stats(r) : null
   });
 });
@@ -111,7 +118,9 @@ router.get('/live', (req, res) => {
   const pct = {}; const on = {};
   if (st.total.quotaGb) pct.data = ui.pct(st.total.usedGb, st.total.quotaGb);
   if (st.surfeo.quotaGb) pct.surfeo = ui.pct(st.surfeo.usedGb, st.surfeo.quotaGb);
-  (st.offers || []).forEach((o, i) => { text['t' + i] = ui.offerText(o); if (o.quotaGb) pct['t' + i] = ui.pct(o.usedGb, o.quotaGb); });
+  for (const [k, list] of [['t', st.offers], ['s', st.surfeoOffers]]) {
+    (list || []).forEach((o, i) => { text[k + i] = ui.offerText(o); if (o.quotaGb) pct[k + i] = ui.pct(o.usedGb, o.quotaGb); });
+  }
   for (const c of st.clients) {
     text['c' + c.id] = ui.usageText(c.usageGb, c.quota_gb); text['co' + c.id] = onlineText(c._online, c.max_connections); on['co' + c.id] = c._online > 0;
     if (c.quota_gb > 0) pct['c' + c.id] = ui.pct(c.usageGb, c.quota_gb);
@@ -155,12 +164,12 @@ router.get('/surfeo', (req, res) => {
   const r = req.reseller;
   res.render('reseller/surfeo', {
     nav: 'surfeo', r, st: quota.getResellerStats(r), maxSurfeo: maxSurfeoOf(r), accounts: shared.viewSurfeo('a.reseller_id = ?', r.id),
-    requests: requestsOf(r), profiles: profilesForNode(r.node_id), createdKey: shared.takeOnce(req, 'createdKey')
+    requests: requestsOf(r), createdKey: shared.takeOnce(req, 'createdKey')
   });
 });
 router.get('/surfeo/new', (req, res) => {
   const r = req.reseller;
-  res.sheet('partials/surfeo_new', { nav: 'surfeo', backTo: '/reseller/surfeo', action: '/reseller/surfeo/create', profiles: profilesForNode(r.node_id), nodes: null, r, st: quota.getResellerStats(r), maxSurfeo: maxSurfeoOf(r) });
+  res.sheet('partials/surfeo_new', { nav: 'surfeo', backTo: '/reseller/surfeo', action: '/reseller/surfeo/create', profiles: profilesOf(r), nodes: null, r, st: quota.getResellerStats(r), maxSurfeo: maxSurfeoOf(r) });
 });
 router.post('/surfeo/create', act('/reseller/surfeo', (req) => {
   const k = surfeo.createAccount({ reseller: req.reseller, profile: pickProfile(req.reseller, req.body.profile_id), nodeId: req.reseller.node_id || null, body: req.body });
@@ -179,7 +188,7 @@ router.get('/requests/:id(\\d+)', (req, res) => {
   if (!q) return res.status(404).render('message', { title: 'Demande introuvable', text: 'Elle a déjà été traitée.' });
   const r = req.reseller;
   return res.sheet('partials/request', {
-    nav: 'surfeo', backTo: '/reseller/surfeo', q, r, profiles: profilesForNode(r.node_id), st: quota.getResellerStats(r),
+    nav: 'surfeo', backTo: '/reseller/surfeo', q, r, profiles: profilesOf(r), st: quota.getResellerStats(r),
     accounts: db.prepare("SELECT id, username, client_name FROM app_accounts WHERE reseller_id = ? AND state != 'revoked' ORDER BY COALESCE(NULLIF(client_name, ''), username) COLLATE NOCASE").all(r.id)
   });
 });
@@ -214,7 +223,8 @@ const childForm = (req, res, r) => {
   const sub = subadmin.stats(req.reseller);
   res.sheet('partials/reseller_form', {
     nav: 'team', backTo: '/reseller/team', r, sub, nodes, zivpn: false, subadmins: [], strays: 0, fixed: { zivpn: null, other: null },
-    stats: r && !r.per_type ? quota.getResellerStats(r).total : null, groups: offers.formGroups(nodes, r, sub.offers), action: r ? `/reseller/team/${r.id}/edit` : '/reseller/team'
+    stats: r ? quota.getResellerStats(r) : null, groups: offers.formGroups(nodes, r, sub.offers),
+    surfeo: { groups: offers.surfeo.formGroups(nodes, r, sub.surfeoOffers), strays: 0, other: null, fresh: offers.surfeo.fresh(r) }, action: r ? `/reseller/team/${r.id}/edit` : '/reseller/team'
   });
 };
 team.get('/new', (req, res) => childForm(req, res, null));

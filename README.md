@@ -59,12 +59,13 @@ et ses connexions sont supprimés avec lui.
   Si le maître est injoignable, les relevés attendent.
 - **Appareils** : sessions SSH ouvertes, ou adresses différentes pour V2Ray.
 - **Quota vide ou 0** : illimité.
-- **Offre d'un revendeur** : chaque type de compte a ses Go, son nombre de places et sa date de fin ;
-  Surfeo a les siens. Un type épuisé ou terminé met en pause ses clients, pas les autres. En SSH, un
-  client prend une place par appareil. Un nouveau type n'est vendu qu'après avoir été donné au
-  revendeur, dans ses réglages.
-- **Anciens revendeurs** : ils gardent leur quota commun tant que l'admin n'allume pas « Un quota par
-  type » dans leurs réglages. Les compteurs par type partent alors de zéro.
+- **Offre d'un revendeur** : chaque type de compte et chaque connexion Surfeo a ses Go, son nombre de
+  places ou de comptes et sa date de fin. Une ligne épuisée ou terminée met en pause ses clients, pas
+  les autres. En SSH, un client prend une place par appareil. Un nouveau type ou une nouvelle connexion
+  n'est vendu qu'après avoir été donné au revendeur, dans ses réglages.
+- **Anciens revendeurs** : ils gardent leurs quotas communs tant que l'admin n'allume pas « Un quota par
+  type » ou « Un quota par connexion Surfeo » dans leurs réglages. Les nouveaux compteurs partent alors
+  de zéro.
 
 ## Fichiers NPV Tunnel
 

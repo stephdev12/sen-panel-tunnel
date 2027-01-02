@@ -1,12 +1,11 @@
-<%# Un type dans l'offre d'un revendeur : Go, clients et date de fin. n = noms des champs, o = valeurs actuelles, limit = ce qu'il reste à donner (sous-admin). %>
-<% const on = !!o || !!locals.def; const hint = limit ? [limit.leftGb != null ? size(limit.leftGb) : '', plural(limit.placesLeft, 'place')].filter(Boolean).join(' et ') : ''; %>
+<%# Une ligne de l'offre d'un revendeur : Go, clients et date de fin. n = noms des champs, o = valeurs actuelles, limit = ce qu'il reste à donner (sous-admin). %>
+<% const open = !!o || on; const hint = limit ? [limit.leftGb != null ? size(limit.leftGb) : '', plural(limit.placesLeft, limit.unit || 'place')].filter(Boolean).join(' et ') : ''; %>
 <div class="offer">
-  <% if (n.key) { %><input type="hidden" name="<%= n.key %>" value="<%= key %>"><% } %>
-  <% if (locals.off) { %><input type="hidden" name="<%= n.on %>" value="0"><% } %>
-  <label class="switch"><span class="grow"><span class="t"><%= title %></span><span class="d"><%= o && o.usedGb > 0 ? `${size(o.usedGb)} consommés` : detail %></span></span><input type="checkbox" name="<%= n.on %>" value="1"<%= on ? ' checked' : '' %>><span class="sw" aria-hidden="true"></span></label>
-  <div class="in-offer" data-when="<%= n.on %>=1"<%= on ? '' : ' hidden' %>>
+  <% if (n.key) { %><input type="hidden" name="<%= n.key %>" value="<%= key %>"><% } else { %><input type="hidden" name="<%= n.on %>" value="0"><% } %>
+  <label class="switch"><span class="grow"><span class="t"><%= title %></span><span class="d"><%= o && o.usedGb > 0 ? `${size(o.usedGb)} consommés` : detail %></span></span><input type="checkbox" name="<%= n.on %>" value="1"<%= open ? ' checked' : '' %>><span class="sw" aria-hidden="true"></span></label>
+  <div class="in-offer" data-when="<%= n.on %>=1"<%= open ? '' : ' hidden' %>>
     <% if (n.gb) { %><div class="field"><label for="<%= n.gb %>">Données</label><div class="with-unit"><input id="<%= n.gb %>" name="<%= n.gb %>" value="<%= o && o.quotaGb ? String(o.quotaGb).replace('.', ',') : '' %>" inputmode="decimal" placeholder="Illimité" autocomplete="off"><span>Go</span></div></div><% } %>
-    <div class="field"><label for="<%= n.max %>"><%= locals.count || 'Clients' %></label><input id="<%= n.max %>" name="<%= n.max %>" type="number" inputmode="numeric" min="1" value="<%= o && o.max ? o.max : locals.def || 10 %>" required></div>
+    <div class="field"><label for="<%= n.max %>"><%= count %></label><input id="<%= n.max %>" name="<%= n.max %>" type="number" inputmode="numeric" min="1" value="<%= o && o.max ? o.max : start %>" required></div>
     <div class="field wide"><label for="<%= n.end %>">Date de fin <span class="opt">facultatif</span></label><input id="<%= n.end %>" name="<%= n.end %>" type="date" value="<%= o && o.end ? dateInput(o.end).slice(0, 10) : '' %>"></div>
     <% if (hint) { %><p class="hint wide">Il vous reste <%= hint %> à donner.</p><% } %>
   </div>

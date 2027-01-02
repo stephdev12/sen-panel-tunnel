@@ -2,6 +2,7 @@
 const express = require('express');
 const db = require('../db/database');
 const nodes = require('../lib/nodes');
+const offers = require('../lib/offers');
 
 const router = express.Router();
 router.use(express.json({ limit: '5mb' })); // l'import d'un ancien panel peut être gros
@@ -119,7 +120,7 @@ router.post('/report', (req, res) => {
         } else if (f.reseller_id) {
           const col = f.kind === 'app' ? 'surfeo_consumed_quota_gb' : 'consumed_quota_gb';
           db.prepare(`UPDATE resellers SET ${col} = COALESCE(${col}, 0) + ? WHERE id = ?`).run(n / 1024 ** 3, f.reseller_id);
-          if (f.kind === 'client') require('../lib/offers').bank(f.reseller_id, f.type_name, n / 1024 ** 3);
+          (f.kind === 'app' ? offers.surfeo : offers).bank(f.reseller_id, f.type_name, n / 1024 ** 3);
         }
         if (f.reseller_id) touched.resellerIds.add(f.reseller_id);
       }

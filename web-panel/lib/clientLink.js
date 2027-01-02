@@ -328,7 +328,7 @@ function deliver(reseller, regId, { profile, quotaGb, days, maxDevices }) {
   const input = require('./input');
   const q = input.quotaGb(quotaGb) || 0;
   const maxDev = input.int(maxDevices, { def: 1, min: 1, max: 10, label: 'Nombre d\'appareils' });
-  quota.assertCanCreateSurfeoAccount(reseller, q);
+  quota.assertCanCreateSurfeoAccount(reseller, q, profile);
 
   const nodeId = reseller.node_id || null;
   surfeo.assertProfileFits(profile, nodeId);

@@ -5,6 +5,7 @@
 // Only legacy accounts without node_id are handled on this machine (lib/system).
 const db = require('../db/database');
 const system = require('./system');
+const offers = require('./offers');
 
 function isLocal(acc) { return !acc || !acc.node_id; }
 
@@ -42,9 +43,9 @@ function isUsable(acc) {
   const q = parseFloat(acc.quota_gb) || 0;
   if (q > 0 && system.appAccountUsageBytes(acc) >= q * 1024 ** 3) return false;
   if (acc.reseller_id) {
-    // enveloppe Surfeo du revendeur épuisée : même un compte pas encore activé est en pause
-    const r = db.prepare('SELECT surfeo_paused FROM resellers WHERE id = ?').get(acc.reseller_id);
-    if (r && r.surfeo_paused) return false;
+    // enveloppe Surfeo du revendeur épuisée, ou cette connexion : même un compte pas encore activé est en pause
+    const r = revendeur(acc);
+    if (r && (r.surfeo_paused || offers.surfeo.isPaused(r, acc))) return false;
   }
   return true;
 }
@@ -142,12 +143,13 @@ function assertProfileFits(profile, nodeId) {
   }
 }
 
-/** Ajoute ce que le compte a consommé au total Surfeo de son revendeur. */
+/** Ce que le compte a consommé reste compté chez son revendeur : en tout, et pour sa connexion. */
 function bankUsage(acc) {
   if (!acc.reseller_id) return 0;
   const usedGb = system.appAccountUsageBytes(acc) / Math.pow(1024, 3);
   if (usedGb > 0) {
     db.prepare('UPDATE resellers SET surfeo_consumed_quota_gb = COALESCE(surfeo_consumed_quota_gb, 0) + ? WHERE id = ?').run(usedGb, acc.reseller_id);
+    offers.surfeo.bank(acc.reseller_id, offers.surfeo.nameOf(acc), usedGb);
   }
   return usedGb;
 }
@@ -163,7 +165,7 @@ function deleteAccount(acc) {
     const fresh = db.prepare('SELECT * FROM app_accounts WHERE id = ?').get(acc.id);
     if (!fresh) return;
     bankUsage(fresh);
-    require('./nodes').forwardUsage(fresh.node_id, fresh.username, 'app', null, fresh.reseller_id);
+    require('./nodes').forwardUsage(fresh.node_id, fresh.username, 'app', null, fresh.reseller_id, offers.surfeo.nameOf(fresh));
     db.prepare('DELETE FROM activation_keys WHERE app_account_id = ?').run(acc.id);
     db.prepare('DELETE FROM app_account_devices WHERE app_account_id = ?').run(acc.id);
     db.prepare("DELETE FROM push_subscriptions WHERE owner_kind = 'app' AND owner_id = ?").run(acc.id);
@@ -197,6 +199,15 @@ function revendeur(acc) {
   return acc.reseller_id ? db.prepare('SELECT * FROM resellers WHERE id = ?').get(acc.reseller_id) : null;
 }
 
+/** Pourquoi ce compte est en pause avec son revendeur (et pas à cause de son propre forfait), ou null. */
+function pauseReason(acc) {
+  const r = revendeur(acc);
+  if (!r || acc.state === 'revoked' || require('./expiry').isExpired(acc.expiry_date || null)) return null;
+  const why = offers.surfeo.blocker(r)(acc);
+  if (why) return `En pause : « ${why.name} » est ${why.reason === 'expired' ? 'arrivé à sa date de fin' : 'épuisé'} ${why.parent ? 'chez le sous-admin' : 'dans l\'offre du revendeur'}. Il reviendra tout seul après la recharge.`;
+  return r.surfeo_paused ? 'En pause : l\'offre Surfeo du revendeur est épuisée ou terminée. Il reviendra tout seul après la recharge.' : null;
+}
+
 /** Modifie date, quota et nombre d'appareils. `byAdmin` : l'admin n'est pas limité par l'enveloppe du revendeur. */
 function editAccount(acc, body, { byAdmin = false } = {}) {
   const input = require('./input');
@@ -206,7 +217,7 @@ function editAccount(acc, body, { byAdmin = false } = {}) {
   const usedGb = system.appAccountUsageBytes(acc) / Math.pow(1024, 3);
   const r = revendeur(acc);
   if (!byAdmin && r && acc.quota_gb > 0 && quotaGb > acc.quota_gb) {
-    require('./quota').assertSurfeoQuotaFits(r, quotaGb, { alreadyUsedGb: usedGb });
+    require('./quota').assertSurfeoAccountFits(r, acc, quotaGb, { alreadyUsedGb: usedGb });
   }
   local(acc, () => system.renewSshUser(acc.username, expiryDate, maxDev, quotaGb));
   db.prepare('UPDATE app_accounts SET quota_gb = ?, expiry_date = ?, max_devices = ? WHERE id = ?').run(quotaGb, expiryDate, maxDev, acc.id);
@@ -219,8 +230,8 @@ function renewAccount(acc, { days, resetUsage }, { byAdmin = false } = {}) {
   const input = require('./input');
   const n = input.int(days, { def: 30, min: 1, max: 3650, label: 'Durée' });
   const r = revendeur(acc);
-  if (!byAdmin && r && acc.quota_gb > 0) {
-    require('./quota').assertSurfeoQuotaFits(r, acc.quota_gb, { alreadyUsedGb: resetUsage ? 0 : system.appAccountUsageBytes(acc) / Math.pow(1024, 3) });
+  if (!byAdmin && r) {
+    require('./quota').assertSurfeoAccountFits(r, acc, acc.quota_gb, { alreadyUsedGb: resetUsage ? 0 : system.appAccountUsageBytes(acc) / Math.pow(1024, 3) });
   }
   const end = input.extend(acc.expiry_date, n);
   if (resetUsage) resetTraffic(acc);
@@ -260,7 +271,7 @@ function createAccount({ reseller, profile, nodeId, body }) {
   const days = input.int(body.duration_days, { def: 0, min: 0, max: 3650, label: 'Durée' });
   const expiryDate = (days > 0 ? input.extend(null, days) : input.date(body.expiry_date)) || '';
   const maxDev = input.int(body.max_devices, { def: 2, min: 1, max: 100, label: 'Nombre d\'appareils' });
-  if (reseller) require('./quota').assertCanCreateSurfeoAccount(reseller, quotaGb);
+  if (reseller) require('./quota').assertCanCreateSurfeoAccount(reseller, quotaGb, profile);
   assertNameFree(username, nodeId);
   assertProfileFits(profile, nodeId);
 
@@ -298,7 +309,7 @@ function v2rayHosts(params) {
 }
 
 module.exports = {
-  onlineDevices, isUsable, reactivate, resetTraffic, editAccount, renewAccount, resetDevices, newKey, createAccount,
+  onlineDevices, isUsable, pauseReason, reactivate, resetTraffic, editAccount, renewAccount, resetDevices, newKey, createAccount,
   deleteAccount, v2rayHosts,
   isLocal, assertNameFree, local, nodeForProfile, PARALLEL, parallelFor, devicesOnline,
   V2RAY_PROTOCOLS, V2RAY_PATHS, SS_METHOD, isV2ray, v2rayUuid, v2rayNodeFor, assertProfileFits, normPin, v2rayPin

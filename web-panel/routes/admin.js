@@ -31,7 +31,7 @@ function withStats(r) {
   return {
     ...r, stats, daysLeft: ui.daysLeft(r.expiry_date),
     quotaPct: !r.per_type && r.data_quota_gb > 0 ? ui.pct(stats.envelopeConsumedGb, r.data_quota_gb) : null,
-    surfeoPct: r.surfeo_quota_gb > 0 ? ui.pct(stats.surfeoEnvelopeConsumedGb, r.surfeo_quota_gb) : null
+    surfeoPct: !r.surfeo_per_profile && r.surfeo_quota_gb > 0 ? ui.pct(stats.surfeoEnvelopeConsumedGb, r.surfeo_quota_gb) : null
   };
 }
 
@@ -58,12 +58,13 @@ function buildAlerts(resellers, nodeList, health) {
     if (r.status !== 'active') add('bad', 'lock', `${r.username} est en pause`, r.lock_reason === 'quota' ? 'Enveloppe épuisée' : (r.lock_reason === 'expired' ? 'Date de fin dépassée' : (r.lock_reason === 'parent' ? 'Son sous-admin est en pause' : 'Mis en pause à la main')), href);
     else if (r.daysLeft != null && r.daysLeft <= 7) add('warn', 'calendar', `${r.username} se termine bientôt`, r.daysLeft <= 1 ? 'Moins d\'un jour' : `Dans ${r.daysLeft} jours`, href);
     if (r.status === 'active' && r.quotaPct >= 85) add('warn', 'database', `${r.username} a consommé ${r.quotaPct} % de son enveloppe`, ui.usageText(r.stats.envelopeConsumedGb, r.data_quota_gb), href);
-    if (r.status === 'active') for (const o of [...(r.stats.offers || []), ...(r.stats.surfeo.max > 0 ? [{ ...r.stats.surfeo, name: 'Surfeo', surfeo: true }] : [])]) {
+    const common = !r.stats.surfeoOffers && r.stats.surfeo.max > 0 ? [{ ...r.stats.surfeo, name: 'Surfeo', common: true }] : [];
+    if (r.status === 'active') for (const o of [...(r.stats.offers || []), ...(r.stats.surfeoOffers || []).map((x) => ({ ...x, name: `Surfeo ${x.name}` })), ...common]) {
       const days = ui.daysLeft(o.end);
       const pct = ui.pct(o.usedGb, o.quotaGb);
-      if (o.blocked === 'expired') add('bad', 'calendar', `${r.username} : « ${o.name} » est terminé`, 'Ses clients de ce type sont en pause', href);
+      if (o.blocked === 'expired') add('bad', 'calendar', `${r.username} : « ${o.name} » est terminé`, o.who === 'client' ? 'Ses clients de ce type sont en pause' : 'Ses comptes Surfeo sont en pause', href);
       else if (days != null && days <= 7) add('warn', 'calendar', `${r.username} : « ${o.name} » se termine bientôt`, days <= 1 ? 'Moins d\'un jour' : `Dans ${days} jours`, href);
-      if (!o.surfeo && o.quotaGb && pct >= 85) add(o.blocked ? 'bad' : 'warn', 'database', `${r.username} : « ${o.name} » à ${pct} %`, ui.usageText(o.usedGb, o.quotaGb), href);
+      if (!o.common && o.quotaGb && pct >= 85) add(o.blocked ? 'bad' : 'warn', 'database', `${r.username} : « ${o.name} » à ${pct} %`, ui.usageText(o.usedGb, o.quotaGb), href);
     }
     if (r.surfeoPct >= 85) add(r.surfeoPct >= 100 ? 'bad' : 'warn', 'smartphone', `${r.username} : enveloppe Surfeo à ${r.surfeoPct} %`, ui.usageText(r.stats.surfeoEnvelopeConsumedGb, r.surfeo_quota_gb), href);
   }
@@ -138,7 +139,11 @@ const formData = (r = null) => {
   const byKey = new Map(((r && offers.offersOf(r)) || []).map((o) => [o.key, o]));
   const zivpnOn = zivpnInstalled() || byKey.has(offers.ZIVPN);
   return {
-  nodes, zivpn: zivpnInstalled(), stats: r && !r.per_type ? quota.getResellerStats(r).total : null, groups: offers.formGroups(nodes, r), strays: r ? offers.strays(r) : 0,
+  nodes, zivpn: zivpnInstalled(), stats: r ? quota.getResellerStats(r) : null, groups: offers.formGroups(nodes, r), strays: r ? offers.strays(r) : 0,
+  surfeo: {
+    groups: offers.surfeo.formGroups(nodes, r), strays: r ? offers.surfeo.strays(r) : 0, fresh: offers.surfeo.fresh(r),
+    other: { offer: ((r && offers.surfeo.offersOf(r)) || []).find((o) => o.key === offers.OTHER) || null }
+  },
   fixed: { zivpn: zivpnOn ? { offer: byKey.get(offers.ZIVPN) || null } : null, other: { offer: byKey.get(offers.OTHER) || null } },
   subadmins: db.prepare('SELECT id, username FROM resellers WHERE is_subadmin = 1 ORDER BY username COLLATE NOCASE').all()
   };
@@ -166,12 +171,16 @@ function readReseller(body, current) {
   // un revendeur créé avant garde son quota commun tant que l'admin ne choisit pas « un quota par type »
   const perType = !current || !!current.per_type || checked(body.per_type);
   const list = perType ? offers.read(body, { nodeId, current }) : null;
-  const surfeoOn = checked(body.surfeo_on, true);
-  if (!current && nodeId && !list.length && !surfeoOn) throw new Error('Activez au moins un type, ou Surfeo.');
+  // pareil pour Surfeo, connexion par connexion ; un revendeur qui n'avait pas Surfeo n'a rien à convertir
+  const fresh = offers.surfeo.fresh(current);
+  const perProfile = !current || !!current.surfeo_per_profile || fresh || checked(body.surfeo_per_profile);
+  const profiles = perProfile ? offers.surfeo.read(body, { nodeId, current }) : null;
+  const surfeoOn = !perProfile && checked(body.surfeo_on, true);
+  if (!current && nodeId && !list.length && !profiles.length) throw new Error('Activez au moins un type ou une connexion Surfeo.');
   const proto = new Set(JSON.parse((current && current.protocols) || '[]'));
   if (perType ? list.some((o) => o.key === offers.ZIVPN) : body.zivpn === '1') proto.add('zivpn'); else if (perType || body.zivpn === '0') proto.delete('zivpn');
   return {
-    nodeId, isSub, parentId, offers: list,
+    nodeId, isSub, parentId, offers: list, profiles: fresh && !profiles.length ? null : profiles,
     maxUsers: input.int(body.max_users, { def: current ? current.max_users || 10 : 10, min: 1, max: 100000, label: 'Nombre de clients' }),
     quotaGb: perType ? null : input.quotaGb(body.data_quota_gb, 'Enveloppe de données'),
     maxSurfeo: surfeoOn ? input.int(body.max_surfeo_users, { def: 5, min: 0, max: 100000, label: 'Nombre de comptes Surfeo' }) : 0,
@@ -197,6 +206,7 @@ router.post('/resellers', (req, res) => {
         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       `).run(username, hash, f.maxSurfeo, f.surfeoGb, f.surfeoEnd, f.protocols, f.expiry, f.notes, f.nodeId, f.isSub, f.childLimit, f.parentId);
       offers.save(row.lastInsertRowid, f.offers);
+      offers.surfeo.save(row.lastInsertRowid, f.profiles);
       return row;
     })();
     audit.log('admin', req.session.username, 'reseller_create', `${f.isSub ? 'Sous-admin' : 'Revendeur'} « ${username} » créé`, info.lastInsertRowid);
@@ -275,6 +285,7 @@ router.post('/resellers/:id/edit', onReseller((r, req, res, to) => {
       node_id = ?, is_subadmin = ?, child_limit = ?, parent_id = ? WHERE id = ?`)
       .run(f.maxUsers, f.quotaGb, f.maxSurfeo, f.surfeoGb, f.surfeoEnd, f.protocols, f.expiry, f.notes, f.nodeId, f.isSub, f.childLimit, f.parentId, r.id);
     if (f.offers) offers.save(r.id, f.offers);
+    if (f.profiles) offers.surfeo.save(r.id, f.profiles);
   });
   if (password) subadmin.setPassword(r.id, password);
   audit.log('admin', req.session.username, 'reseller_edit', `Réglages de « ${r.username} » modifiés` + (password ? ' (mot de passe changé)' : ''), r.id);
@@ -312,6 +323,7 @@ function resetCounter(kind) {
       if (app) {
         db.prepare('UPDATE resellers SET surfeo_quota_reset_offset_gb = ?, children_surfeo_consumed_gb = 0 WHERE id = ?')
           .run(st.surfeoConsumedTotalGb + (r.surfeo_quota_reset_offset_gb || 0), r.id);
+        offers.surfeo.reset(r);
       } else {
         db.prepare('UPDATE resellers SET quota_reset_offset_gb = ?, children_consumed_gb = 0 WHERE id = ?')
           .run(st.consumedTotalGb + (r.quota_reset_offset_gb || 0), r.id);
@@ -326,7 +338,7 @@ function resetCounter(kind) {
         }
       }
     })();
-    const before = ui.size(app ? st.surfeoEnvelopeConsumedGb : st.total.usedGb);
+    const before = ui.size(app ? st.surfeo.usedGb : st.total.usedGb);
     audit.log('admin', req.session.username, app ? 'reseller_reset_surfeo_quota' : 'reseller_reset_quota',
       `Compteur${app ? ' Surfeo' : ''} de « ${r.username} » remis à zéro (il était à ${before})`, r.id);
     enforceNow(r.id);
@@ -335,15 +347,17 @@ function resetCounter(kind) {
 }
 router.post('/resellers/:id/reset-quota', resetCounter('data'));
 router.post('/resellers/:id/reset-surfeo-quota', resetCounter('surfeo'));
-// Un seul type : les autres gardent leur compteur
-router.post('/resellers/:id/reset-type', onReseller((r, req, res, to) => {
-  const o = (offers.offersOf(r) || []).find((x) => x.key === String(req.body.key || ''));
-  if (!o) throw new Error('Ce type n\'est plus dans son offre.');
-  const before = ui.size(offers.reset(r, o.key));
-  audit.log('admin', req.session.username, 'reseller_reset_quota', `Compteur « ${o.name} » de « ${r.username} » remis à zéro (il était à ${before})`, r.id);
+// Un seul type, ou une seule connexion Surfeo : les autres gardent leur compteur
+const resetLine = (engine) => onReseller((r, req, res, to) => {
+  const o = (engine.offersOf(r) || []).find((x) => x.key === String(req.body.key || ''));
+  if (!o) throw new Error('Cette ligne n\'est plus dans son offre.');
+  const before = ui.size(engine.reset(r, o.key));
+  audit.log('admin', req.session.username, engine === offers ? 'reseller_reset_quota' : 'reseller_reset_surfeo_quota', `Compteur « ${o.name} » de « ${r.username} » remis à zéro (il était à ${before})`, r.id);
   enforceNow(r.id);
   res.done(to, `« ${o.name} » repart à zéro (il était à ${before}).`);
-}));
+});
+router.post('/resellers/:id/reset-type', resetLine(offers));
+router.post('/resellers/:id/reset-connection', resetLine(offers.surfeo));
 
 // « Voir son espace » : l'admin ouvre l'espace du revendeur pour l'aider. Un bandeau permet de revenir.
 router.post('/resellers/:id/impersonate', onReseller((r, req, res) => {

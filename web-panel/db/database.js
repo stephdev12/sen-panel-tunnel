@@ -496,14 +496,15 @@ CREATE TABLE IF NOT EXISTS npv_files (
 `);
 
 // ---- Offre par type -----------------------------------------------------------------------
-// Chaque type a son quota, son nombre de clients et sa date de fin (voir lib/offers.js). Les
-// revendeurs créés avant gardent leur quota commun (per_type = 0) tant que l'admin ne change rien.
-for (const col of ['per_type INTEGER NOT NULL DEFAULT 0', 'surfeo_expiry_date TEXT']) { try { db.exec(`ALTER TABLE resellers ADD COLUMN ${col}`); } catch {} }
+// Chaque type a son quota, son nombre de clients et sa date de fin (voir lib/offers.js), et chaque
+// connexion Surfeo aussi. Les revendeurs créés avant gardent leur quota commun (per_type et
+// surfeo_per_profile = 0) tant que l'admin ne change rien.
+for (const col of ['per_type INTEGER NOT NULL DEFAULT 0', 'surfeo_expiry_date TEXT', 'surfeo_per_profile INTEGER NOT NULL DEFAULT 0']) { try { db.exec(`ALTER TABLE resellers ADD COLUMN ${col}`); } catch {} }
 try { db.exec('ALTER TABLE usage_forward ADD COLUMN type_name TEXT'); } catch {}
-db.exec(`
-CREATE TABLE IF NOT EXISTS reseller_types (
+for (const table of ['reseller_types', 'reseller_profiles']) db.exec(`
+CREATE TABLE IF NOT EXISTS ${table} (
   reseller_id INTEGER NOT NULL REFERENCES resellers(id) ON DELETE CASCADE,
-  key TEXT NOT NULL,               -- nom du type en minuscules, '#zivpn' ou '#autres'
+  key TEXT NOT NULL,               -- nom en minuscules, '#zivpn' ou '#autres'
   name TEXT NOT NULL,
   enabled INTEGER NOT NULL DEFAULT 0, -- 0 = hors de l'offre : la ligne ne sert que de compteur
   quota_gb REAL,                   -- NULL = illimité
@@ -513,7 +514,8 @@ CREATE TABLE IF NOT EXISTS reseller_types (
   offset_gb REAL,                  -- compteur au dernier départ à zéro ; NULL = jamais vendu
   paused TEXT,                     -- NULL | 'quota' | 'expired'
   PRIMARY KEY (reseller_id, key)
-);
+);`);
+db.exec(`
 CREATE TABLE IF NOT EXISTS npv_keys (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   api_key TEXT NOT NULL UNIQUE,

@@ -1,7 +1,7 @@
 // Sous-admin : un revendeur (is_subadmin = 1) qui peut aussi créer des revendeurs.
 // Ses revendeurs ont parent_id = son id. Son enveloppe de données (data_quota_gb) est partagée :
 // ses propres clients ET ceux de tous ses revendeurs comptent dedans. Avec une offre par type, c'est
-// pareil type par type (voir lib/offers.js) et il partage aussi son nombre de clients.
+// pareil type par type et connexion par connexion (voir lib/offers.js) ; il partage aussi ses places.
 const bcrypt = require('bcryptjs');
 const db = require('../db/database');
 const quota = require('./quota');
@@ -11,6 +11,7 @@ const input = require('./input');
 const ui = require('./ui');
 
 const { hasQuota } = quota;
+const NO_SURFEO = { surfeoQuotaGb: null, maxSurfeoUsers: 0, surfeoEnd: null };
 
 function children(subId) {
   return db.prepare('SELECT * FROM resellers WHERE parent_id = ? ORDER BY username COLLATE NOCASE').all(subId);
@@ -35,6 +36,7 @@ function stats(sub) {
     surfeoConsumedTotalGb: own.surfeoEnvelopeConsumedGb,
     surfeoRemainingGb: own.surfeoRemainingGb,
     offers: own.offers, // null : quota commun
+    surfeoOffers: own.surfeoOffers,
     surfeoAllowed: maxSurfeo > 0,
     surfeoMaxAccounts: maxSurfeo,
     surfeoAccountsUsed,
@@ -42,11 +44,11 @@ function stats(sub) {
   };
 }
 
-/** Comptes et quota Surfeo donnés à un revendeur, dans la limite de l'enveloppe du sous-admin. */
+/** Comptes et quota Surfeo donnés à un revendeur (quota commun), dans la limite de l'enveloppe du sous-admin. */
 function readSurfeo(sub, body, st, child = null) {
   const maxSurfeo = sub.max_surfeo_users != null ? sub.max_surfeo_users : 0;
   // l'admin n'a pas ouvert Surfeo, ou le sous-admin ne le donne pas à ce revendeur
-  if (maxSurfeo === 0 || (body.surfeo_on !== undefined && ![].concat(body.surfeo_on).includes('1'))) return { surfeoQuotaGb: null, maxSurfeoUsers: 0, surfeoEnd: null };
+  if (maxSurfeo === 0 || (body.surfeo_on !== undefined && ![].concat(body.surfeo_on).includes('1'))) return NO_SURFEO;
   const surfeoEnd = body.surfeo_expiry_date === undefined ? (child && child.surfeo_expiry_date) || null : input.date(body.surfeo_expiry_date);
   const maxAcc = input.int(body.max_surfeo_users, { def: 0, min: 0, max: 100000, label: 'Nombre de comptes Surfeo' });
   const q = input.quotaGb(body.surfeo_quota_gb, 'Quota Surfeo');
@@ -78,31 +80,47 @@ function readDataQuota(sub, body, st, child = null) {
   return q;
 }
 
-/** Offre par type donnée à un revendeur, ou null s'il a un quota commun. */
-function readOffers(sub, body, nodeId, child = null) {
-  const perType = child ? child.per_type || (sub.per_type && [].concat(body.per_type || []).includes('1')) : sub.per_type;
-  if (!perType) return null;
-  const list = offers.read(body, { nodeId, current: child });
-  // ZiVPN et « Autres types » se règlent chez l'admin
-  const kept = ((child && offers.offersOf(child)) || []).filter((o) => o.key.startsWith('#') && !list.some((x) => x.key === o.key))
+/**
+ * Offre donnée à un revendeur, type par type ou connexion Surfeo par connexion (engine), ou null s'il a
+ * un quota commun. common : ce qu'il reste au sous-admin si lui-même a encore un quota commun.
+ */
+function readOffers(engine, sub, body, nodeId, child, common) {
+  const { flag } = engine;
+  const change = child && sub[flag] && ([].concat(body[flag] || []).includes('1') || common.none);
+  if (!(child ? child[flag] || change : sub[flag])) return null;
+  const list = engine.read(body, { nodeId, current: child });
+  if (common.none && !list.length) return null;
+  // ZiVPN et les lignes « autres » se règlent chez l'admin
+  const had = new Map(((child && engine.offersOf(child)) || []).map((o) => [o.key, o]));
+  const kept = [...had.values()].filter((o) => o.key.startsWith('#') && !list.some((x) => x.key === o.key))
     .map((o) => ({ key: o.key, name: o.name, quotaGb: o.quotaGb, max: o.max, end: o.end }));
-  const had = new Set(kept.map((o) => o.key));
-  for (const o of list) if (o.key.startsWith('#') && !had.has(o.key)) throw new Error('Type indisponible. Rechargez la page.');
-  if (sub.per_type) offers.assertGiven(sub, list, child);
-  else if (hasQuota(sub.data_quota_gb)) {
-    // le sous-admin a encore un quota commun : la somme des types doit y tenir
-    const old = new Map(((child && offers.offersOf(child)) || []).map((o) => [o.key, o]));
+  for (const o of list) if (o.key.startsWith('#') && !had.has(o.key)) throw new Error('Offre indisponible. Rechargez la page.');
+  if (sub[flag]) engine.assertGiven(sub, list, child);
+  else if (common.leftGb != null) {
+    // le sous-admin a encore un quota commun : la somme des lignes doit y tenir
     let ask = 0; let more = false;
     for (const o of list) {
-      const was = old.get(o.key);
+      const was = had.get(o.key);
       if (!o.quotaGb) throw new Error(`Fixez les Go de « ${o.name} » : votre propre enveloppe est limitée.`);
       ask += Math.max(0, o.quotaGb - (was ? was.usedGb : 0));
       if (!was || !was.quotaGb || o.quotaGb > was.quotaGb) more = true;
     }
-    const left = quota.getResellerStats(sub).remainingRealGb;
-    if (more && ask > left + 1e-6) throw new Error(`Il vous reste ${ui.size(left)} en tout : c'est trop.`);
+    if (more && ask > common.leftGb + 1e-6) throw new Error(`Il vous reste ${ui.size(common.leftGb)} en tout : c'est trop.`);
   }
-  return [...list, ...kept];
+  const all = [...list, ...kept];
+  if (!sub[flag] && common.places != null) {
+    const sum = all.reduce((a, o) => a + o.max, 0);
+    if (sum > common.places && sum > common.before) throw new Error(`Comptes Surfeo : il vous en reste ${common.places} à donner.`);
+  }
+  return all;
+}
+const readTypes = (sub, body, nodeId, st, child = null) => readOffers(offers, sub, body, nodeId, child, { leftGb: st.remainingGb });
+function readProfiles(sub, body, nodeId, st, child = null) {
+  const before = child ? child.max_surfeo_users || 0 : 0;
+  return readOffers(offers.surfeo, sub, body, nodeId, child, {
+    leftGb: st.surfeoRemainingGb, places: Math.max(0, st.surfeoMaxAccounts - (st.surfeoAccountsUsed - before)), before,
+    none: offers.surfeo.fresh(child) // pas encore de Surfeo : rien à convertir
+  });
 }
 
 /** Serveur d'un revendeur : celui du sous-admin par défaut, sinon un serveur ouvert existant. */
@@ -132,10 +150,11 @@ function createChild(sub, body) {
   }
   if (hasQuota(sub.data_quota_gb) && st.remainingGb <= 0) throw new Error('Votre enveloppe de données est épuisée.');
   const nodeId = readNode(sub, body);
-  const list = readOffers(sub, body, nodeId);
+  const list = readTypes(sub, body, nodeId, st);
   const quotaGb = list ? null : readDataQuota(sub, body, st);
-  const sfo = readSurfeo(sub, body, st);
-  if (list && !list.length && !sfo.maxSurfeoUsers) throw new Error('Activez au moins un type, ou Surfeo.');
+  const profiles = readProfiles(sub, body, nodeId, st);
+  const sfo = profiles ? NO_SURFEO : readSurfeo(sub, body, st);
+  if (list && !list.length && !sfo.maxSurfeoUsers && !(profiles || []).length) throw new Error('Activez au moins un type ou une connexion Surfeo.');
   const hash = bcrypt.hashSync(password, 10);
   const info = offers.keepUsed(() => {
     const row = db.prepare(`
@@ -149,6 +168,7 @@ function createChild(sub, body) {
       input.date(body.expiry_date), `[créé par ${sub.username}]`, nodeId, sub.id
     );
     if (list) offers.save(row.lastInsertRowid, list);
+    if (profiles) offers.surfeo.save(row.lastInsertRowid, profiles);
     return row;
   });
   audit.log('reseller', sub.username, 'subadmin_create_reseller', `Revendeur « ${username} » créé par le sous-admin « ${sub.username} »`, sub.id);
@@ -158,9 +178,10 @@ function createChild(sub, body) {
 function editChild(sub, child, body) {
   const st = stats(sub);
   const nodeId = readNode(sub, body, child.node_id);
-  const list = readOffers(sub, body, nodeId, child);
+  const list = readTypes(sub, body, nodeId, st, child);
   const quotaGb = list ? null : readDataQuota(sub, body, st, child);
-  const sfo = readSurfeo(sub, body, st, child);
+  const profiles = readProfiles(sub, body, nodeId, st, child);
+  const sfo = profiles ? NO_SURFEO : readSurfeo(sub, body, st, child);
   const password = input.blank(body.new_password) ? null : input.panelPassword(body.new_password);
   const maxUsers = input.int(body.max_users, { def: child.max_users || 10, min: 1, max: 100000, label: 'Nombre de clients' });
   const end = input.date(body.expiry_date);
@@ -168,6 +189,7 @@ function editChild(sub, child, body) {
     db.prepare('UPDATE resellers SET data_quota_gb = ?, max_users = ?, expiry_date = ?, node_id = ?, surfeo_quota_gb = ?, max_surfeo_users = ?, surfeo_expiry_date = ? WHERE id = ?')
       .run(quotaGb, maxUsers, end, nodeId, sfo.surfeoQuotaGb, sfo.maxSurfeoUsers, sfo.surfeoEnd, child.id);
     if (list) offers.save(child.id, list);
+    if (profiles) offers.surfeo.save(child.id, profiles);
   });
   if (password) setPassword(child.id, password);
   audit.log('reseller', sub.username, 'subadmin_edit_reseller', `Revendeur « ${child.username} » modifié` + (password ? ' (mot de passe changé)' : ''), sub.id);

@@ -42,7 +42,10 @@ function devicesOf(client, { liveNodes, localCounts } = {}) {
   return { online: n, over: max > 0 && n > max };
 }
 
-/** Chiffres d'un revendeur. `total` et `surfeo` servent à l'affichage ; `offers` = détail par type, ou null avec un quota commun. */
+/**
+ * Chiffres d'un revendeur. `total` et `surfeo` servent à l'affichage ; `offers` et `surfeoOffers` = détail
+ * par type et par connexion Surfeo, ou null avec un quota commun.
+ */
 function getResellerStats(reseller, { withOffers = true } = {}) {
   const active = getActiveClients(reseller.id);
   const usage = require('./usage');
@@ -98,6 +101,7 @@ function getResellerStats(reseller, { withOffers = true } = {}) {
   const surfeoRemainingGb = hasQuota(reseller.surfeo_quota_gb) ? Math.max(0, reseller.surfeo_quota_gb - surfeoEnvelopeGb) : null;
   const allocatedConnections = getAllocatedConnectionsSum(reseller.id);
   const perType = withOffers ? offers.offersOf(reseller) : null;
+  const perProfile = withOffers ? offers.surfeo.offersOf(reseller) : null;
   const places = Math.max(allocatedConnections, active.length);
   const total = perType ? offers.totalOf(perType) : {
     quotaGb: hasQuota(reseller.data_quota_gb) ? reseller.data_quota_gb : null, usedGb: envelopeGb, leftGb: remainingRealGb, none: false,
@@ -120,7 +124,8 @@ function getResellerStats(reseller, { withOffers = true } = {}) {
     allocatedConnections,
     offers: perType,
     total,
-    surfeo: surfeoOffer(reseller, { usedGb: surfeoEnvelopeGb, leftGb: surfeoRemainingGb, count: appAccounts.length }),
+    surfeoOffers: perProfile,
+    surfeo: perProfile ? surfeoTotal(perProfile) : surfeoOffer(reseller, { usedGb: surfeoEnvelopeGb, leftGb: surfeoRemainingGb, count: appAccounts.length }),
     clients: clientsWithLive,
     surfeoAccountCount: appAccounts.length,
     surfeoOnlineCount: surfeoOnline,
@@ -131,7 +136,12 @@ function getResellerStats(reseller, { withOffers = true } = {}) {
 }
 
 const maxSurfeoOf = (r) => (r.max_surfeo_users != null ? r.max_surfeo_users : 5);
-/** L'offre Surfeo : ses Go, son nombre de comptes et sa date de fin. */
+/** Toutes ses connexions Surfeo ensemble. */
+function surfeoTotal(list) {
+  const t = offers.totalOf(list);
+  return { ...t, count: t.places, expired: false, paused: t.blocked, blocked: null };
+}
+/** L'offre Surfeo avec un quota commun : ses Go, son nombre de comptes et sa date de fin. */
 function surfeoOffer(r, { usedGb, leftGb, count }) {
   const quotaGb = hasQuota(r.surfeo_quota_gb) ? r.surfeo_quota_gb : null;
   const expired = expiry.isExpired(r.surfeo_expiry_date);
@@ -199,7 +209,14 @@ function assertCanCreateClient(reseller, { quotaGb, protocols, maxConnections, t
   assertQuotaFits(reseller, quotaGb, { stats });
 }
 
-/** Le quota Surfeo demandé tient-il dans l'enveloppe Surfeo du revendeur ? */
+/** Ce compte Surfeo peut-il être renouvelé ou agrandi ? alreadyUsedGb : ce qu'il a déjà consommé. */
+function assertSurfeoAccountFits(reseller, acc, requestedGb, { alreadyUsedGb = 0 } = {}) {
+  const offer = offers.surfeo.assertOpen(reseller, offers.surfeo.keyOf(acc));
+  if (offer) return offers.assertFits(offer, requestedGb, alreadyUsedGb);
+  if (hasQuota(requestedGb)) assertSurfeoQuotaFits(reseller, requestedGb, { alreadyUsedGb });
+}
+
+/** Le quota Surfeo demandé tient-il dans ce qui reste au revendeur (quota commun) ? */
 function assertSurfeoQuotaFits(reseller, requestedGb, { alreadyUsedGb = 0, stats = null } = {}) {
   if (expiry.isExpired(reseller.surfeo_expiry_date)) throw new Error('Surfeo est arrivé à sa date de fin dans votre offre. Contactez votre administrateur.');
   if (!hasQuota(reseller.surfeo_quota_gb)) return;
@@ -214,11 +231,13 @@ function assertSurfeoQuotaFits(reseller, requestedGb, { alreadyUsedGb = 0, stats
 }
 
 /**
- * Création d'un compte Surfeo : utilise UNIQUEMENT les limites Surfeo (max_surfeo_users et
- * surfeo_quota_gb), jamais le quota des clients simples (data_quota_gb).
+ * Création d'un compte Surfeo : utilise UNIQUEMENT les limites Surfeo (celles de sa connexion, ou
+ * max_surfeo_users et surfeo_quota_gb avec un quota commun), jamais celles des clients simples.
  */
-function assertCanCreateSurfeoAccount(reseller, requestedQuotaGb) {
+function assertCanCreateSurfeoAccount(reseller, requestedQuotaGb, profile) {
   if (reseller.status !== 'active') throw new Error('Ce compte revendeur est en pause : création impossible.');
+  const offer = offers.surfeo.assertOpen(reseller, offers.surfeo.keyOf({ profile_id: profile.id }), { creating: true });
+  if (offer) { offers.assertPlaces(offer, 1); return offers.assertFits(offer, requestedQuotaGb); }
   const stats = getResellerStats(reseller);
   const maxSurfeo = maxSurfeoOf(reseller);
   if (stats.surfeoAccountCount >= maxSurfeo) {
@@ -238,7 +257,7 @@ module.exports = {
   maxSurfeoOf,
   assertClientFits,
   assertQuotaFits,
-  assertSurfeoQuotaFits,
+  assertSurfeoAccountFits,
   assertCanCreateClient,
   assertCanCreateSurfeoAccount,
   assertConnectionsWithinLimit

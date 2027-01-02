@@ -1,0 +1,10 @@
+<%# L'offre dans le formulaire d'un revendeur : une carte par type, ou par connexion Surfeo, du serveur choisi.
+    groups = cartes de chaque serveur ; cards = cartes fixes (ZiVPN, « autres ») ; start = nombre proposé ; empty(id du serveur) = texte s'il n'y a rien. %>
+<% const names = (f) => ({ key: f + '_key', on: f + '_on', gb: f + '_gb', max: f + '_max', end: f + '_end' }); %>
+<div class="offers">
+  <% groups.forEach((g) => { %><div class="offers" data-when="node_id=<%= g.id %>" hidden>
+    <% g.types.forEach((t) => { %><%- include('offer_card', { n: names(t.field), key: t.key, title: t.name, detail: t.detail, o: t.offer, limit: t.limit, count, start, on: isNew && g.types.length === 1 }) %><% }) %>
+    <% if (!g.types.length) { %><p class="hint"><%= empty(g.id) %></p><% } %>
+  </div><% }) %>
+  <% cards.forEach((c) => { const n = names(c.field); %><div<%- c.sub ? ' data-when="is_subadmin=1" hidden' : '' %>><%- include('offer_card', { n: c.noGb ? { ...n, gb: null } : n, key: c.key, title: c.title, detail: c.detail, o: c.offer, limit: null, count, start, on: false }) %></div><% }) %>
+</div>

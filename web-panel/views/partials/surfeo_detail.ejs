@@ -2,6 +2,7 @@
 <%- include('sheet_head', { title: nm }) %>
 <div class="sheet-b">
   <div style="display:flex;gap:8px;flex-wrap:wrap"><%- pill(s) %><span class="tag"><%= a.profile_name || 'Sans connexion' %></span><% if (byAdmin) { %><span class="tag"><%= a.reseller_name || 'Admin' %></span><% } %></div>
+  <% if (paused) { %><div class="note warn"><%- icon('pause') %><span><%= paused %></span></div><% } %>
   <% if (s === 'pending') { %><div class="note info"><%- icon('key-round') %><span>En attente : le client doit encore entrer sa clé dans Surfeo<% if (a.key_last4) { %> (elle finit par <b><%= a.key_last4 %></b>)<% } %>. Clé perdue ? Créez-en une nouvelle.</span></div><% } %>
 
   <div class="stack" style="gap:8px">

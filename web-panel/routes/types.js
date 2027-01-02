@@ -48,9 +48,8 @@ router.get('/:id(\\d+)', (req, res) => {
 });
 
 /** Un type n'est vendu que par les revendeurs à qui l'admin l'a donné : on le rappelle s'il en manque. */
-function tell(nodeIds, name) {
-  const key = offers.low(name);
-  const n = db.prepare('SELECT * FROM resellers WHERE per_type = 1').all().filter((r) => nodeIds.includes(r.node_id) && !offers.offersOf(r).some((o) => o.key === key)).length;
+function tell(nodeIds, name, surfeo = false) {
+  const n = Math.max(offers.missing(nodeIds, name), surfeo ? offers.surfeo.missing(nodeIds, name) : 0);
   return n ? ` Donnez-lui un quota dans les réglages de vos revendeurs (${n} ne l'${n > 1 ? 'ont' : 'a'} pas encore).` : '';
 }
 
@@ -74,7 +73,7 @@ router.post('/', act((req) => {
     }
   })();
   log(req, 'type_create', `Type « ${String(base.name).trim()} » créé sur ${ui.plural(ids.length, 'serveur')}`);
-  return `« ${String(base.name).trim()} » est prêt sur ${ui.plural(ids.length, 'serveur')}.` + (profiles ? ' La connexion Surfeo aussi.' : '') + tell(ids, base.name);
+  return `« ${String(base.name).trim()} » est prêt sur ${ui.plural(ids.length, 'serveur')}.` + (profiles ? ' La connexion Surfeo aussi.' : '') + tell(ids, base.name, profiles > 0);
 }));
 
 router.post('/:id/edit', act((req) => {

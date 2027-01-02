@@ -11,11 +11,12 @@
     <%- include('renew', { action: `/reseller/surfeo/${q.current.id}/renew`, canReset: true, end: q.current.end }) %>
   <% } else { %>
     <% if (q.elsewhere) { %><div class="note warn"><%- icon('info') %><span>Ce téléphone a encore un forfait chez un autre revendeur. Le vôtre le remplacera.</span></div><% } %>
-    <% if (!profiles.length) { %><div class="note warn"><%- icon('plug') %><span>Aucune connexion Surfeo sur votre serveur. Demandez à votre administrateur d'en créer une.</span></div><% } else { %>
+    <% const sold = profiles.length > 0 && profiles.every((p) => p.offer && (p.offer.blocked || !p.offer.placesLeft)); const one = profiles.length === 1 ? profiles[0].offer : null; %>
+    <% if (!profiles.length || sold) { %><div class="note warn"><%- icon('plug') %><span><%= sold ? 'Votre offre Surfeo est épuisée : données, comptes ou date de fin atteints. Contactez votre administrateur.' : (st.surfeoOffers ? 'Votre offre ne comprend aucune connexion Surfeo sur votre serveur. Contactez votre administrateur.' : 'Aucune connexion Surfeo sur votre serveur. Demandez à votre administrateur d\'en créer une.') %></span></div><% } else { %>
     <form class="form" method="post" action="/reseller/requests/<%= q.id %>/deliver">
       <%- include('profile_pick', { profiles }) %>
       <div class="field"><span class="lab">Valable pendant</span><div class="chips" role="radiogroup"><% [1, 7, 30, 60, 90].forEach((d) => { %><label><input type="radio" name="days" value="<%= d %>"<%= d === 30 ? ' checked' : '' %>><span><%= plural(d, 'jour') %></span></label><% }) %></div></div>
-      <%- include('gb', { name: 'quota_gb', label: 'Quota de données', value: null, hint: st.surfeoRemainingGb != null ? `Il reste ${size(st.surfeoRemainingGb)} dans votre enveloppe Surfeo.` : '' }) %>
+      <%- include('gb', { name: 'quota_gb', label: 'Quota de données', value: null, hint: one ? offerLeft(one) + '.' : (st.surfeoRemainingGb != null ? `Il reste ${size(st.surfeoRemainingGb)} dans votre enveloppe Surfeo.` : '') }) %>
       <input type="hidden" name="max_devices" value="1">
       <div class="note bad form-err" role="alert"><%- icon('circle-alert') %><span></span></div>
       <button class="btn main-btn full" type="submit"><%- icon('send') %>Livrer le forfait</button>

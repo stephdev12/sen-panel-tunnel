@@ -3,6 +3,8 @@ const express = require('express');
 const db = require('../db/database');
 const nodes = require('../lib/nodes');
 const migration = require('../lib/migration');
+const offers = require('../lib/offers');
+const profiles = require('../lib/profiles');
 const audit = require('../lib/audit');
 const input = require('../lib/input');
 const { takeOnce } = require('./accountActions');
@@ -69,11 +71,13 @@ router.post('/', act((req) => {
 router.post('/:id/edit', act((req) => {
   const n = find(req.params.id);
   const b = req.body;
-  db.prepare('UPDATE nodes SET name = ?, ip = ?, domain = ?, cdn_host = ?, ws_path = ?, max_accounts = ?, status = ? WHERE id = ?').run(
-    String(b.name || n.name).trim().slice(0, 60), host(b.ip, 'Adresse IP'), host(b.domain, 'Domaine'), host(b.cdn_host, 'Domaine conseillé'), wsPath(b.ws_path, n.ws_path),
+  const name = String(b.name || n.name).trim().slice(0, 60) || n.name;
+  const write = () => db.prepare('UPDATE nodes SET name = ?, ip = ?, domain = ?, cdn_host = ?, ws_path = ?, max_accounts = ?, status = ? WHERE id = ?').run(
+    name, host(b.ip, 'Adresse IP'), host(b.domain, 'Domaine'), host(b.cdn_host, 'Domaine conseillé'), wsPath(b.ws_path, n.ws_path),
     input.int(b.max_accounts, { def: n.max_accounts, min: 1, max: 100000, label: 'Capacité' }),
     ['active', 'closed', 'disabled'].includes(b.status) ? b.status : n.status, n.id
   );
+  if (name === n.name) write(); else offers.keepUsed(() => { write(); profiles.followNodeName(n, name); });
   log(req, 'node_edit', `Serveur « ${n.name} » modifié`);
   return 'Serveur enregistré.';
 }));

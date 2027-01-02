@@ -6,6 +6,7 @@ const db = require('../db/database');
 const audit = require('../lib/audit');
 const input = require('../lib/input');
 const nodes = require('../lib/nodes');
+const offers = require('../lib/offers');
 const profiles = require('../lib/profiles');
 const relays = require('../lib/relays');
 const settings = require('../lib/settings');
@@ -24,11 +25,28 @@ const parse = (p) => { try { return JSON.parse(p.params) || {}; } catch { return
 // connection_profiles.type : tout ce qui n'est ni ssh ni v2ray est traité comme UDP par l'appli
 const kindOf = (p) => (p.type === 'ssh' || p.type === 'v2ray' ? p.type : 'udp');
 
-/** Donne la connexion à tous les comptes. V2Ray : seulement ceux qui sont sur un serveur avec agent. */
+/**
+ * Donne la connexion à tous les comptes. V2Ray : seulement ceux qui sont sur un serveur avec agent.
+ * Un revendeur qui a un quota par connexion (lui ou son sous-admin), mais pas pour celle-ci, garde les
+ * siennes : sinon ses comptes sortiraient de ses quotas.
+ */
 function assignToAll(profile) {
-  const where = profile.type === 'v2ray' ? ' WHERE node_id IS NOT NULL' : '';
+  const key = offers.surfeo.keyOf({ profile_id: profile.id });
+  const keep = db.prepare('SELECT * FROM resellers').all().filter((r) => !offers.surfeo.covers(r, key)).map((r) => r.id);
+  const where = 'COALESCE(reseller_id, 0) NOT IN (SELECT value FROM json_each(?))' + (profile.type === 'v2ray' ? ' AND node_id IS NOT NULL' : '');
   // config_rev + 1 : les appareils rechargent leur config (le nouveau profil peut avoir une version plus basse)
-  return db.prepare('UPDATE app_accounts SET profile_id = ?, config_rev = config_rev + 1' + where).run(profile.id).changes;
+  const given = offers.keepUsed(() => db.prepare('UPDATE app_accounts SET profile_id = ?, config_rev = config_rev + 1 WHERE ' + where).run(profile.id, JSON.stringify(keep)).changes);
+  const kept = db.prepare('SELECT COUNT(*) AS n FROM app_accounts WHERE profile_id != ? AND reseller_id IN (SELECT value FROM json_each(?))').get(profile.id, JSON.stringify(keep)).n;
+  return { given, kept };
+}
+
+/** Sans numéro : le serveur principal. */
+const serverOf = (nodeId) => nodeId || (db.prepare('SELECT id FROM nodes WHERE is_local = 1').get() || {}).id || null;
+
+/** Une connexion n'est vendue que par les revendeurs à qui l'admin l'a donnée : on le rappelle s'il en manque. */
+function tell(nodeId, id) {
+  const n = offers.surfeo.missing([serverOf(nodeId)], offers.surfeo.nameOf({ profile_id: id }));
+  return n ? ` Donnez-lui un quota dans les réglages de vos revendeurs (${n} ne l'${n > 1 ? 'ont' : 'a'} pas encore).` : '';
 }
 
 /** Serveur choisi dans le formulaire : vide = serveur principal (enregistré sans numéro). */
@@ -81,18 +99,26 @@ router.post('/create', act((req) => {
   const kind = req.body.kind || req.body.type;
   const name = readName(req.body.name);
   const params = profiles.read(kind, req.body);
-  db.prepare('INSERT INTO connection_profiles (name, type, is_active, params, version, node_id) VALUES (?, ?, 1, ?, 1, ?)')
-    .run(name, kind, JSON.stringify(params), readNode(req.body.node_id));
+  const nodeId = readNode(req.body.node_id);
+  const id = db.prepare('INSERT INTO connection_profiles (name, type, is_active, params, version, node_id) VALUES (?, ?, 1, ?, 1, ?)')
+    .run(name, kind, JSON.stringify(params), nodeId).lastInsertRowid;
   log(req, 'profile_create', `Connexion Surfeo « ${name} » créée`);
-  return `« ${name} » est prête.`;
+  return `« ${name} » est prête.` + tell(nodeId, id);
 }));
 
 router.post('/:id/edit', act((req) => {
   const p = find(req.params.id);
   const name = readName(req.body.name);
   const params = { ...parse(p), ...profiles.read(kindOf(p), req.body, parse(p)) };
-  db.prepare('UPDATE connection_profiles SET name = ?, is_active = ?, params = ?, version = ?, node_id = ?, updated_at = ? WHERE id = ?')
-    .run(name, req.body.is_active === '1' ? 1 : 0, JSON.stringify(params), (p.version || 1) + 1, readNode(req.body.node_id), new Date().toISOString(), p.id);
+  const nodeId = readNode(req.body.node_id);
+  offers.keepUsed(() => {
+    const sold = () => offers.surfeo.nameOf({ profile_id: p.id });
+    const before = sold();
+    db.prepare('UPDATE connection_profiles SET name = ?, is_active = ?, params = ?, version = ?, node_id = ?, updated_at = ? WHERE id = ?')
+      .run(name, req.body.is_active === '1' ? 1 : 0, JSON.stringify(params), (p.version || 1) + 1, nodeId, new Date().toISOString(), p.id);
+    // les revendeurs qui l'ont dans leur offre la gardent sous son nouveau nom
+    if (sold() !== before) offers.surfeo.renamedOn(serverOf(p.node_id), before, sold());
+  });
   const used = db.prepare('SELECT COUNT(*) AS n FROM app_accounts WHERE profile_id = ?').get(p.id).n;
   log(req, 'profile_edit', `Connexion Surfeo « ${name} » modifiée`);
   return `« ${name} » enregistrée.` + (used ? ` ${ui.plural(used, 'compte')} la reçoi${used > 1 ? 'vent' : 't'} à la prochaine connexion.` : '');
@@ -101,9 +127,10 @@ router.post('/:id/edit', act((req) => {
 router.post('/:id/broadcast', act((req) => {
   const p = find(req.params.id);
   db.prepare('UPDATE connection_profiles SET version = ?, updated_at = ? WHERE id = ?').run((p.version || 1) + 1, new Date().toISOString(), p.id);
-  const n = assignToAll(p);
-  log(req, 'profile_broadcast', `Connexion « ${p.name} » donnée à tous les comptes (${n})`);
-  return `« ${p.name} » est maintenant la connexion de ${ui.plural(n, 'compte')}.`;
+  const { given, kept } = assignToAll(p);
+  log(req, 'profile_broadcast', `Connexion « ${p.name} » donnée à tous les comptes (${given})`);
+  return `« ${p.name} » est maintenant la connexion de ${ui.plural(given, 'compte')}.`
+    + (kept ? ` ${ui.plural(kept, 'compte')} garde${kept > 1 ? 'nt la leur' : ' la sienne'} : « ${p.name} » n'est pas dans l'offre de leur revendeur.` : '');
 }));
 
 // Supprime aussi les comptes qui l'utilisent, seulement si c'est confirmé

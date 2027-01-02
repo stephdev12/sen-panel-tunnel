@@ -6,7 +6,6 @@ const clientsLib = require('../lib/clients');
 const audit = require('../lib/audit');
 const quota = require('../lib/quota');
 const system = require('../lib/system');
-const surfeo = require('../lib/surfeo');
 const locks = require('../lib/locks');
 const offers = require('../lib/offers');
 
@@ -31,36 +30,28 @@ function ensureLimiterRunning() {
   }
 }
 
-/** Offre Surfeo d'un revendeur : épuisée ou terminée -> comptes Surfeo en pause ; rechargée -> remis en service. */
-function enforceSurfeoEnvelope(reseller, stats) {
+/** Quota Surfeo commun épuisé ou terminé : tous ses comptes Surfeo se mettent en pause (voir offers.surfeo). */
+function syncSurfeoEnvelope(reseller, stats) {
   const own = stats.surfeo.blocked; // 'quota' | 'expired' | null
   // Un revendeur suit aussi l'enveloppe Surfeo de son sous-admin
   const parent = reseller.parent_id ? db.prepare('SELECT surfeo_paused FROM resellers WHERE id = ?').get(reseller.parent_id) : null;
   const paused = !!own || !!(parent && parent.surfeo_paused);
-  if (paused !== !!reseller.surfeo_paused) {
-    db.prepare('UPDATE resellers SET surfeo_paused = ? WHERE id = ?').run(paused ? 1 : 0, reseller.id);
-    audit.log('system', 'système (quota)', paused ? 'surfeo_pause' : 'surfeo_resume',
-      paused ? `Offre Surfeo de « ${reseller.username} » ${own === 'expired' ? 'terminée' : 'épuisée'} : ses comptes Surfeo sont en pause`
-        : `Offre Surfeo de « ${reseller.username} » rechargée : ses comptes Surfeo sont remis en service`, reseller.id);
-  }
-  if (paused) {
-    for (const a of db.prepare("SELECT * FROM app_accounts WHERE reseller_id = ? AND state = 'active'").all(reseller.id)) {
-      surfeo.local(a, () => system.lockSshUser(a.username));
-      db.prepare("UPDATE app_accounts SET state = 'quota_exhausted' WHERE id = ?").run(a.id);
-    }
-  } else {
-    for (const a of db.prepare("SELECT id FROM app_accounts WHERE reseller_id = ? AND state = 'quota_exhausted'").all(reseller.id)) surfeo.reactivate(a.id);
-  }
+  if (paused === !!reseller.surfeo_paused) return;
+  db.prepare('UPDATE resellers SET surfeo_paused = ? WHERE id = ?').run(paused ? 1 : 0, reseller.id);
+  audit.log('system', 'système (quota)', paused ? 'surfeo_pause' : 'surfeo_resume',
+    paused ? `Offre Surfeo de « ${reseller.username} » ${own === 'expired' ? 'terminée' : 'épuisée'} : ses comptes Surfeo sont en pause`
+      : `Offre Surfeo de « ${reseller.username} » rechargée : ses comptes Surfeo sont remis en service`, reseller.id);
 }
 
-/** Date de fin, quotas (commun ou par type) et offre Surfeo d'un revendeur. */
+/** Date de fin et quotas d'un revendeur : communs, par type et par connexion Surfeo. */
 function enforceReseller(id) {
   const reseller = db.prepare('SELECT * FROM resellers WHERE id = ?').get(id);
   if (!reseller) return;
   locks.syncReseller(reseller);
   const fresh = db.prepare('SELECT * FROM resellers WHERE id = ?').get(id);
   offers.enforce(fresh);
-  enforceSurfeoEnvelope(fresh, quota.getResellerStats(fresh, { withOffers: false }));
+  syncSurfeoEnvelope(fresh, quota.getResellerStats(fresh, { withOffers: false }));
+  offers.surfeo.enforce(fresh);
 }
 
 /** Les sous-admins d'abord : leurs revendeurs suivent leur état dans le même passage. */

@@ -24,14 +24,20 @@ const usage = (u) => {
   try { return parseInt(fs.readFileSync(`${BW_DIR}/${u}.usage`, 'utf8').trim(), 10) || 0; } catch { return 0; }
 };
 
-// Offre par type : les types ne suivent pas (le nouveau serveur a les siens), on envoie le total
-const hasOffers = db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'reseller_types'").get();
-function common(r) {
-  const own = { quota: r.data_quota_gb, banked: r.consumed_quota_gb || 0, offset: r.quota_reset_offset_gb || 0 };
-  if (!hasOffers || !r.per_type) return own;
-  const rows = db.prepare("SELECT * FROM reseller_types WHERE reseller_id = ? AND enabled = 1 AND key != '#zivpn'").all(r.id);
+// Offre par type ou par connexion Surfeo : le détail ne suit pas (le nouveau serveur a les siens), on envoie le total
+function offer(r, table) {
+  const rows = db.prepare(`SELECT * FROM ${table} WHERE reseller_id = ? AND enabled = 1 AND key != '#zivpn'`).all(r.id);
   const sum = (k) => rows.reduce((a, x) => a + (x[k] || 0), 0);
-  return { quota: rows.length && rows.every((x) => x.quota_gb > 0) ? sum('quota_gb') : null, banked: sum('consumed_gb'), offset: sum('offset_gb') };
+  return {
+    quota: rows.length && rows.every((x) => x.quota_gb > 0) ? sum('quota_gb') : null, banked: sum('consumed_gb'), offset: sum('offset_gb'),
+    end: rows.length && rows.every((x) => x.expiry_date) ? rows.map((x) => x.expiry_date).sort().pop() : null
+  };
+}
+function common(r) {
+  return r.per_type ? offer(r, 'reseller_types') : { quota: r.data_quota_gb, banked: r.consumed_quota_gb || 0, offset: r.quota_reset_offset_gb || 0 };
+}
+function surfeoCommon(r) {
+  return r.surfeo_per_profile ? offer(r, 'reseller_profiles') : { quota: r.surfeo_quota_gb, end: r.surfeo_expiry_date || null };
 }
 const resellers = db.prepare('SELECT * FROM resellers').all().map((r) => ({
   id: r.id,
@@ -45,8 +51,8 @@ const resellers = db.prepare('SELECT * FROM resellers').all().map((r) => ({
   consumed_quota_gb: common(r).banked,
   quota_reset_offset_gb: common(r).offset,
   max_surfeo_users: r.max_surfeo_users,
-  surfeo_quota_gb: r.surfeo_quota_gb,
-  surfeo_expiry_date: r.surfeo_expiry_date || null,
+  surfeo_quota_gb: surfeoCommon(r).quota,
+  surfeo_expiry_date: surfeoCommon(r).end,
   notes: r.notes || '',
   created_at: r.created_at
 }));
