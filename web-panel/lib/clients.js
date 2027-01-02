@@ -9,6 +9,7 @@ const db = require('../db/database');
 const system = require('./system');
 const zivpn = require('./zivpn');
 const quota = require('./quota');
+const offers = require('./offers');
 const audit = require('./audit');
 const expiry = require('./expiry');
 const nodes = require('./nodes');
@@ -64,7 +65,8 @@ function createClient(resellerId, input, actor) {
   const maxConnections = type === 'zivpn' ? null
     : input_.int(input.maxConnections, { def: type === 'ssh' ? 1 : null, min: 1, max: 1000, label: 'Nombre d\'appareils' });
 
-  quota.assertCanCreateClient(reseller, { quotaGb, protocols, type, maxConnections });
+  const typeId = input.typeId ? parseInt(input.typeId, 10) || null : null;
+  quota.assertCanCreateClient(reseller, { quotaGb, protocols, type, maxConnections, typeId });
 
   let identifier;
   let secret = null;
@@ -106,7 +108,6 @@ function createClient(resellerId, input, actor) {
     throw new Error('Type de client invalide.');
   }
 
-  const typeId = input.typeId ? parseInt(input.typeId, 10) || null : null;
   const statusToken = crypto.randomBytes(16).toString('hex');
   const info = db.prepare(`
     INSERT INTO clients (reseller_id, type, identifier, protocols, max_connections, quota_gb, expiry_date,
@@ -162,10 +163,10 @@ function labelOf(type) {
   return type === 'xray' ? 'V2RAY' : type.toUpperCase();
 }
 
-function bankUsage(client) {
-  const usageGb = clientUsageGb(client) || 0;
+function bankUsage(client, usageGb = clientUsageGb(client) || 0) {
   if (usageGb > 0) {
     db.prepare('UPDATE resellers SET consumed_quota_gb = consumed_quota_gb + ? WHERE id = ?').run(usageGb, client.reseller_id);
+    offers.bank(client.reseller_id, offers.nameOf(client), usageGb);
   }
   return usageGb;
 }
@@ -203,7 +204,8 @@ function refreshStatus(clientId) {
   const client = getClient(clientId);
   if (client.status === 'locked_manual') return client.status;
   let want = ownStatus(client);
-  if (want === 'active' && getReseller(client.reseller_id).status !== 'active') want = 'locked_reseller';
+  const reseller = getReseller(client.reseller_id);
+  if (want === 'active' && (reseller.status !== 'active' || offers.blocker(reseller)(client))) want = 'locked_reseller';
   setStatus(client, want);
   return want;
 }
@@ -219,9 +221,9 @@ function deleteClient(clientId, actor) {
     const r = db.prepare("UPDATE clients SET deleted = 1, deleted_at = datetime('now'), status = 'deleted', usage_at_deletion_gb = ?, online = 0 WHERE id = ? AND deleted = 0")
       .run(usageGb, client.id);
     if (!r.changes) return;
-    // Banked into the reseller's permanent consumed total, like before.
-    if (usageGb > 0) db.prepare('UPDATE resellers SET consumed_quota_gb = consumed_quota_gb + ? WHERE id = ?').run(usageGb, client.reseller_id);
-    nodes.forwardUsage(client.node_id, client.identifier, 'client', null, client.reseller_id);
+    // gardé dans le total du revendeur et dans celui de son type
+    bankUsage(client, usageGb);
+    nodes.forwardUsage(client.node_id, client.identifier, 'client', null, client.reseller_id, offers.nameOf(client));
   })();
 
   audit.log(actor.type, actor.name, 'client_delete',
@@ -261,7 +263,7 @@ function renewClient(clientId, { days, resetUsage }, actor) {
   const reseller = getReseller(client.reseller_id);
   if (reseller.status !== 'active') throw new Error('Ce compte revendeur est en pause : renouvellement impossible.');
   const n = input_.int(days, { def: 30, min: 1, max: 3650, label: 'Durée' });
-  if (client.quota_gb > 0) quota.assertQuotaFits(reseller, client.quota_gb, { alreadyUsedGb: resetUsage ? 0 : clientUsageGb(client) || 0 });
+  quota.assertClientFits(reseller, client, client.quota_gb, { alreadyUsedGb: resetUsage ? 0 : clientUsageGb(client) || 0 });
   const end = input_.extend(client.expiry_date, n);
   if (resetUsage && NODE_TYPES.has(client.type)) zeroUsage(client);
   db.prepare('UPDATE clients SET expiry_date = ? WHERE id = ?').run(end, client.id);
@@ -286,7 +288,7 @@ function editClient(clientId, body, actor) {
   }
   // Une hausse du quota doit tenir dans ce qu'il reste au revendeur (une baisse est toujours permise)
   if (newQuotaGb != null && client.quota_gb > 0 && newQuotaGb > client.quota_gb) {
-    quota.assertQuotaFits(reseller, newQuotaGb, { alreadyUsedGb: clientUsageGb(client) || 0 });
+    quota.assertClientFits(reseller, client, newQuotaGb, { alreadyUsedGb: clientUsageGb(client) || 0 });
   }
 
   // Host : présent seulement dans le formulaire d'un client V2Ray qui a les siens
@@ -304,12 +306,20 @@ function editClient(clientId, body, actor) {
     client.reseller_id);
 }
 
+/** Pourquoi un client est en pause avec son revendeur. */
+function pauseReason(client) {
+  const r = getReseller(client.reseller_id);
+  const why = r.status === 'active' ? offers.blocker(r)(client) : null;
+  if (!why) return 'En pause parce que le compte du revendeur est en pause. Il reviendra tout seul.';
+  return `En pause : « ${why.name} » est ${why.reason === 'expired' ? 'arrivé à sa date de fin' : 'épuisé'} ${why.parent ? 'chez le sous-admin' : 'dans l\'offre du revendeur'}. Il reviendra tout seul après la recharge.`;
+}
+
 /** Bouton « Mettre en pause / Réactiver ». Retourne le nouvel état. */
 function toggleLock(clientId, actor) {
   actor = actor || SYSTEM_ACTOR;
   const client = getClient(clientId);
   if (client.status === 'locked_expired') throw new Error(`« ${client.identifier} » est arrivé à sa fin (date ou quota) : renouvelez-le pour le remettre en service.`);
-  if (client.status === 'locked_reseller') throw new Error('Ce client est en pause car le compte du revendeur est en pause.');
+  if (client.status === 'locked_reseller') throw new Error(pauseReason(client));
   if (client.status === 'active') {
     setStatus(client, 'locked_manual');
     audit.log(actor.type, actor.name, 'client_lock', `Client « ${client.identifier} » mis en pause`, client.reseller_id);
@@ -382,6 +392,7 @@ module.exports = {
   editClient,
   renewClient,
   toggleLock,
+  pauseReason,
   setStatus,
   ownStatus,
   refreshStatus,

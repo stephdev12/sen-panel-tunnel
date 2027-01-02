@@ -1,34 +1,37 @@
-<% const maxS = maxSurfeo; const free = Math.max(0, r.max_users - st.allocatedConnections); const S = maxS > 0 || st.surfeoAccountCount > 0; %>
+<% const maxS = maxSurfeo; const S = maxS > 0 || st.surfeoAccountCount > 0; %>
 <%- include('../partials/top', { title: 'Accueil', live: '/reseller/live' }) %>
-<div class="head"><div><h1>Bonjour <%= r.username %></h1><p><%= server.node ? 'Votre serveur : ' + server.node.name + (server.node.isOnline === false ? ' (hors ligne en ce moment)' : '') + '.' : 'Votre administrateur doit encore vous attribuer un serveur.' %></p></div>
+<div class="head"><div><h1>Bonjour <%= r.username %></h1><p><%= server.node ? 'Votre serveur : ' + server.node.name + (server.node.isOnline === false ? ' (hors ligne en ce moment)' : '') + '.' : 'Votre administrateur doit encore vous attribuer un serveur.' %> <span class="dot-on <%= st.onlineClientCount + st.surfeoOnlineCount ? 'on' : '' %>" style="white-space:nowrap"><span data-live="online"><%= st.onlineClientCount + st.surfeoOnlineCount %></span> en ligne</span></p></div>
   <div class="acts"><button class="btn main-btn" type="button" data-sheet="#app"><%- icon('plus') %>Nouveau client</button></div></div>
 
 <% if (requests.length) { %>
 <section style="margin-bottom:12px"><%- include('../partials/requests', { requests }) %></section>
 <% } %>
 
-<div class="grid g4">
-  <% if (r.data_quota_gb > 0) { const d = sizeParts(st.remainingRealGb); %>
-  <a class="stat ink" href="/reseller/clients"><span class="k">Données restantes</span><span class="go"><%- icon('arrow-up-right') %></span><span class="big"><span data-live="left"><%= d.n %></span><span class="u"><%= d.u %></span></span><span class="s">sur <%= size(r.data_quota_gb) %></span></a>
-  <% } else { const d = sizeParts(st.envelopeConsumedGb); %>
-  <a class="stat ink" href="/reseller/clients"><span class="k">Données consommées</span><span class="go"><%- icon('arrow-up-right') %></span><span class="big"><%= d.n %><span class="u"><%= d.u %></span></span><span class="s">sans limite</span></a>
-  <% } %>
-  <a class="stat" href="/reseller/clients"><span class="k">Clients</span><span class="go"><%- icon('arrow-up-right') %></span><span class="big"><%= st.clients.length %></span><span class="s"><%= free ? plural(free, 'place') + ' libre' + (free > 1 ? 's' : '') : 'Plus de place libre' %></span></a>
-  <% if (S) { %><a class="stat" href="/reseller/surfeo"><span class="k">Comptes Surfeo</span><span class="go"><%- icon('arrow-up-right') %></span><span class="big"><%= st.surfeoAccountCount %></span><span class="s">sur <%= maxS %><%= r.surfeo_quota_gb > 0 ? `, ${size(st.surfeoRemainingGb)} restants` : '' %></span></a><% } %>
-  <div class="stat"><span class="k">En ligne maintenant</span><span class="go"><%- icon('wifi') %></span><span class="big" data-live="online"><%= st.onlineClientCount + st.surfeoOnlineCount %></span><span class="s">appareils connectés</span></div>
+<% const quota = (title, ic, o, live, n, href) => { const q = sizeParts(o.quotaGb); %>
+  <section class="card stack" style="gap:14px" aria-label="<%= title %>">
+    <div class="card-h" style="margin-bottom:0"><span class="tile-ic <%= ic === 'smartphone' ? 'blue' : '' %>"><%- icon(ic) %></span><h2><%= title %></h2><a class="round" href="<%= href %>" aria-label="<%= title %> : ouvrir la liste"><%- icon('arrow-up-right') %></a></div>
+    <div class="big"><%= o.quotaGb ? q.n : 'Illimité' %><% if (o.quotaGb) { %><span class="u"><%= q.u %> au total</span><% } %></div>
+    <%- meter(o.usedGb, o.quotaGb, { live, label: title }) %>
+    <div class="offer-sum"><span data-live="<%= live === 'data' ? 'used' : 'surfeoUsed' %>"><%= quotaText(o) %></span><span><%= n %></span></div>
+  </section>
+<% }; %>
+<div class="grid g2">
+  <% if (!st.total.none || !S) { quota('Quota clients', 'globe', st.total, 'data', `${plural(st.total.places, 'place')} sur ${nb(st.total.max, 0)}`, '/reseller/clients'); } %>
+  <% if (S) { quota('Quota Surfeo', 'smartphone', st.surfeo, 'surfeo', `${plural(st.surfeo.count, 'compte')} sur ${nb(maxS, 0)}`, '/reseller/surfeo'); } %>
 </div>
 
 <div class="grid wide-l" style="margin-top:12px;align-items:start">
+  <% if (st.offers && st.offers.length) { %><div class="card"><div class="card-h"><h2>Par type</h2></div><%- include('../partials/offer_rows', { offers: st.offers }) %></div><% } %>
   <div class="card"><div class="card-h"><h2>Bientôt finis</h2></div>
   <% if (ending.length) { %><div class="rows"><% ending.slice(0, 8).forEach((c) => { %><a class="row" href="/reseller/<%= c.kind %>/<%= c.id %>" data-load><span class="tile-ic warn"><%- initials(c.name) %></span><span class="grow"><span class="t cut"><%= c.name %></span><span class="d"><%= c.sub %>, <%= left(c.end).toLowerCase() %></span></span><span class="btn">Renouveler</span></a><% }) %></div>
   <% } else { %><p class="mute">Aucun forfait ne se termine dans les 3 jours.</p><% } %>
   <% if (stopped || surfeoStopped) { %><div class="rows" style="margin-top:8px"><% if (stopped) { %><a class="row" href="/reseller/clients#fin"><span class="grow"><span class="t"><%= plural(stopped, 'client') %> à l'arrêt</span><span class="d">Date ou données épuisées</span></span><%- icon('chevron-right') %></a><% } %><% if (surfeoStopped) { %><a class="row" href="/reseller/surfeo#fin"><span class="grow"><span class="t"><%= plural(surfeoStopped, 'compte') %> Surfeo à l'arrêt</span><span class="d">Date ou données épuisées</span></span><%- icon('chevron-right') %></a><% } %></div><% } %></div>
-  <div class="card stack"><h2>Votre offre</h2>
-    <div class="stack" style="gap:8px"><div style="display:flex;justify-content:space-between;gap:12px"><span>Données</span><span class="mute num" data-live="used"><%= size(st.envelopeConsumedGb) %></span></div><%- meter(st.envelopeConsumedGb, r.data_quota_gb, { live: 'data' }) %></div>
-    <% if (S) { %><div class="stack" style="gap:8px"><div style="display:flex;justify-content:space-between;gap:12px"><span>Données Surfeo</span><span class="mute num" data-live="surfeoUsed"><%= size(st.surfeoEnvelopeConsumedGb) %></span></div><%- meter(st.surfeoEnvelopeConsumedGb, r.surfeo_quota_gb, { live: 'surfeo' }) %></div><% } %>
-    <p class="small mute"><%= r.expiry_date ? `Valable jusqu'au ${date(r.expiry_date)} (${left(r.expiry_date).toLowerCase()}).` : 'Sans date de fin.' %></p>
-    <% if (sub) { %><a class="linkish" href="/reseller/team"><%- icon('contact') %><%= plural(sub.childCount, 'revendeur') %><%= r.child_limit > 0 ? ' sur ' + r.child_limit : '' %></a><% } %></div>
 </div>
+<% if (sub || r.expiry_date || st.surfeo.end) { %><div class="list" style="margin-top:12px"><div class="rows">
+  <% if (r.expiry_date) { %><div class="row"><span class="tile-ic"><%- icon('calendar') %></span><span class="grow"><span class="t">Votre compte</span><span class="d">Jusqu'au <%= date(r.expiry_date) %></span></span><span class="tag"><%= left(r.expiry_date) %></span></div><% } %>
+  <% if (S && st.surfeo.end) { %><div class="row"><span class="tile-ic blue"><%- icon('calendar') %></span><span class="grow"><span class="t">Votre offre Surfeo</span><span class="d">Jusqu'au <%= date(st.surfeo.end) %></span></span><span class="tag"><%= left(st.surfeo.end) %></span></div><% } %>
+  <% if (sub) { %><a class="row" href="/reseller/team"><span class="tile-ic"><%- icon('contact') %></span><span class="grow"><span class="t"><%= plural(sub.childCount, 'revendeur') %><%= r.child_limit > 0 ? ' sur ' + r.child_limit : '' %></span><span class="d">Ce qu'ils consomment est compté dans vos quotas</span></span><%- icon('chevron-right') %></a><% } %>
+</div></div><% } %>
 
 <dialog class="sheet" id="app" aria-labelledby="app-t"><div class="grab"></div><div class="sheet-h"><h2 id="app-t">Quelle appli utilise-t-il ?</h2><button class="round" type="button" data-close aria-label="Fermer"><%- icon('x') %></button></div>
   <div class="sheet-b"><div class="pick">

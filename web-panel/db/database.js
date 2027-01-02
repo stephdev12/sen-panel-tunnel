@@ -495,6 +495,50 @@ CREATE TABLE IF NOT EXISTS npv_files (
 );
 `);
 
+// ---- Offre par type -----------------------------------------------------------------------
+// Chaque type a son quota, son nombre de clients et sa date de fin (voir lib/offers.js). Les
+// revendeurs créés avant gardent leur quota commun (per_type = 0) tant que l'admin ne change rien.
+for (const col of ['per_type INTEGER NOT NULL DEFAULT 0', 'surfeo_expiry_date TEXT']) { try { db.exec(`ALTER TABLE resellers ADD COLUMN ${col}`); } catch {} }
+try { db.exec('ALTER TABLE usage_forward ADD COLUMN type_name TEXT'); } catch {}
+db.exec(`
+CREATE TABLE IF NOT EXISTS reseller_types (
+  reseller_id INTEGER NOT NULL REFERENCES resellers(id) ON DELETE CASCADE,
+  key TEXT NOT NULL,               -- nom du type en minuscules, '#zivpn' ou '#autres'
+  name TEXT NOT NULL,
+  enabled INTEGER NOT NULL DEFAULT 0, -- 0 = hors de l'offre : la ligne ne sert que de compteur
+  quota_gb REAL,                   -- NULL = illimité
+  max_clients INTEGER NOT NULL DEFAULT 0,
+  expiry_date TEXT,                -- NULL = sans fin
+  consumed_gb REAL NOT NULL DEFAULT 0, -- clients supprimés ou remis à zéro
+  offset_gb REAL,                  -- compteur au dernier départ à zéro ; NULL = jamais vendu
+  paused TEXT,                     -- NULL | 'quota' | 'expired'
+  PRIMARY KEY (reseller_id, key)
+);
+CREATE TABLE IF NOT EXISTS npv_keys (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  api_key TEXT NOT NULL UNIQUE,
+  max_files INTEGER NOT NULL DEFAULT 50, -- choisi par l'admin
+  api_limit INTEGER,               -- limite annoncée par NPV Tunnel
+  used INTEGER NOT NULL DEFAULT 0,
+  day TEXT,                        -- jour UTC du compteur : NPV repart à minuit
+  full_at TEXT,                    -- pleine depuis : repart 24 h après
+  refused INTEGER NOT NULL DEFAULT 0, -- NPV ne reconnaît plus cette clé
+  created_at TEXT DEFAULT (datetime('now'))
+);
+`);
+// L'ancienne clé unique devient la première de la liste
+{
+  const old = db.prepare("SELECT value FROM settings WHERE key = 'npv_api_key'").get();
+  if (old && old.value) {
+    let u = {};
+    try { u = JSON.parse((db.prepare("SELECT value FROM settings WHERE key = 'npv_usage'").get() || {}).value) || {}; } catch { /* illisible */ }
+    db.transaction(() => {
+      db.prepare('INSERT OR IGNORE INTO npv_keys (api_key, max_files, api_limit, used, day) VALUES (?, ?, ?, ?, ?)').run(old.value, u.limit || 50, u.limit || null, u.used || 0, u.day || null);
+      db.prepare("DELETE FROM settings WHERE key IN ('npv_api_key', 'npv_usage')").run();
+    })();
+  }
+}
+
 // Une seule fois : quand l'admin verrouillait un revendeur, TOUS ses clients passaient en
 // « verrouillé à la main » et ne revenaient jamais. On les remet sous le verrou du revendeur.
 {

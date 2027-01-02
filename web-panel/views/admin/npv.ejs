@@ -1,22 +1,30 @@
 <%- include('../partials/top', { title: 'NPV Tunnel' }) %>
-<div class="head"><div><h1>Connexions</h1><p>Avec votre clé, vos revendeurs créent un fichier NPV protégé pour chaque client, sans rien recopier.</p></div></div>
+<div class="head"><div><h1>Connexions</h1><p>Avec vos clés, vos revendeurs créent un fichier NPV protégé pour chaque client, sans rien recopier.</p></div>
+  <% if (npv.enabled) { %><div class="acts"><button class="btn main-btn" type="button" data-sheet="#cle"><%- icon('plus') %>Ajouter une clé</button></div><% } %></div>
 <%- include('../partials/connections_nav', { on: 'npv' }) %>
 <% const keyForm = (label) => { %><form class="form" method="post" action="/admin/npv">
   <div class="field"><label for="nk">Clé API</label><div class="with-eye"><input id="nk" name="api_key" type="password" class="mono" required autocomplete="off" autocapitalize="none" spellcheck="false" placeholder="npv_live_…"><button class="round" type="button" data-eye aria-label="Voir la clé"><%- icon('eye') %></button></div><p class="hint">Elle est essayée avant d'être enregistrée, puis elle ne s'affiche plus.</p></div>
+  <div class="field"><label for="nm">Fichiers possibles avec cette clé</label><input id="nm" name="max_files" type="number" inputmode="numeric" min="1" value="<%= defaultMax %>" required><p class="hint">Une fois pleine, la clé suivante prend le relais. Elle repart à zéro 24 h après.</p></div>
   <div class="note bad form-err" role="alert"><%- icon('circle-alert') %><span></span></div><button class="btn main-btn full" type="submit"><%= label %></button></form><% }; %>
 <% if (!npv.enabled) { %>
 <div class="card" style="max-width:560px"><div class="card-h"><span class="tile-ic blue"><%- icon('key-round') %></span><h2>Ajoutez votre clé</h2></div>
   <p class="mute" style="margin-bottom:16px">Elle est gratuite : créez-la sur <a href="https://npvtunnel.com/creators/" target="_blank" rel="noopener noreferrer">npvtunnel.com/creators</a>, puis collez-la ici.</p>
   <% keyForm('Activer'); %></div>
-<% } else { %>
-<div class="grid g2" style="align-items:start">
-  <div class="card stack" style="gap:16px"><div class="card-h" style="margin-bottom:0"><span class="tile-ic ok"><%- icon('check') %></span><h2>NPV Tunnel est activé</h2></div>
-    <div><div class="big"><%= nb(npv.used, 0) %><span class="u"><%= npv.limit ? `sur ${nb(npv.limit, 0)} fichiers aujourd'hui` : 'fichiers aujourd\'hui' %></span></div></div>
-    <% if (npv.limit) { %><%- meter(npv.used, npv.limit, { label: 'Fichiers créés aujourd\'hui' }) %><% } %>
-    <p class="hint">Limite fixée par NPV Tunnel, partagée entre tous vos revendeurs. Un fichier n'est refait que si la connexion change.</p></div>
-  <div class="card stack" style="gap:16px"><div class="kv"><div><span class="grow"><span class="k">Clé API</span><span class="v mono">•••• <%= npv.last4 %></span></span></div><div><span class="grow"><span class="k">Clients équipés</span><span class="v"><%= nb(npv.files, 0) %></span></span></div></div>
-    <details class="more"><summary><%- icon('key-round') %>Changer la clé<%- icon('chevron-down') %></summary><div class="in-more"><% keyForm('Remplacer'); %></div></details>
-    <form method="post" action="/admin/npv/remove" data-confirm="Vos revendeurs ne pourront plus créer de fichiers. Ceux déjà envoyés continuent de marcher." data-confirm-title="Retirer la clé ?" data-confirm-ok="Retirer"><button class="btn full danger" type="submit"><%- icon('trash-2') %>Retirer la clé</button></form></div>
+<% } else { const P = { on: ['ok', 'En service'], wait: ['mute', 'En réserve'], full: ['warn', 'Pleine'], refused: ['bad', 'Refusée'] }; %>
+<% if (npv.empty) { %><div class="note warn" style="margin-bottom:12px"><%- icon('triangle-alert') %><span>Plus aucune clé disponible : vos revendeurs ne peuvent pas créer de fichier pour le moment. Ajoutez une clé.</span></div><% } %>
+<div class="grid wide-l" style="align-items:start">
+  <div class="card"><div class="card-h"><h2>Vos clés</h2></div><div class="rows offer-rows">
+    <% npv.keys.forEach((k) => { %><a class="row" href="/admin/npv/<%= k.id %>" data-load>
+      <span class="top"><span class="t mono">•••• <%= k.last4 %></span><span class="pill <%= P[k.state][0] %>"><%= P[k.state][1] %></span></span>
+      <%- meter(k.used, k.limit, { label: 'Fichiers créés' }) %>
+      <span class="facts"><span><%= nb(k.used, 0) %> sur <%= plural(k.limit, 'fichier') %></span><span><%= k.state === 'full' && k.freeAt ? `Repart dans ${leftMs(k.freeAt - Date.now())}` : (k.state === 'refused' ? 'À vérifier' : '') %></span></span>
+    </a><% }) %></div></div>
+  <div class="card stack" style="gap:16px"><div class="card-h" style="margin-bottom:0"><h2>En ce moment</h2></div>
+    <% const rest = npv.keys.filter((k) => k.state === 'on' || k.state === 'wait').reduce((a, k) => a + k.limit - k.used, 0); %>
+    <div class="big"><%= nb(rest, 0) %><span class="u"><%= rest > 1 ? 'fichiers encore possibles' : 'fichier encore possible' %></span></div>
+    <p class="hint"><%= plural(npv.files, 'client') %> équipé<%= npv.files > 1 ? 's' : '' %>. Un fichier n'est refait que si la connexion change.</p></div>
 </div>
+<dialog class="sheet" id="cle" aria-labelledby="cle-t"><div class="grab"></div><div class="sheet-h"><h2 id="cle-t">Ajouter une clé</h2><button class="round" type="button" data-close aria-label="Fermer"><%- icon('x') %></button></div>
+  <div class="sheet-b"><% keyForm('Ajouter'); %></div></dialog>
 <% } %>
 <%- include('../partials/bottom') %>

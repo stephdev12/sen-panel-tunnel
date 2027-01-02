@@ -1,0 +1,6 @@
+<%# Détail d'une offre, type par type. resetTo : adresse pour remettre un compteur à zéro (admin). %>
+<div class="rows offer-rows"><% offers.forEach((o, i) => { %><div class="row">
+  <div class="top"><span class="t cut"><%= o.name %></span><% if (o.blocked) { %><%- pill(o.blocked) %><% } %><% if (locals.resetTo && o.measured && o.usedGb > 0) { %><form method="post" action="<%= resetTo %>" data-confirm="Ses clients gardent leur propre compteur." data-confirm-title="Remettre « <%= o.name %> » à zéro ?" data-confirm-ok="Remettre à zéro" data-confirm-soft><input type="hidden" name="key" value="<%= o.key %>"><button class="round" type="submit" aria-label="Remettre <%= o.name %> à zéro"><%- icon('rotate-ccw') %></button></form><% } %></div>
+  <% if (o.measured) { %><%- meter(o.usedGb, o.quotaGb, { live: 't' + i, label: o.name }) %><% } %>
+  <div class="facts"><span data-live="t<%= i %>"><%= offerText(o) %></span><span><%= o.end ? (o.expired ? 'Terminé le ' : 'Jusqu\'au ') + date(o.end).split(' à ')[0] : 'Sans fin' %></span></div>
+</div><% }) %></div>

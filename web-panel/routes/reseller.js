@@ -16,6 +16,7 @@ const surfeo = require('../lib/surfeo');
 const link = require('../lib/clientLink');
 const ui = require('../lib/ui');
 const npv = require('../lib/npv');
+const offers = require('../lib/offers');
 const shared = require('./accountActions');
 const { requireReseller, stamp } = require('../middleware/auth');
 
@@ -42,7 +43,7 @@ router.use((req, res, next) => {
 
 const actor = (req) => ({ type: 'reseller', name: req.session.username });
 const log = (req, action, text) => audit.log('reseller', req.session.username, action, text, req.reseller.id);
-const maxSurfeoOf = (r) => (r.max_surfeo_users != null ? r.max_surfeo_users : 5);
+const { maxSurfeoOf } = quota;
 const zivpnFor = (r) => JSON.parse(r.protocols || '[]').includes('zivpn') && fs.existsSync(config.ZIVPN_CONFIG_FILE);
 
 function assertActive(r) { if (r.status !== 'active') throw new Error('Votre compte est en pause : action impossible.'); }
@@ -106,10 +107,11 @@ router.get('/', (req, res) => {
 router.get('/live', (req, res) => {
   const r = req.reseller;
   const st = quota.getResellerStats(r);
-  const text = { online: ui.nb(st.onlineClientCount + st.surfeoOnlineCount, 0), used: ui.size(st.envelopeConsumedGb), surfeoUsed: ui.size(st.surfeoEnvelopeConsumedGb) };
+  const text = { online: ui.nb(st.onlineClientCount + st.surfeoOnlineCount, 0), used: ui.quotaText(st.total), surfeoUsed: ui.quotaText(st.surfeo) };
   const pct = {}; const on = {};
-  if (r.data_quota_gb > 0) { pct.data = ui.pct(st.envelopeConsumedGb, r.data_quota_gb); text.left = ui.sizeParts(st.remainingRealGb).n; }
-  if (r.surfeo_quota_gb > 0) pct.surfeo = ui.pct(st.surfeoEnvelopeConsumedGb, r.surfeo_quota_gb);
+  if (st.total.quotaGb) pct.data = ui.pct(st.total.usedGb, st.total.quotaGb);
+  if (st.surfeo.quotaGb) pct.surfeo = ui.pct(st.surfeo.usedGb, st.surfeo.quotaGb);
+  (st.offers || []).forEach((o, i) => { text['t' + i] = ui.offerText(o); if (o.quotaGb) pct['t' + i] = ui.pct(o.usedGb, o.quotaGb); });
   for (const c of st.clients) {
     text['c' + c.id] = ui.usageText(c.usageGb, c.quota_gb); text['co' + c.id] = onlineText(c._online, c.max_connections); on['co' + c.id] = c._online > 0;
     if (c.quota_gb > 0) pct['c' + c.id] = ui.pct(c.usageGb, c.quota_gb);
@@ -207,10 +209,14 @@ team.get('/', (req, res) => {
   for (const c of sub.children) c.nodeName = names.get(c.node_id) || null;
   res.render('reseller/team', { nav: 'team', r: req.reseller, sub, createdLogin: shared.takeOnce(req, 'createdLogin') });
 });
-const childForm = (req, res, r) => res.sheet('partials/reseller_form', {
-  nav: 'team', backTo: '/reseller/team', r, sub: subadmin.stats(req.reseller), nodes: openNodes(r && r.node_id), zivpn: false, subadmins: [],
-  action: r ? `/reseller/team/${r.id}/edit` : '/reseller/team'
-});
+const childForm = (req, res, r) => {
+  const nodes = openNodes(r && r.node_id);
+  const sub = subadmin.stats(req.reseller);
+  res.sheet('partials/reseller_form', {
+    nav: 'team', backTo: '/reseller/team', r, sub, nodes, zivpn: false, subadmins: [], strays: 0, fixed: { zivpn: null, other: null },
+    stats: r && !r.per_type ? quota.getResellerStats(r).total : null, groups: offers.formGroups(nodes, r, sub.offers), action: r ? `/reseller/team/${r.id}/edit` : '/reseller/team'
+  });
+};
 team.get('/new', (req, res) => childForm(req, res, null));
 team.get('/:id(\\d+)', (req, res) => { try { return childForm(req, res, subadmin.ownsChild(req.reseller, req.params.id)); } catch { return res.redirect('/reseller/team'); } });
 team.post('/', act('/reseller/team', (req, res) => {

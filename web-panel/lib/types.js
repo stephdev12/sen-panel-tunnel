@@ -81,6 +81,7 @@ function save({ id, nodeId, name, kind, lines, v2, note, isActive }) {
   const same = db.prepare('SELECT 1 FROM client_types WHERE node_id = ? AND name = ? COLLATE NOCASE AND id != ?').get(nodeId, String(name).trim(), id || 0);
   if (same && !(before && before.name === String(name).trim())) throw new Error(`Un type « ${String(name).trim()} » existe déjà sur ce serveur.`);
   if (!db.prepare('SELECT 1 FROM nodes WHERE id = ?').get(nodeId)) throw new Error('Serveur introuvable.');
+  if (String(name).trim().startsWith('#')) throw new Error('Le nom d\'un type ne peut pas commencer par #.');
   const fields = JSON.stringify({
     lines: String(lines || '').replace(/\r/g, '').trim(),
     v2: kind.startsWith('v2ray') ? {
@@ -95,8 +96,12 @@ function save({ id, nodeId, name, kind, lines, v2, note, isActive }) {
     } : undefined
   });
   if (id) {
-    db.prepare('UPDATE client_types SET node_id = ?, name = ?, kind = ?, fields = ?, note = ?, is_active = ? WHERE id = ?')
+    const write = () => db.prepare('UPDATE client_types SET node_id = ?, name = ?, kind = ?, fields = ?, note = ?, is_active = ? WHERE id = ?')
       .run(nodeId, String(name).trim(), kind, fields, note || '', isActive ? 1 : 0, id);
+    if (!before || before.name === String(name).trim()) { write(); return id; }
+    // les revendeurs qui ont ce type dans leur offre le gardent sous son nouveau nom
+    const offers = require('./offers');
+    offers.keepUsed(() => { write(); offers.typeRenamed(nodeId, before.name, String(name).trim()); });
     return id;
   }
   return db.prepare('INSERT INTO client_types (node_id, name, kind, fields, note, is_active) VALUES (?, ?, ?, ?, ?, ?)')
@@ -196,9 +201,9 @@ function pickForCreation(name) {
 
 /** The reseller's assigned server and the active types defined on it (what he can create). */
 function resellerServerTypes(reseller) {
-  if (!reseller || !reseller.node_id) return { node: null, types: [], full: false };
+  if (!reseller || !reseller.node_id) return { node: null, types: [], full: false, hasTypes: false };
   const node = nodes.listWithStats().find((n) => n.id === reseller.node_id);
-  if (!node) return { node: null, types: [], full: false };
+  if (!node) return { node: null, types: [], full: false, hasTypes: false };
   const types = db.prepare('SELECT * FROM client_types WHERE node_id = ? AND is_active = 1 ORDER BY name COLLATE NOCASE')
     .all(node.id)
     .map((t) => {
@@ -206,7 +211,16 @@ function resellerServerTypes(reseller) {
       return { id: t.id, name: t.name, kind: t.kind, kindLabel: KINDS[t.kind] ? KINDS[t.kind].label : t.kind, ask: v2.ask === '1' };
     });
   const full = node.status !== 'active' || node.accounts >= node.max_accounts;
-  return { node, types, full };
+  const offers = require('./offers');
+  const mine = offers.offersOf(reseller);
+  const up = offers.parentOffers(reseller);
+  const key = (t) => offers.low(t.name);
+  return {
+    node, full, hasTypes: types.length > 0,
+    // offre par type : seuls les types que l'admin lui a donnés
+    types: types.map((t) => ({ ...t, offer: mine ? mine.find((o) => o.key === key(t)) || null : null }))
+      .filter((t) => (!mine || t.offer) && (!up || offers.findIn(up, key(t))))
+  };
 }
 
 /** The type settings to show for a client: same type name, on the client's CURRENT server. */

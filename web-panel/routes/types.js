@@ -3,6 +3,7 @@
 const express = require('express');
 const db = require('../db/database');
 const types = require('../lib/types');
+const offers = require('../lib/offers');
 const nodes = require('../lib/nodes');
 const audit = require('../lib/audit');
 const ui = require('../lib/ui');
@@ -46,6 +47,13 @@ router.get('/:id(\\d+)', (req, res) => {
   return form(res, { t, used: usedBy(t.id) });
 });
 
+/** Un type n'est vendu que par les revendeurs à qui l'admin l'a donné : on le rappelle s'il en manque. */
+function tell(nodeIds, name) {
+  const key = offers.low(name);
+  const n = db.prepare('SELECT * FROM resellers WHERE per_type = 1').all().filter((r) => nodeIds.includes(r.node_id) && !offers.offersOf(r).some((o) => o.key === key)).length;
+  return n ? ` Donnez-lui un quota dans les réglages de vos revendeurs (${n} ne l'${n > 1 ? 'ont' : 'a'} pas encore).` : '';
+}
+
 router.post('/', act((req) => {
   const ids = [].concat(req.body.node_ids || req.body.node_id || []).map((x) => parseInt(x, 10)).filter(Boolean);
   if (!ids.length) throw new Error('Choisissez au moins un serveur.');
@@ -66,7 +74,7 @@ router.post('/', act((req) => {
     }
   })();
   log(req, 'type_create', `Type « ${String(base.name).trim()} » créé sur ${ui.plural(ids.length, 'serveur')}`);
-  return `« ${String(base.name).trim()} » est prêt sur ${ui.plural(ids.length, 'serveur')}.` + (profiles ? ' La connexion Surfeo aussi.' : '');
+  return `« ${String(base.name).trim()} » est prêt sur ${ui.plural(ids.length, 'serveur')}.` + (profiles ? ' La connexion Surfeo aussi.' : '') + tell(ids, base.name);
 }));
 
 router.post('/:id/edit', act((req) => {
@@ -83,7 +91,7 @@ router.post('/:id/copy', act((req) => {
   if (!ids.length) throw new Error('Choisissez au moins un serveur.');
   db.transaction(() => { for (const nodeId of ids) types.save({ nodeId, name: t.name, kind: t.kind, lines: t.lines, v2: t.v2, note: t.note, isActive: !!t.is_active }); })();
   log(req, 'type_copy', `Type « ${t.name} » copié sur ${ui.plural(ids.length, 'serveur')}`);
-  return `« ${t.name} » copié sur ${ui.plural(ids.length, 'serveur')}.`;
+  return `« ${t.name} » copié sur ${ui.plural(ids.length, 'serveur')}.` + tell(ids, t.name);
 }));
 
 const keptText = (n) => `${ui.plural(n, 'client')} l'utilise${n > 1 ? 'nt' : ''} encore : il n'est plus proposé, mais leur fiche reste visible.`;

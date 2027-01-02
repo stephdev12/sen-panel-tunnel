@@ -3,8 +3,8 @@
   <a class="row acc" href="<%= href(r) %>"<%= locals.sheet ? ' data-load' : '' %> data-name="<%= r.username %> <%= r.nodeName || '' %> <%= r.parentName || '' %> <%= st.clients.map((c) => c.identifier).join(' ') %>" data-state="<%= p === 'active' ? 'ok' : 'pause' %><%= r.is_subadmin ? ' sub' : '' %>">
     <span class="who"><span class="tile-ic <%= r.is_subadmin ? 'blue' : '' %>"><%- initials(r.username) %></span><span><span class="t cut"><%= r.username %></span><span class="d cut"><%= r.is_subadmin ? 'Sous-admin' : (r.parentName ? 'Chez ' + r.parentName : 'Revendeur') %> · <%= r.nodeName || 'sans serveur' %></span></span></span>
     <span class="st"><%- pill(p, p === 'locked' && why ? why : undefined) %></span>
-    <span class="use"><%- meter(st.envelopeConsumedGb, r.data_quota_gb) %>
-      <span class="facts"><span><%= usageText(st.envelopeConsumedGb, r.data_quota_gb) %></span><span><%= r.expiry_date ? left(r.expiry_date) : 'Sans fin' %></span></span>
+    <span class="use"><%- meter(st.total.usedGb, st.total.quotaGb) %>
+      <span class="facts"><span><%= usageText(st.total.usedGb, st.total.quotaGb) %></span><span><%= st.total.blocked ? plural(st.total.blocked, 'type') + ' en pause' : (st.total.end ? left(st.total.end) : 'Sans fin') %></span></span>
       <span class="facts"><span><%= plural(st.activeClientCount, 'client') %>, <%= st.surfeoAccountCount %> Surfeo</span><span class="dot-on <%= st.onlineClientCount + st.surfeoOnlineCount > 0 ? 'on' : '' %>"><%= st.onlineClientCount + st.surfeoOnlineCount %> en ligne</span></span>
     </span>
   </a>

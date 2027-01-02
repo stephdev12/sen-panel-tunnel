@@ -226,6 +226,7 @@ button.row, a.row { touch-action: manipulation; }
   .acc .use { grid-column: auto; }
 }
 .dot-on { display: inline-flex; align-items: center; gap: 6px; }
+.head p .dot-on { display: inline; } .head p .dot-on::before { display: inline-block; margin: 0 6px 1px 3px; }
 .dot-on::before { content: ''; width: 7px; height: 7px; border-radius: 50%; background: var(--line-2); }
 .dot-on.on::before { background: var(--ok-dot); }
 .dot-on.over { color: var(--warn); } .dot-on.over::before { background: var(--warn-dot); border-radius: 2px; }
@@ -337,6 +338,15 @@ dialog.sheet[open]::backdrop { background: rgba(8, 9, 12, .46); }
 .switch input:focus-visible ~ .sw { outline: 2px solid var(--accent); outline-offset: 2px; }
 button.switch { width: 100%; border: 0; background: none; padding: 0; text-align: left; }
 
+.offers { display: grid; gap: 8px; }
+.offer { border-radius: 18px; background: var(--inset); padding: 6px 16px; }
+.in-offer { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; padding: 8px 0 12px; }
+.in-offer .wide { grid-column: 1 / -1; }
+.in-offer .field input:not([type=checkbox]):not([type=radio]) { background-color: var(--card); }
+.offer-sum { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 2px 14px; color: var(--ink-2); font-size: 14px; }
+.offer-rows .row { display: grid; gap: 9px; padding: 16px 0; }
+.offer-rows .top { display: flex; align-items: center; gap: 10px; min-height: 30px; } .offer-rows .top .t { flex: 1; min-width: 0; font-weight: 550; }
+.offer-rows .facts { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 2px 14px; color: var(--ink-2); font-size: 14px; }
 details.more { border-radius: 18px; background: var(--inset); }
 details.more > summary { display: flex; align-items: center; gap: 10px; min-height: 52px; padding: 0 16px; cursor: pointer; font-weight: 550; list-style: none; user-select: none; }
 details.more > summary::-webkit-details-marker { display: none; }

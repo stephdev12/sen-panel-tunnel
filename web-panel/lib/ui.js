@@ -36,6 +36,11 @@ const sizeParts = (gb) => bytesParts((Number(gb) || 0) * 1024 ** 3);
 /** « 12 Go sur 50 Go » / « 12 Go, sans limite » */
 const usageText = (usedGb, quotaGb) => (quotaGb > 0 ? `${size(usedGb)} sur ${size(quotaGb)}` : `${size(usedGb)} · illimité`);
 
+/** « 12 Go consommés, 38 Go restants » pour une offre ou un total */
+const quotaText = (o) => (o.leftGb == null ? `${size(o.usedGb)} consommés` : `${size(o.usedGb)} consommés, ${size(o.leftGb)} restants`);
+/** Une ligne d'offre : « 12 Go sur 50 Go · 4 places sur 10 » */
+const offerText = (o) => [o.measured === false ? '' : (o.quotaGb ? `${size(o.usedGb)} sur ${size(o.quotaGb)}` : `${size(o.usedGb)}, sans limite`), `${plural(o.places, 'place')} sur ${nb(o.max, 0)}`].filter(Boolean).join(' · ');
+
 /** « 14/05/2026 à 18:30 » ; vide = « Sans fin » */
 function date(v) {
   const m = String(v || '').replace('.', ':').match(/^(\d{4})-(\d{2})-(\d{2})(?:[T ](\d{2}):(\d{2}))?/);
@@ -56,16 +61,17 @@ function ago(v) {
   return `le ${String(d.getDate()).padStart(2, '0')}/${String(d.getMonth() + 1).padStart(2, '0')}/${d.getFullYear()}`;
 }
 
+const leftMs = (ms) => {
+  const h = Math.floor(ms / 3600000);
+  if (h >= 48) return plural(Math.round(ms / 86400000), 'jour');
+  return h >= 1 ? h + ' h' : Math.max(1, Math.floor(ms / 60000)) + ' min';
+};
 /** Temps restant avant la fin : « 12 jours », « 5 h », « Terminé », « Sans fin » */
 function left(v) {
   const d = expiry.parseExpiryDate(v);
   if (!d) return 'Sans fin';
   const ms = d.getTime() - Date.now();
-  if (ms <= 0) return 'Terminé';
-  const h = Math.floor(ms / 3600000);
-  if (h >= 48) return plural(Math.round(ms / 86400000), 'jour');
-  if (h >= 1) return h + ' h';
-  return Math.max(1, Math.floor(ms / 60000)) + ' min';
+  return ms <= 0 ? 'Terminé' : leftMs(ms);
 }
 const daysLeft = (v) => { const d = expiry.parseExpiryDate(v); return d ? Math.ceil((d.getTime() - Date.now()) / 86400000) : null; };
 
@@ -116,7 +122,7 @@ function surfeoState(a) {
 const initials = (s) => esc(String(s || '?').replace(/[^\p{L}\p{N}]+/gu, ' ').trim().split(' ').map((w) => w[0]).slice(0, 2).join('').toUpperCase() || '?');
 
 const helpers = {
-  esc, nb, plural, icon, bytes, bytesParts, size, sizeParts, usageText, date, ago, left, daysLeft, dateInput, pct, meter, pill,
+  esc, nb, plural, icon, leftMs, bytes, bytesParts, size, sizeParts, usageText, quotaText, offerText, date, ago, left, daysLeft, dateInput, pct, meter, pill,
   clientState, surfeoState, initials
 };
 

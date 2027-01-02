@@ -1,7 +1,9 @@
 // Consommation, appareils en ligne et limites d'un revendeur.
 // Partout : quota vide ou 0 = illimité.
 const db = require('../db/database');
-const format = require('./format');
+const ui = require('./ui');
+const expiry = require('./expiry');
+const offers = require('./offers');
 
 const GB = Math.pow(1024, 3);
 const hasQuota = (gb) => gb != null && Number(gb) > 0;
@@ -40,7 +42,8 @@ function devicesOf(client, { liveNodes, localCounts } = {}) {
   return { online: n, over: max > 0 && n > max };
 }
 
-function getResellerStats(reseller) {
+/** Chiffres d'un revendeur. `total` et `surfeo` servent à l'affichage ; `offers` = détail par type, ou null avec un quota commun. */
+function getResellerStats(reseller, { withOffers = true } = {}) {
   const active = getActiveClients(reseller.id);
   const usage = require('./usage');
   const liveNodes = require('./nodes').liveNodeIds();
@@ -85,11 +88,22 @@ function getResellerStats(reseller) {
     envelopeGb += reseller.children_consumed_gb || 0;
     surfeoEnvelopeGb += reseller.children_surfeo_consumed_gb || 0;
     for (const child of db.prepare('SELECT * FROM resellers WHERE parent_id = ?').all(reseller.id)) {
-      const st = getResellerStats({ ...child, is_subadmin: 0 });
+      const st = getResellerStats({ ...child, is_subadmin: 0 }, { withOffers: false });
       envelopeGb += st.consumedTotalGb;
       surfeoEnvelopeGb += st.surfeoConsumedTotalGb;
     }
   }
+
+  const remainingRealGb = hasQuota(reseller.data_quota_gb) ? Math.max(0, reseller.data_quota_gb - envelopeGb) : null;
+  const surfeoRemainingGb = hasQuota(reseller.surfeo_quota_gb) ? Math.max(0, reseller.surfeo_quota_gb - surfeoEnvelopeGb) : null;
+  const allocatedConnections = getAllocatedConnectionsSum(reseller.id);
+  const perType = withOffers ? offers.offersOf(reseller) : null;
+  const places = Math.max(allocatedConnections, active.length);
+  const total = perType ? offers.totalOf(perType) : {
+    quotaGb: hasQuota(reseller.data_quota_gb) ? reseller.data_quota_gb : null, usedGb: envelopeGb, leftGb: remainingRealGb, none: false,
+    max: reseller.max_users, places, free: Math.max(0, reseller.max_users - places), end: null, blocked: 0
+  };
+  total.end = [total.end, reseller.expiry_date].filter(Boolean).sort()[0] || null;
 
   return {
     activeClientCount: active.length,
@@ -101,26 +115,42 @@ function getResellerStats(reseller) {
     consumedByDeletedGb: reseller.consumed_quota_gb || 0,
     consumedTotalGb,
     envelopeConsumedGb: envelopeGb,
-    remainingRealGb: hasQuota(reseller.data_quota_gb) ? Math.max(0, reseller.data_quota_gb - envelopeGb) : null,
+    remainingRealGb,
     totalCommittedGb: consumedTotalGb,
-    allocatedConnections: getAllocatedConnectionsSum(reseller.id),
+    allocatedConnections,
+    offers: perType,
+    total,
+    surfeo: surfeoOffer(reseller, { usedGb: surfeoEnvelopeGb, leftGb: surfeoRemainingGb, count: appAccounts.length }),
     clients: clientsWithLive,
     surfeoAccountCount: appAccounts.length,
     surfeoOnlineCount: surfeoOnline,
     surfeoConsumedTotalGb,
     surfeoEnvelopeConsumedGb: surfeoEnvelopeGb,
-    surfeoRemainingGb: hasQuota(reseller.surfeo_quota_gb) ? Math.max(0, reseller.surfeo_quota_gb - surfeoEnvelopeGb) : null
+    surfeoRemainingGb
   };
+}
+
+const maxSurfeoOf = (r) => (r.max_surfeo_users != null ? r.max_surfeo_users : 5);
+/** L'offre Surfeo : ses Go, son nombre de comptes et sa date de fin. */
+function surfeoOffer(r, { usedGb, leftGb, count }) {
+  const quotaGb = hasQuota(r.surfeo_quota_gb) ? r.surfeo_quota_gb : null;
+  const expired = expiry.isExpired(r.surfeo_expiry_date);
+  return { quotaGb, usedGb, leftGb, count, max: maxSurfeoOf(r), end: r.surfeo_expiry_date || null, expired, blocked: expired ? 'expired' : (quotaGb && usedGb >= quotaGb ? 'quota' : null) };
 }
 
 /** Consommation qui compte contre le quota : la sienne, plus celle de ses revendeurs (sous-admin). */
 function envelope(reseller) {
-  const st = getResellerStats(reseller);
+  const st = getResellerStats(reseller, { withOffers: false });
   return { consumedGb: st.envelopeConsumedGb, surfeoGb: st.surfeoEnvelopeConsumedGb, stats: st };
 }
 
-// Vérifie que la somme des connexions simultanées ne dépasse pas max_users
+/** Vérifie que les appareils des clients SSH tiennent dans l'offre (par type, ou max_users avec un quota commun). */
 function assertConnectionsWithinLimit(reseller, maxConnections, excludeClientId) {
+  if (reseller.per_type && excludeClientId) {
+    const c = db.prepare('SELECT * FROM clients WHERE id = ?').get(excludeClientId);
+    const offer = offers.assertOpen(reseller, offers.keyOf(c), { exceptId: c.id });
+    return offers.assertPlaces(offer, offers.placesOf({ ...c, max_connections: maxConnections }));
+  }
   const already = getAllocatedConnectionsSum(reseller.id, excludeClientId);
   if (already + (maxConnections || 0) > reseller.max_users) {
     const remaining = Math.max(0, reseller.max_users - already);
@@ -128,7 +158,14 @@ function assertConnectionsWithinLimit(reseller, maxConnections, excludeClientId)
   }
 }
 
-/** Le quota demandé tient-il dans ce qui reste au revendeur ? alreadyUsedGb : déjà consommé par ce client. */
+/** Ce client peut-il être renouvelé ou agrandi ? alreadyUsedGb : ce qu'il a déjà consommé. */
+function assertClientFits(reseller, client, requestedGb, { alreadyUsedGb = 0 } = {}) {
+  const offer = offers.assertOpen(reseller, offers.keyOf(client));
+  if (offer) return offers.assertFits(offer, requestedGb, alreadyUsedGb);
+  if (hasQuota(requestedGb)) assertQuotaFits(reseller, requestedGb, { alreadyUsedGb });
+}
+
+/** Le quota demandé tient-il dans ce qui reste au revendeur (quota commun) ? */
 function assertQuotaFits(reseller, requestedGb, { alreadyUsedGb = 0, stats = null } = {}) {
   if (!hasQuota(reseller.data_quota_gb)) return;
   const st = stats || getResellerStats(reseller);
@@ -137,13 +174,19 @@ function assertQuotaFits(reseller, requestedGb, { alreadyUsedGb = 0, stats = nul
   }
   const toCome = Math.max(0, (requestedGb || 0) - alreadyUsedGb);
   if (hasQuota(requestedGb) && toCome > st.remainingRealGb + 1e-6) {
-    throw new Error(`Il vous reste ${format.formatDataSize(st.remainingRealGb, 'fr')} : ce quota est trop grand.`);
+    throw new Error(`Il vous reste ${ui.size(st.remainingRealGb)} : ce quota est trop grand.`);
   }
 }
 
 // Vérifie si le revendeur a le droit de créer ce client selon son quota réel
-function assertCanCreateClient(reseller, { quotaGb, protocols, maxConnections, type }) {
+function assertCanCreateClient(reseller, { quotaGb, protocols, maxConnections, type, typeId }) {
   if (reseller.status !== 'active') throw new Error('Ce compte revendeur est en pause : création impossible.');
+  const offer = offers.assertOpen(reseller, offers.keyOf({ type, type_id: typeId }), { creating: true });
+  if (offer) {
+    offers.assertPlaces(offer, offers.placesOf({ type, max_connections: maxConnections }));
+    if (offer.measured) offers.assertFits(offer, quotaGb);
+    return;
+  }
   const stats = getResellerStats(reseller);
   if (stats.activeClientCount >= reseller.max_users) {
     throw new Error(`Limite atteinte : ${reseller.max_users} client(s) au maximum.`);
@@ -158,6 +201,7 @@ function assertCanCreateClient(reseller, { quotaGb, protocols, maxConnections, t
 
 /** Le quota Surfeo demandé tient-il dans l'enveloppe Surfeo du revendeur ? */
 function assertSurfeoQuotaFits(reseller, requestedGb, { alreadyUsedGb = 0, stats = null } = {}) {
+  if (expiry.isExpired(reseller.surfeo_expiry_date)) throw new Error('Surfeo est arrivé à sa date de fin dans votre offre. Contactez votre administrateur.');
   if (!hasQuota(reseller.surfeo_quota_gb)) return;
   const st = stats || getResellerStats(reseller);
   if (st.surfeoRemainingGb <= 0) {
@@ -165,7 +209,7 @@ function assertSurfeoQuotaFits(reseller, requestedGb, { alreadyUsedGb = 0, stats
   }
   const toCome = Math.max(0, (requestedGb || 0) - alreadyUsedGb);
   if (hasQuota(requestedGb) && toCome > st.surfeoRemainingGb + 1e-6) {
-    throw new Error(`Il vous reste ${format.formatDataSize(st.surfeoRemainingGb, 'fr')} pour Surfeo : ce quota est trop grand.`);
+    throw new Error(`Il vous reste ${ui.size(st.surfeoRemainingGb)} pour Surfeo : ce quota est trop grand.`);
   }
 }
 
@@ -176,7 +220,7 @@ function assertSurfeoQuotaFits(reseller, requestedGb, { alreadyUsedGb = 0, stats
 function assertCanCreateSurfeoAccount(reseller, requestedQuotaGb) {
   if (reseller.status !== 'active') throw new Error('Ce compte revendeur est en pause : création impossible.');
   const stats = getResellerStats(reseller);
-  const maxSurfeo = reseller.max_surfeo_users != null ? reseller.max_surfeo_users : 5;
+  const maxSurfeo = maxSurfeoOf(reseller);
   if (stats.surfeoAccountCount >= maxSurfeo) {
     throw new Error(maxSurfeo > 0 ? `Limite atteinte : ${maxSurfeo} compte(s) Surfeo au maximum.` : 'Votre offre ne comprend pas de comptes Surfeo.');
   }
@@ -191,6 +235,8 @@ module.exports = {
   devicesOf,
   getResellerStats,
   envelope,
+  maxSurfeoOf,
+  assertClientFits,
   assertQuotaFits,
   assertSurfeoQuotaFits,
   assertCanCreateClient,

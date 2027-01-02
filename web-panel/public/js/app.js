@@ -165,7 +165,8 @@
       // case à cocher accompagnée d'un champ caché « 0 » : c'est la case qui compte
       if (c && !c.type && c.length) c = [].filter.call(c, function (x) { return x.type === 'checkbox'; })[0] || c;
       var v = !c ? '' : (c.type === 'checkbox' ? (c.checked ? '1' : '0') : (c.value || ''));
-      var on = p[1].split('|').indexOf(v) >= 0;
+      var up = box.parentNode.closest('[data-when]'); // un bloc dans un bloc caché reste caché
+      var on = p[1].split('|').indexOf(v) >= 0 && !(up && up.hidden);
       box.hidden = !on;
       $$('input,select,textarea', box).forEach(function (i) { i.disabled = !on; });
     });

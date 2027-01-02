@@ -5,13 +5,13 @@
  * connexion seule. En SSH, toujours la connexion seule : l'application refuse npvt-ssh:// dans un
  * abonnement (« unsupported protocol », vu sur la version 124.0.45), alors qu'un fichier l'accepte.
  * Le fichier ne s'ouvre que sur les téléphones dont la clé publique est donnée : sans clé, pas de fichier.
- * Chaque fichier créé compte dans la limite du jour de la clé : on le garde, et on ne le refait que
+ * Chaque fichier créé compte dans la limite d'une clé API : on le garde, et on ne le refait que
  * si son contenu a changé.
  * Doc : https://api.npvtunnel.com/docs/
  */
 const crypto = require('crypto');
 const db = require('../db/database');
-const settings = require('./settings');
+const input = require('./input');
 const types = require('./types');
 const usage = require('./usage');
 const expiry = require('./expiry');
@@ -22,24 +22,48 @@ const API = process.env.NPV_API_URL || 'https://api.npvtunnel.com/v1/seal';
 const REFRESH_HOURS = 1;
 const KINDS = ['ssh', 'v2ray_vless', 'v2ray_trojan']; // UDP Custom et ZiVPN n'existent pas dans NPV
 const b64u = (s) => Buffer.from(s, 'utf8').toString('base64url');
-const today = () => new Date().toISOString().slice(0, 10); // la limite repart à minuit UTC
+const today = () => new Date().toISOString().slice(0, 10); // NPV compte par jour UTC
 /** Coupe un texte à `max` octets sans casser un caractère. */
 const clip = (s, max) => { let t = String(s || '').trim(); while (Buffer.byteLength(t) > max) t = [...t].slice(0, -1).join(''); return t; };
 
-// ---- Clé de l'administrateur
-const key = () => settings.get('npv_api_key', '') || '';
-const enabled = () => !!key();
+// ---- Clés de l'administrateur
+// Chaque clé crée un nombre limité de fichiers. On se sert de la première qui a de la place ; pleine,
+// elle laisse la suivante travailler et repart à zéro 24 h après. Une clé jamais remplie repart avec
+// le compteur de NPV, à minuit UTC.
+const REST_MS = 24 * 3600 * 1000;
+const DEFAULT_MAX = 50; // limite d'une clé gratuite chez NPV Tunnel
+const freeAt = (k) => (k.full_at ? Date.parse(k.full_at) + REST_MS : 0);
+const maxOf = (k) => Math.min(k.max_files, k.api_limit || Infinity);
 
-/** Pour la page de l'admin ; la clé elle-même n'est jamais renvoyée. */
+/** Les clés avec leur compteur du moment. La clé elle-même ne sort jamais de ce fichier. */
+function rows() {
+  const day = today();
+  for (const k of db.prepare('SELECT * FROM npv_keys').all()) {
+    const restart = k.full_at ? Date.now() >= freeAt(k) : k.used > 0 && k.day !== day;
+    if (restart) db.prepare('UPDATE npv_keys SET used = 0, full_at = NULL, day = ? WHERE id = ?').run(day, k.id);
+  }
+  return db.prepare('SELECT * FROM npv_keys ORDER BY id').all();
+}
+const ready = (k) => !k.refused && !k.full_at && k.used < maxOf(k);
+const enabled = () => !!db.prepare('SELECT 1 FROM npv_keys LIMIT 1').get();
+
+/** Pour la page de l'admin. */
 function status() {
-  let u = {};
-  try { u = JSON.parse(settings.get('npv_usage', '{}')) || {}; } catch { /* illisible */ }
-  return { enabled: enabled(), last4: key().slice(-4), used: u.day === today() ? u.used : 0, limit: u.limit || null, files: db.prepare('SELECT COUNT(*) AS n FROM npv_files WHERE recipients <> \'\'').get().n };
+  const list = rows();
+  const next = list.find(ready);
+  const keys = list.map((k) => ({
+    id: k.id, last4: k.api_key.slice(-4), max: k.max_files, limit: maxOf(k), capped: !!k.api_limit && k.api_limit < k.max_files, used: k.used,
+    state: k.refused ? 'refused' : (!ready(k) ? 'full' : (k === next ? 'on' : 'wait')), freeAt: k.full_at ? new Date(freeAt(k)) : null
+  }));
+  const open = keys.filter((k) => k.state !== 'refused');
+  return {
+    enabled: keys.length > 0, keys, files: db.prepare('SELECT COUNT(*) AS n FROM npv_files WHERE recipients <> \'\'').get().n,
+    used: open.reduce((a, k) => a + k.used, 0), limit: open.reduce((a, k) => a + k.limit, 0), empty: !next
+  };
 }
 
 const ERRORS = {
   unauthorized: 'NPV Tunnel refuse la clé API. L\'administrateur doit en mettre une nouvelle.',
-  daily_limit_reached: 'La limite de fichiers NPV du jour est atteinte. Elle repart à minuit (heure UTC).',
   rate_limited: 'Trop de fichiers demandés d\'un coup. Réessayez dans une minute.',
   too_many_active_requests: 'Trop de fichiers demandés d\'un coup. Réessayez dans une minute.',
   busy: 'NPV Tunnel est occupé. Réessayez dans une minute.',
@@ -60,32 +84,87 @@ async function call(body, apiKey) {
   return { status: res.status, json };
 }
 
-/** Enregistre la clé après l'avoir essayée : une demande vide ne compte pas dans la limite du jour. */
-async function setKey(value) {
-  const k = String(value || '').trim();
-  if (!/^[\x21-\x7e]{16,256}$/.test(k)) throw new Error('Cette clé n\'est pas complète. Copiez-la en entier depuis le site de NPV Tunnel.');
+/** Essaie une clé : une demande vide ne compte pas dans la limite du jour. */
+async function tryKey(k) {
   const r = await call({}, k);
   if (r.status === 401 || r.status === 403) throw new Error('NPV Tunnel ne reconnaît pas cette clé. Vérifiez qu\'elle est active.');
   if (r.status >= 500) throw new Error(ERRORS.busy);
-  if (k !== key()) settings.set('npv_usage', '{}');
-  settings.set('npv_api_key', k);
 }
-function removeKey() { settings.set('npv_api_key', ''); settings.set('npv_usage', '{}'); }
+const readMax = (v) => input.int(v, { def: DEFAULT_MAX, min: 1, max: 100000, label: 'Nombre de fichiers' });
+const findKey = (id) => { const k = db.prepare('SELECT * FROM npv_keys WHERE id = ?').get(id); if (!k) throw new Error('Cette clé n\'est plus dans la liste.'); return k; };
 
+async function addKey(value, max) {
+  const k = String(value || '').trim();
+  const files = readMax(max);
+  if (!/^[\x21-\x7e]{16,256}$/.test(k)) throw new Error('Cette clé n\'est pas complète. Copiez-la en entier depuis le site de NPV Tunnel.');
+  const known = () => { if (db.prepare('SELECT 1 FROM npv_keys WHERE api_key = ?').get(k)) throw new Error('Cette clé est déjà dans la liste.'); };
+  known();
+  await tryKey(k);
+  known();
+  db.prepare('INSERT INTO npv_keys (api_key, max_files) VALUES (?, ?)').run(k, files);
+  return k.slice(-4);
+}
+
+/** Change le nombre de fichiers d'une clé. Une clé refusée est essayée de nouveau. */
+async function editKey(id, max) {
+  const files = readMax(max);
+  const k = findKey(id);
+  if (k.refused) await tryKey(k.api_key);
+  db.prepare('UPDATE npv_keys SET max_files = ?, refused = 0 WHERE id = ?').run(files, k.id);
+  rows();
+  // plus de place qu'avant : elle reprend tout de suite (si NPV la dit pleine, elle se remettra au repos)
+  db.prepare('UPDATE npv_keys SET full_at = NULL, api_limit = NULL WHERE id = ? AND used < max_files').run(k.id);
+  markFull(k.id);
+  return k.api_key.slice(-4);
+}
+
+function removeKey(id) { const k = findKey(id); db.prepare('DELETE FROM npv_keys WHERE id = ?').run(k.id); return k.api_key.slice(-4); }
+
+/** Met la clé au repos si elle a atteint sa limite (ou si NPV vient de le dire). */
+function markFull(id, force = false) {
+  const k = db.prepare('SELECT * FROM npv_keys WHERE id = ?').get(id);
+  if (!k || k.full_at || (!force && k.used < maxOf(k))) return;
+  db.prepare('UPDATE npv_keys SET full_at = ? WHERE id = ?').run(new Date().toISOString(), id);
+  audit.log('system', 'système (NPV)', 'npv_key_full', `Clé NPV •••• ${k.api_key.slice(-4)} pleine : elle repart dans 24 h`, null);
+}
+
+/** Crée le fichier avec la première clé qui a de la place ; pleine ou refusée, on passe à la suivante. */
 async function seal(body) {
   if (!enabled()) throw new Error('NPV Tunnel n\'est pas encore activé par l\'administrateur.');
-  const { status: code, json } = await call(body, key());
-  if (code === 200 && json.configs && json.configs[0] && json.configs[0].file) {
-    settings.set('npv_usage', JSON.stringify({ day: today(), used: json.configsCreatedToday || 0, limit: json.dailyConfigLimit || null }));
-    return Buffer.from(json.configs[0].file, 'base64url');
+  const tried = new Set();
+  let busy = null;
+  for (;;) {
+    const k = rows().find((x) => ready(x) && !tried.has(x.id));
+    if (!k) break;
+    tried.add(k.id);
+    // la place est prise avant l'appel : deux revendeurs en même temps ne dépassent pas la limite
+    db.prepare('UPDATE npv_keys SET used = used + 1, day = ? WHERE id = ?').run(today(), k.id);
+    const giveBack = () => db.prepare('UPDATE npv_keys SET used = MAX(0, used - 1) WHERE id = ?').run(k.id);
+    let r;
+    try { r = await call(body, k.api_key); } catch (e) { giveBack(); throw e; }
+    const { status: code, json } = r;
+    if (code === 200 && json.configs && json.configs[0] && json.configs[0].file) {
+      db.prepare('UPDATE npv_keys SET used = MAX(used, ?), api_limit = COALESCE(?, api_limit) WHERE id = ?').run(json.configsCreatedToday || 0, json.dailyConfigLimit || null, k.id);
+      markFull(k.id);
+      return Buffer.from(json.configs[0].file, 'base64url');
+    }
+    giveBack();
+    console.error('NPV', code, json.error, json.detail);
+    if (json.error === 'daily_limit_reached') {
+      if (json.dailyConfigLimit) db.prepare('UPDATE npv_keys SET api_limit = ? WHERE id = ?').run(json.dailyConfigLimit, k.id);
+      markFull(k.id, true);
+    } else if (code === 401 || code === 403) {
+      db.prepare('UPDATE npv_keys SET refused = 1 WHERE id = ?').run(k.id);
+      audit.log('system', 'système (NPV)', 'npv_key_refused', `NPV Tunnel refuse la clé •••• ${k.api_key.slice(-4)} : elle n'est plus utilisée`, null);
+    } else if (['rate_limited', 'too_many_active_requests'].includes(json.error)) busy = ERRORS[json.error];
+    else if (json.error === 'invalid_config' && /recipient/i.test(json.detail || '')) throw new Error('Cette clé publique n\'est pas bonne. Demandez à votre client de la recopier.');
+    else throw new Error(ERRORS[json.error] || 'NPV Tunnel a refusé cette connexion. Vérifiez les réglages du type de compte.');
   }
-  if (json.error === 'daily_limit_reached') {
-    const limit = json.dailyConfigLimit || status().limit;
-    settings.set('npv_usage', JSON.stringify({ day: today(), used: limit || 0, limit }));
-  }
-  console.error('NPV', code, json.error, json.detail);
-  if (json.error === 'invalid_config' && /recipient/i.test(json.detail || '')) throw new Error('Cette clé publique n\'est pas bonne. Demandez à votre client de la recopier.');
-  throw new Error(ERRORS[json.error] || 'NPV Tunnel a refusé cette connexion. Vérifiez les réglages du type de compte.');
+  if (busy) throw new Error(busy);
+  const list = rows();
+  if (list.every((k) => k.refused)) throw new Error(ERRORS.unauthorized);
+  const next = Math.min(...list.filter((k) => !k.refused).map((k) => freeAt(k) || Infinity));
+  throw new Error(`La limite de fichiers NPV est atteinte.${Number.isFinite(next) ? ` Elle repart dans ${ui.leftMs(next - Date.now())}.` : ' Réessayez plus tard.'}`);
 }
 
 // ---- Connexion d'un client
@@ -278,4 +357,4 @@ function cancel(client, actor) {
   audit.log(actor.type, actor.name, 'npv_cancel', `Lien NPV de « ${client.identifier} » annulé`, client.reseller_id);
 }
 
-module.exports = { enabled, status, setKey, removeKey, supported, canSubscribe, titleOf, brandOf, linksOf, subscription, subToken, fileOf, make, byToken, download, fileName, cancel, clip };
+module.exports = { DEFAULT_MAX, enabled, status, addKey, editKey, removeKey, supported, canSubscribe, titleOf, brandOf, linksOf, subscription, subToken, fileOf, make, byToken, download, fileName, cancel, clip };

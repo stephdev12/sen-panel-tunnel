@@ -9,6 +9,7 @@ const locks = require('../lib/locks');
 const audit = require('../lib/audit');
 const input = require('../lib/input');
 const types = require('../lib/types');
+const offers = require('../lib/offers');
 const nodesLib = require('../lib/nodes');
 const subadmin = require('../lib/subadmin');
 const usageLib = require('../lib/usage');
@@ -29,7 +30,7 @@ function withStats(r) {
   const stats = quota.getResellerStats(r);
   return {
     ...r, stats, daysLeft: ui.daysLeft(r.expiry_date),
-    quotaPct: r.data_quota_gb > 0 ? ui.pct(stats.envelopeConsumedGb, r.data_quota_gb) : null,
+    quotaPct: !r.per_type && r.data_quota_gb > 0 ? ui.pct(stats.envelopeConsumedGb, r.data_quota_gb) : null,
     surfeoPct: r.surfeo_quota_gb > 0 ? ui.pct(stats.surfeoEnvelopeConsumedGb, r.surfeo_quota_gb) : null
   };
 }
@@ -49,11 +50,21 @@ function buildAlerts(resellers, nodeList, health) {
       add('warn', 'server', `${n.name} est presque plein`, `${n.accounts} comptes sur ${n.max_accounts}`, '/admin/nodes');
     }
   }
+  const npv = require('../lib/npv').status();
+  for (const k of npv.keys) if (k.state === 'refused') add('bad', 'key-round', `Clé NPV •••• ${k.last4} refusée`, 'NPV Tunnel ne la reconnaît plus', '/admin/npv');
+  if (npv.enabled && npv.empty) add('warn', 'key-round', 'Toutes vos clés NPV sont pleines', 'Ajoutez une clé, ou attendez qu\'elles repartent', '/admin/npv');
   for (const r of resellers) {
     const href = '/admin/resellers/' + r.id;
     if (r.status !== 'active') add('bad', 'lock', `${r.username} est en pause`, r.lock_reason === 'quota' ? 'Enveloppe épuisée' : (r.lock_reason === 'expired' ? 'Date de fin dépassée' : (r.lock_reason === 'parent' ? 'Son sous-admin est en pause' : 'Mis en pause à la main')), href);
     else if (r.daysLeft != null && r.daysLeft <= 7) add('warn', 'calendar', `${r.username} se termine bientôt`, r.daysLeft <= 1 ? 'Moins d\'un jour' : `Dans ${r.daysLeft} jours`, href);
     if (r.status === 'active' && r.quotaPct >= 85) add('warn', 'database', `${r.username} a consommé ${r.quotaPct} % de son enveloppe`, ui.usageText(r.stats.envelopeConsumedGb, r.data_quota_gb), href);
+    if (r.status === 'active') for (const o of [...(r.stats.offers || []), ...(r.stats.surfeo.max > 0 ? [{ ...r.stats.surfeo, name: 'Surfeo', surfeo: true }] : [])]) {
+      const days = ui.daysLeft(o.end);
+      const pct = ui.pct(o.usedGb, o.quotaGb);
+      if (o.blocked === 'expired') add('bad', 'calendar', `${r.username} : « ${o.name} » est terminé`, 'Ses clients de ce type sont en pause', href);
+      else if (days != null && days <= 7) add('warn', 'calendar', `${r.username} : « ${o.name} » se termine bientôt`, days <= 1 ? 'Moins d\'un jour' : `Dans ${days} jours`, href);
+      if (!o.surfeo && o.quotaGb && pct >= 85) add(o.blocked ? 'bad' : 'warn', 'database', `${r.username} : « ${o.name} » à ${pct} %`, ui.usageText(o.usedGb, o.quotaGb), href);
+    }
     if (r.surfeoPct >= 85) add(r.surfeoPct >= 100 ? 'bad' : 'warn', 'smartphone', `${r.username} : enveloppe Surfeo à ${r.surfeoPct} %`, ui.usageText(r.stats.surfeoEnvelopeConsumedGb, r.surfeo_quota_gb), href);
   }
   return out.sort((a, b) => (a.level === 'bad' ? 0 : 1) - (b.level === 'bad' ? 0 : 1));
@@ -122,11 +133,20 @@ router.get('/resellers', (req, res) => {
   });
 });
 
-const formData = () => ({
-  nodes: nodesLib.listWithStats(), zivpn: zivpnInstalled(),
+const formData = (r = null) => {
+  const nodes = nodesLib.listWithStats();
+  const byKey = new Map(((r && offers.offersOf(r)) || []).map((o) => [o.key, o]));
+  const zivpnOn = zivpnInstalled() || byKey.has(offers.ZIVPN);
+  return {
+  nodes, zivpn: zivpnInstalled(), stats: r && !r.per_type ? quota.getResellerStats(r).total : null, groups: offers.formGroups(nodes, r), strays: r ? offers.strays(r) : 0,
+  fixed: { zivpn: zivpnOn ? { offer: byKey.get(offers.ZIVPN) || null } : null, other: { offer: byKey.get(offers.OTHER) || null } },
   subadmins: db.prepare('SELECT id, username FROM resellers WHERE is_subadmin = 1 ORDER BY username COLLATE NOCASE').all()
-});
+  };
+};
 router.get('/resellers/new', (req, res) => res.sheet('partials/reseller_form', { nav: 'resellers', backTo: '/admin/resellers', r: null, action: '/admin/resellers', sub: null, ...formData() }));
+
+/** Interrupteur : champ caché « 0 » + case « 1 ». Absent du formulaire : valeur par défaut. */
+const checked = (v, def = false) => (v === undefined ? def : [].concat(v).includes('1'));
 
 /** Champs communs à la création et à la modification d'un revendeur par l'admin. */
 function readReseller(body, current) {
@@ -143,15 +163,20 @@ function readReseller(body, current) {
     parentId = input.int(body.parent_id, { def: null, min: 1, label: 'Sous-admin' });
     if (parentId && !db.prepare('SELECT 1 FROM resellers WHERE id = ? AND is_subadmin = 1 AND id != ?').get(parentId, current ? current.id : 0)) throw new Error('Sous-admin introuvable.');
   }
+  // un revendeur créé avant garde son quota commun tant que l'admin ne choisit pas « un quota par type »
+  const perType = !current || !!current.per_type || checked(body.per_type);
+  const list = perType ? offers.read(body, { nodeId, current }) : null;
+  const surfeoOn = checked(body.surfeo_on, true);
+  if (!current && nodeId && !list.length && !surfeoOn) throw new Error('Activez au moins un type, ou Surfeo.');
   const proto = new Set(JSON.parse((current && current.protocols) || '[]'));
-  if (body.zivpn === '1') proto.add('zivpn'); else if (body.zivpn === '0') proto.delete('zivpn');
-  const surfeoOn = body.surfeo_on !== '0';
+  if (perType ? list.some((o) => o.key === offers.ZIVPN) : body.zivpn === '1') proto.add('zivpn'); else if (perType || body.zivpn === '0') proto.delete('zivpn');
   return {
-    nodeId, isSub, parentId,
-    maxUsers: input.int(body.max_users, { def: 10, min: 1, max: 100000, label: 'Nombre de clients' }),
-    quotaGb: input.quotaGb(body.data_quota_gb, 'Enveloppe de données'),
+    nodeId, isSub, parentId, offers: list,
+    maxUsers: input.int(body.max_users, { def: current ? current.max_users || 10 : 10, min: 1, max: 100000, label: 'Nombre de clients' }),
+    quotaGb: perType ? null : input.quotaGb(body.data_quota_gb, 'Enveloppe de données'),
     maxSurfeo: surfeoOn ? input.int(body.max_surfeo_users, { def: 5, min: 0, max: 100000, label: 'Nombre de comptes Surfeo' }) : 0,
     surfeoGb: surfeoOn ? input.quotaGb(body.surfeo_quota_gb, 'Enveloppe Surfeo') : null,
+    surfeoEnd: surfeoOn ? input.date(body.surfeo_expiry_date) : null,
     expiry: input.date(body.expiry_date),
     notes: String(body.notes || '').slice(0, 1000),
     childLimit: isSub ? input.int(body.child_limit, { def: 0, min: 0, max: 10000, label: 'Nombre de revendeurs' }) : 0,
@@ -165,10 +190,15 @@ router.post('/resellers', (req, res) => {
     const password = input.panelPassword(req.body.password);
     subadmin.assertNameFree(username);
     const f = readReseller(req.body, null);
-    const info = db.prepare(`
-      INSERT INTO resellers (username, password_hash, data_quota_gb, max_users, max_surfeo_users, surfeo_quota_gb, protocols, expiry_date, notes, node_id, is_subadmin, child_limit, parent_id)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-    `).run(username, bcrypt.hashSync(password, 10), f.quotaGb, f.maxUsers, f.maxSurfeo, f.surfeoGb, f.protocols, f.expiry, f.notes, f.nodeId, f.isSub, f.childLimit, f.parentId);
+    const hash = bcrypt.hashSync(password, 10);
+    const info = db.transaction(() => {
+      const row = db.prepare(`
+        INSERT INTO resellers (username, password_hash, max_surfeo_users, surfeo_quota_gb, surfeo_expiry_date, protocols, expiry_date, notes, node_id, is_subadmin, child_limit, parent_id)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      `).run(username, hash, f.maxSurfeo, f.surfeoGb, f.surfeoEnd, f.protocols, f.expiry, f.notes, f.nodeId, f.isSub, f.childLimit, f.parentId);
+      offers.save(row.lastInsertRowid, f.offers);
+      return row;
+    })();
     audit.log('admin', req.session.username, 'reseller_create', `${f.isSub ? 'Sous-admin' : 'Revendeur'} « ${username} » créé`, info.lastInsertRowid);
     req.session.createdLogin = { name: username, password, url: res.locals.panelBaseUrl };
     res.done('/admin/resellers', null);
@@ -201,7 +231,7 @@ router.get('/resellers/:id(\\d+)', (req, res) => {
     clients: full.stats.clients.map((c) => shared.viewClient(c, cache)).sort((a, b) => a.identifier.localeCompare(b.identifier)),
     surfeo: shared.viewSurfeo('a.reseller_id = ?', r.id),
     parent: r.parent_id ? getReseller(r.parent_id) : null,
-    children: subadmin.children(r.id),
+    children: subadmin.children(r.id).map(withStats),
     server: types.resellerServerTypes(r), zivpn: JSON.parse(r.protocols || '[]').includes('zivpn') && zivpnInstalled(),
     relays: require('../lib/relays').resellerOccupancy(r.id),
     deleted: require('../lib/clients').getDeletedClients(r.id).slice(0, 50), activity: audit.recent(r.id, 8),
@@ -213,7 +243,7 @@ router.get('/resellers/:id(\\d+)', (req, res) => {
 router.get('/resellers/:id/edit', (req, res) => {
   const r = getReseller(req.params.id);
   if (!r) return res.redirect('/admin/resellers');
-  res.sheet('partials/reseller_form', { nav: 'resellers', backTo: '/admin/resellers/' + r.id, r, action: `/admin/resellers/${r.id}/edit`, sub: null, ...formData() });
+  res.sheet('partials/reseller_form', { nav: 'resellers', backTo: '/admin/resellers/' + r.id, r, action: `/admin/resellers/${r.id}/edit`, sub: null, ...formData(r) });
 });
 
 router.get('/resellers/:id/clients/new', (req, res) => {
@@ -224,6 +254,9 @@ router.get('/resellers/:id/clients/new', (req, res) => {
     zivpn: JSON.parse(r.protocols || '[]').includes('zivpn') && zivpnInstalled(), hosts: require('../lib/relays').recentHosts(r.id)
   });
 });
+
+/** Applique tout de suite les quotas d'un revendeur et de ceux qui dépendent de lui. */
+const enforceNow = (id) => require('../cron/enforcement').afterReport({ resellerIds: [id, ...subadmin.children(id).map((c) => c.id)] });
 
 const onReseller = (fn) => (req, res) => {
   const r = getReseller(req.params.id);
@@ -237,12 +270,15 @@ const onReseller = (fn) => (req, res) => {
 router.post('/resellers/:id/edit', onReseller((r, req, res, to) => {
   const f = readReseller(req.body, r);
   const password = input.blank(req.body.new_password) ? null : input.panelPassword(req.body.new_password);
-  db.prepare(`UPDATE resellers SET max_users = ?, data_quota_gb = ?, max_surfeo_users = ?, surfeo_quota_gb = ?, protocols = ?, expiry_date = ?, notes = ?,
-    node_id = ?, is_subadmin = ?, child_limit = ?, parent_id = ? WHERE id = ?`)
-    .run(f.maxUsers, f.quotaGb, f.maxSurfeo, f.surfeoGb, f.protocols, f.expiry, f.notes, f.nodeId, f.isSub, f.childLimit, f.parentId, r.id);
+  offers.keepUsed(() => {
+    db.prepare(`UPDATE resellers SET max_users = ?, data_quota_gb = ?, max_surfeo_users = ?, surfeo_quota_gb = ?, surfeo_expiry_date = ?, protocols = ?, expiry_date = ?, notes = ?,
+      node_id = ?, is_subadmin = ?, child_limit = ?, parent_id = ? WHERE id = ?`)
+      .run(f.maxUsers, f.quotaGb, f.maxSurfeo, f.surfeoGb, f.surfeoEnd, f.protocols, f.expiry, f.notes, f.nodeId, f.isSub, f.childLimit, f.parentId, r.id);
+    if (f.offers) offers.save(r.id, f.offers);
+  });
   if (password) subadmin.setPassword(r.id, password);
   audit.log('admin', req.session.username, 'reseller_edit', `Réglages de « ${r.username} » modifiés` + (password ? ' (mot de passe changé)' : ''), r.id);
-  require('../cron/enforcement').afterReport({ resellerIds: [r.id] }); // plus de quota ou de temps : remis en service tout de suite
+  enforceNow(r.id); // plus de quota ou de temps : remis en service tout de suite
   res.done(to, 'Réglages enregistrés.');
 }));
 
@@ -279,6 +315,7 @@ function resetCounter(kind) {
       } else {
         db.prepare('UPDATE resellers SET quota_reset_offset_gb = ?, children_consumed_gb = 0 WHERE id = ?')
           .run(st.consumedTotalGb + (r.quota_reset_offset_gb || 0), r.id);
+        offers.reset(r);
       }
       // l'enveloppe d'un sous-admin comprend celle de ses revendeurs : leurs compteurs repartent aussi
       if (r.is_subadmin) {
@@ -289,15 +326,24 @@ function resetCounter(kind) {
         }
       }
     })();
-    const before = ui.size(app ? st.surfeoEnvelopeConsumedGb : st.envelopeConsumedGb);
+    const before = ui.size(app ? st.surfeoEnvelopeConsumedGb : st.total.usedGb);
     audit.log('admin', req.session.username, app ? 'reseller_reset_surfeo_quota' : 'reseller_reset_quota',
       `Compteur${app ? ' Surfeo' : ''} de « ${r.username} » remis à zéro (il était à ${before})`, r.id);
-    require('../cron/enforcement').afterReport({ resellerIds: [r.id, ...subadmin.children(r.id).map((c) => c.id)] });
+    enforceNow(r.id);
     res.done(to, `Compteur remis à zéro (il était à ${before}).`);
   });
 }
 router.post('/resellers/:id/reset-quota', resetCounter('data'));
 router.post('/resellers/:id/reset-surfeo-quota', resetCounter('surfeo'));
+// Un seul type : les autres gardent leur compteur
+router.post('/resellers/:id/reset-type', onReseller((r, req, res, to) => {
+  const o = (offers.offersOf(r) || []).find((x) => x.key === String(req.body.key || ''));
+  if (!o) throw new Error('Ce type n\'est plus dans son offre.');
+  const before = ui.size(offers.reset(r, o.key));
+  audit.log('admin', req.session.username, 'reseller_reset_quota', `Compteur « ${o.name} » de « ${r.username} » remis à zéro (il était à ${before})`, r.id);
+  enforceNow(r.id);
+  res.done(to, `« ${o.name} » repart à zéro (il était à ${before}).`);
+}));
 
 // « Voir son espace » : l'admin ouvre l'espace du revendeur pour l'aider. Un bandeau permet de revenir.
 router.post('/resellers/:id/impersonate', onReseller((r, req, res) => {

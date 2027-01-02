@@ -26,8 +26,10 @@ function pauseClients(resellerId) {
 
 function resumeClients(resellerId) {
   const clients = require('./clients');
+  const blocked = require('./offers').blocker(db.prepare('SELECT * FROM resellers WHERE id = ?').get(resellerId));
   let n = 0;
   for (const c of db.prepare("SELECT * FROM clients WHERE reseller_id = ? AND deleted = 0 AND status = 'locked_reseller'").all(resellerId)) {
+    if (blocked(c)) continue; // son type est épuisé ou terminé : il attend la recharge
     // expiré ou quota épuisé pendant la pause : reste bloqué, mais avec la bonne raison
     try { const s = clients.ownStatus(c); clients.setStatus(c, s); if (s === 'active') n += 1; } catch (e) { console.error('Reprise client', c.id, e.message); }
   }
@@ -108,7 +110,7 @@ function deleteReseller(reseller, actor) {
   // Ce qu'il a consommé reste compté dans l'enveloppe de son sous-admin
   const fresh = db.prepare('SELECT * FROM resellers WHERE id = ?').get(reseller.id);
   if (fresh && fresh.parent_id) bankToParent(fresh);
-  db.prepare('DELETE FROM resellers WHERE id = ?').run(reseller.id);
+  require('./offers').keepUsed(() => db.prepare('DELETE FROM resellers WHERE id = ?').run(reseller.id));
 }
 
 /** Ajoute la consommation affichée d'un revendeur à celle de son sous-admin (avant remise à zéro ou suppression). */

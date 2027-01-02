@@ -1,6 +1,20 @@
 <%# Création et modification d'un revendeur, par l'admin (sub = null) ou par un sous-admin (sub = ses limites). %>
-<% const A = !sub; const v = (k, d) => (r ? (r[k] == null ? '' : r[k]) : d); const surfeoOk = A || sub.surfeoAllowed; const surfeoOn = surfeoOk && (r ? (r.max_surfeo_users == null || r.max_surfeo_users > 0) : true);
-   const hasZ = r && JSON.parse(r.protocols || '[]').includes('zivpn'); %>
+<% const A = !sub; const v = (k, d) => (r ? (r[k] == null ? '' : r[k]) : d); const surfeoOk = A || sub.surfeoAllowed; 
+   const hasZ = r && JSON.parse(r.protocols || '[]').includes('zivpn');
+   // Offre par type pour tous les nouveaux ; un ancien revendeur garde son quota commun jusqu'au changement
+   const typed = r ? !!r.per_type : A || !!sub.offers; const change = r && !typed && (A || !!sub.offers);
+   const names = (f) => ({ key: f + '_key', on: f + '_on', gb: f + '_gb', max: f + '_max', end: f + '_end' });
+   const maxS = r ? (r.max_surfeo_users == null ? 5 : r.max_surfeo_users) : 0;
+   const offers = () => { %>
+  <div class="field"><span class="lab">Son offre</span><div class="offers">
+    <% groups.forEach((g) => { %><div class="offers" data-when="node_id=<%= g.id %>" hidden>
+      <% g.types.forEach((t) => { %><%- include('offer_card', { n: names(t.field), key: t.key, title: t.name, detail: t.detail, o: t.offer, limit: t.limit, def: !r && g.types.length === 1 ? 10 : 0 }) %><% }) %>
+      <% if (!g.types.length) { %><p class="hint"><%= !g.id ? 'Choisissez un serveur pour voir ses types.' : (A ? 'Ce serveur n\'a pas encore de type : créez-en un dans Connexions.' : 'Aucun de vos types n\'est sur ce serveur.') %></p><% } %>
+    </div><% }) %>
+    <% if (fixed.zivpn) { %><%- include('offer_card', { n: { ...names('g_zivpn'), gb: null }, key: '#zivpn', title: 'ZiVPN', detail: 'UDP à mot de passe, serveur principal', o: fixed.zivpn.offer, limit: null }) %><% } %>
+    <% if (fixed.other) { const always = strays > 0 || fixed.other.offer; %><div<%- always ? '' : ' data-when="is_subadmin=1" hidden' %>><%- include('offer_card', { n: names('g_autres'), key: '#autres', title: 'Autres types', detail: strays ? `${plural(strays, 'client')} d'un type absent de cette liste` : 'Ceux des autres serveurs, pour ses revendeurs', o: fixed.other.offer, limit: null }) %></div><% } %>
+  </div><p class="hint">Sans Go : illimité. En SSH, un client prend une place par appareil. Un type épuisé ou terminé met en pause ses clients, pas les autres.</p></div>
+<% }; %>
 <%- include('sheet_head', { title: r ? 'Réglages de ' + r.username : 'Nouveau revendeur' }) %>
 <div class="sheet-b"><form class="form" method="post" action="<%= action %>">
   <% if (!r) { %>
@@ -8,27 +22,27 @@
   <div class="field"><label for="rp">Mot de passe</label><div class="with-eye"><input id="rp" name="password" required minlength="8" autocomplete="off" autocapitalize="none" spellcheck="false"><button class="round" type="button" data-random aria-label="En choisir un au hasard"><%- icon('refresh-cw') %></button></div><p class="hint">8 caractères au moins. Touchez la flèche pour en créer un.</p></div>
   <% } %>
   <div class="field"><label for="rn">Serveur</label><select id="rn" name="node_id"><option value="">Choisir plus tard</option><% nodes.forEach((n) => { %><option value="<%= n.id %>"<%= (r ? r.node_id === n.id : nodes.length === 1) ? ' selected' : '' %>><%= n.name %><%= n.isOnline ? '' : ' (hors ligne)' %></option><% }) %></select></div>
+  <% if (typed) { offers(); } else { %>
+  <% if (change) { %><input type="hidden" name="per_type" value="0"><label class="switch"><span class="grow"><span class="t">Un quota par type</span><span class="d">Remplace son quota commun. Les compteurs repartent à zéro<%= stats && stats.leftGb != null ? ` : il lui reste ${size(stats.leftGb)}` : '' %>.</span></span><input type="checkbox" name="per_type" value="1"><span class="sw" aria-hidden="true"></span></label>
+  <div data-when="per_type=1" hidden><% offers(); %></div><% } %>
+  <div class="form"<%- change ? ' data-when="per_type=0"' : '' %> style="display:grid;gap:18px">
   <div class="field"><label for="rm">Nombre de clients</label><input id="rm" name="max_users" type="number" inputmode="numeric" min="1" value="<%= v('max_users', 10) %>" required></div>
   <%- include('gb', { name: 'data_quota_gb', label: 'Données à vendre', value: v('data_quota_gb', null), list: [50, 100, 500, 1000], hint: A ? '' : (sub.remainingGb != null ? `Il vous reste ${size(sub.remainingGb)}.` : '') }) %>
-
-  <% if (surfeoOk) { %>
-  <input type="hidden" name="surfeo_on" value="0" data-off>
-  <label class="switch"><span class="grow"><span class="t">Peut vendre l'appli Surfeo</span><span class="d">Comptes à clé, en plus des clients classiques</span></span><input type="checkbox" name="surfeo_on" value="1"<%= surfeoOn ? ' checked' : '' %>><span class="sw" aria-hidden="true"></span></label>
-  <div class="form" data-when="surfeo_on=1" style="display:grid;gap:18px">
-    <div class="field"><label for="rs">Comptes Surfeo</label><input id="rs" name="max_surfeo_users" type="number" inputmode="numeric" min="0" value="<%= r ? (r.max_surfeo_users == null ? 5 : r.max_surfeo_users) : 5 %>"></div>
-    <%- include('gb', { name: 'surfeo_quota_gb', label: 'Données Surfeo à vendre', value: v('surfeo_quota_gb', null), list: [50, 100, 500], hint: !A && sub.surfeoRemainingGb != null ? `Il vous reste ${size(sub.surfeoRemainingGb)}.` : '' }) %>
   </div>
   <% } %>
 
+  <% if (surfeoOk) { %><%- include('offer_card', { n: { on: 'surfeo_on', gb: 'surfeo_quota_gb', max: 'max_surfeo_users', end: 'surfeo_expiry_date' }, off: true, title: 'Surfeo', detail: 'L\'appli à clé, avec ses propres données', count: 'Comptes', def: r ? 0 : 5,
+    o: r && maxS > 0 ? { quotaGb: r.surfeo_quota_gb, max: maxS, end: r.surfeo_expiry_date, usedGb: 0 } : null, limit: A ? null : { leftGb: sub.surfeoRemainingGb, placesLeft: sub.surfeoAccountsRemaining } }) %><% } %>
+
   <details class="more"<%= r && (r.expiry_date || r.notes || r.is_subadmin) ? '' : '' %>><summary><%- icon('settings') %>Options<%- icon('chevron-down') %></summary><div class="in-more">
-    <div class="field"><label for="re">Date de fin</label><input id="re" name="expiry_date" type="datetime-local" value="<%= r ? dateInput(r.expiry_date) : '' %>"><p class="hint">À cette date, son espace et ses clients se mettent en pause. Vide : sans fin.</p></div>
+    <div class="field"><label for="re">Date de fin de son compte</label><input id="re" name="expiry_date" type="datetime-local" value="<%= r ? dateInput(r.expiry_date) : '' %>"><p class="hint">À cette date, son espace et ses clients se mettent en pause. Vide : sans fin.</p></div>
     <% if (r) { %><div class="field"><label for="rw">Nouveau mot de passe</label><div class="with-eye"><input id="rw" name="new_password" minlength="8" autocomplete="off" autocapitalize="none" spellcheck="false" placeholder="Laissez vide : inchangé"><button class="round" type="button" data-random aria-label="En choisir un au hasard"><%- icon('refresh-cw') %></button></div></div><% } %>
     <% if (A) { %>
       <input type="hidden" name="is_subadmin" value="0">
       <label class="switch"><span class="grow"><span class="t">Sous-admin</span><span class="d">Peut créer ses propres revendeurs, avec sa part</span></span><input type="checkbox" name="is_subadmin" value="1"<%= r && r.is_subadmin ? ' checked' : '' %>><span class="sw" aria-hidden="true"></span></label>
       <div class="field" data-when="is_subadmin=1"><label for="rc">Revendeurs qu'il peut créer</label><input id="rc" name="child_limit" type="number" inputmode="numeric" min="0" value="<%= r ? r.child_limit || 0 : 5 %>"><p class="hint">0 : sans limite.</p></div>
       <% if (subadmins.filter((s) => !r || s.id !== r.id).length) { %><div class="field" data-when="is_subadmin=0"><label for="rpa">Dépend de</label><select id="rpa" name="parent_id"><option value="">Vous directement</option><% subadmins.filter((s) => !r || s.id !== r.id).forEach((s) => { %><option value="<%= s.id %>"<%= r && r.parent_id === s.id ? ' selected' : '' %>><%= s.username %> (sous-admin)</option><% }) %></select></div><% } %>
-      <% if (zivpn || hasZ) { %><input type="hidden" name="zivpn" value="0"><label class="switch"><span class="grow"><span class="t">ZiVPN</span><span class="d">Comptes UDP à mot de passe, sur le serveur principal</span></span><input type="checkbox" name="zivpn" value="1"<%= hasZ ? ' checked' : '' %>><span class="sw" aria-hidden="true"></span></label><% } %>
+      <% if (!typed && (zivpn || hasZ)) { %><input type="hidden" name="zivpn" value="0"><label class="switch"<%- change ? ' data-when="per_type=0"' : '' %>><span class="grow"><span class="t">ZiVPN</span><span class="d">Comptes UDP à mot de passe, sur le serveur principal</span></span><input type="checkbox" name="zivpn" value="1"<%= hasZ ? ' checked' : '' %>><span class="sw" aria-hidden="true"></span></label><% } %>
     <% } %>
     <div class="field"><label for="ro">Note <span class="opt">pour vous</span></label><textarea id="ro" name="notes" rows="2" maxlength="1000"><%= r ? r.notes || '' : '' %></textarea></div>
   </div></details>

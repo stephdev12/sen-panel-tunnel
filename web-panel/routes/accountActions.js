@@ -78,7 +78,7 @@ function clientActions(router, { find, home, actor, base }) {
     return res.sheet(view, { nav: 'clients', backTo: home(req, c), base, npvOn, ...data(c) });
   };
 
-  router.get('/clients/:id', page('partials/client_detail', (c) => ({ c: viewClient(c), history: usage.last14('client', c), ws: wsOf(c) })));
+  router.get('/clients/:id', page('partials/client_detail', (c) => ({ c: viewClient(c), paused: c.status === 'locked_reseller' ? clientsLib.pauseReason(c) : null, history: usage.last14('client', c), ws: wsOf(c) })));
   router.get('/clients/:id/sheet', page('partials/client_sheet', (c) => ({ c: viewClient(c), sheet: types.buildSheet(c) })));
 
   // NPV Tunnel : fichier bloqué sur le téléphone du client

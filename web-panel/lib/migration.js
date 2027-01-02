@@ -11,6 +11,7 @@ const surfeo = require('./surfeo');
 const system = require('./system');
 const audit = require('./audit');
 const ui = require('./ui');
+const offers = require('./offers');
 
 const low = (s) => String(s || '').toLowerCase();
 const count = (sql, ...a) => db.prepare(sql).get(...a).n;
@@ -203,7 +204,7 @@ function move(fromId, toId, { remove = false, actor }) {
     SELECT r.id FROM resellers r JOIN reseller_relays h ON h.reseller_id = r.id WHERE r.node_id = ?
     UNION SELECT reseller_id FROM clients WHERE node_id = ? AND deleted = 0 AND ws_host IS NOT NULL)`, from.id, from.id);
 
-  db.transaction(() => {
+  offers.keepUsed(() => {
     const nameFor = namer(to);
     const owners = new Map(db.prepare('SELECT id, username FROM resellers').all().map((r) => [r.id, r.username]));
     const rename = (before, resellerId) => {
@@ -217,7 +218,7 @@ function move(fromId, toId, { remove = false, actor }) {
     for (const c of db.prepare("SELECT id, identifier, reseller_id, type_id FROM clients WHERE node_id = ? AND deleted = 0 AND type IN ('ssh','xray') ORDER BY id").all(from.id)) {
       const t = typeOf.get(c.type_id);
       putClient.run(to.id, rename(c.identifier, c.reseller_id), t ? eq.typeFor(t, to) : c.type_id, c.id);
-      nodes.forwardUsage(from.id, c.identifier, 'client', c.id, c.reseller_id);
+      nodes.forwardUsage(from.id, c.identifier, 'client', c.id, c.reseller_id, t ? t.name : null);
     }
 
     const profileOf = new Map(db.prepare('SELECT * FROM connection_profiles').all().map((p) => [p.id, p]));
@@ -232,12 +233,19 @@ function move(fromId, toId, { remove = false, actor }) {
     }
 
     // Revendeurs et sous-admins : ils créent désormais là-bas, avec les mêmes types et connexions
-    if (db.prepare('UPDATE resellers SET node_id = ? WHERE node_id = ?').run(to.id, from.id).changes) {
-      for (const t of typeOf.values()) if (t.node_id === from.id && t.is_active) eq.typeFor(t, to);
+    const moved = db.prepare('SELECT id FROM resellers WHERE node_id = ?').all(from.id).map((r) => r.id);
+    if (moved.length) {
+      db.prepare('UPDATE resellers SET node_id = ? WHERE node_id = ?').run(to.id, from.id);
+      const nameOf = db.prepare('SELECT name FROM client_types WHERE id = ?');
+      for (const t of typeOf.values()) {
+        if (t.node_id !== from.id || !t.is_active) continue;
+        const now = nameOf.get(eq.typeFor(t, to)).name; // différent seulement si ce nom était pris là-bas
+        if (low(now) !== low(t.name)) offers.rename(moved, t.name, now);
+      }
       for (const p of profileOf.values()) if (p.node_id === from.id && p.is_active) eq.profileFor(p, to);
     }
     if (remove) { detachOthers(from, eq); retire(from); }
-  })();
+  });
 
   for (const a of legacy) surfeo.local(a, () => system.deleteSshUser(a.username));
   report.over = Math.max(0, nodes.accountCount(to.id) - to.max_accounts);
@@ -255,7 +263,7 @@ function removeEmpty(id, actor) {
   assertRemovable(n);
   if (!inventory(n).empty) throw new Error('Choisissez le serveur qui reprend ses comptes.');
   const report = { typesCopied: [], profilesCopied: [], check: [], noDomain: [] };
-  db.transaction(() => { detachOthers(n, equivalents(n, report)); retire(n); })();
+  offers.keepUsed(() => { detachOthers(n, equivalents(n, report)); retire(n); });
   audit.log(actor.type, actor.name, 'node_delete', `Serveur « ${n.name} » supprimé`, null);
   return n.name;
 }

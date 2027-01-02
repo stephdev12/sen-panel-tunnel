@@ -2,7 +2,7 @@
 <%- include('sheet_head', { title: c.identifier }) %>
 <div class="sheet-b">
   <div style="display:flex;gap:8px;flex-wrap:wrap"><%- pill(s) %><span class="tag"><%= c.typeName %></span><span class="tag"><%= c.nodeName %></span></div>
-  <% if (c.status === 'locked_reseller') { %><div class="note warn"><%- icon('pause') %><span>En pause parce que le compte du revendeur est en pause. Il reviendra tout seul.</span></div><% } %>
+  <% if (paused) { %><div class="note warn"><%- icon('pause') %><span><%= paused %></span></div><% } %>
   <% if (c.over) { %><div class="note warn"><%- icon('triangle-alert') %><span><%= c.online %> appareils connectés pour <%= c.max_connections %> prévu<%= c.max_connections > 1 ? 's' : '' %> : ce compte est sans doute partagé.</span></div><% } %>
 
   <div class="stack" style="gap:8px">

@@ -1,6 +1,5 @@
-<% const free = Math.max(0, r.max_users - st.allocatedConnections); %>
 <%- include('../partials/top', { title: 'Clients', live: '/reseller/live', autoload }) %>
-<div class="head"><div><h1>Clients</h1><p><%= st.allocatedConnections %> places prises sur <%= r.max_users %><%= st.remainingRealGb != null ? `, ${size(st.remainingRealGb)} restants` : '' %>.</p></div>
+<div class="head"><div><h1>Clients</h1><p><%= st.total.places %> places prises sur <%= st.total.max %><%= st.total.leftGb != null ? `, ${size(st.total.leftGb)} restants` : '' %>.</p></div>
   <div class="acts"><a class="btn main-btn" href="/reseller/clients/new" data-load data-new><%- icon('plus') %>Nouveau client</a></div></div>
 <% if (clients.length) { %><%- include('../partials/client_tools', { clients }) %><%- include('../partials/client_rows', { clients, base: '/reseller/clients' }) %>
 <% } else { %><div class="card empty"><%- icon('users') %><h2>Aucun client</h2><p>Créez le premier : le panel prépare la fiche à lui envoyer par WhatsApp.</p><a class="btn main-btn" href="/reseller/clients/new" data-load>Créer un client</a></div><% } %>

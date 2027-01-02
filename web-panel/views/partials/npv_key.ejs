@@ -1,0 +1,13 @@
+<%# Une clé API NPV : son nombre de fichiers, ou la retirer. %>
+<%- include('sheet_head', { title: 'Clé •••• ' + k.last4 }) %>
+<div class="sheet-b">
+  <% if (k.state === 'refused') { %><div class="note bad"><%- icon('circle-alert') %><span>NPV Tunnel ne reconnaît plus cette clé. Si vous l'avez réactivée chez eux, enregistrez pour l'essayer de nouveau.</span></div><% } %>
+  <% if (k.state === 'full' && k.freeAt) { %><div class="note warn"><%- icon('pause') %><span>Pleine : elle repart à zéro dans <%= leftMs(k.freeAt - Date.now()) %>.</span></div><% } %>
+  <% if (k.capped) { %><div class="note"><%- icon('info') %><span>NPV Tunnel limite cette clé à <%= plural(k.limit, 'fichier') %> par jour : c'est cette limite qui compte.</span></div><% } %>
+  <form class="form" method="post" action="/admin/npv/<%= k.id %>">
+    <div class="field"><label for="km">Fichiers possibles avec cette clé</label><input id="km" name="max_files" type="number" inputmode="numeric" min="1" value="<%= k.max %>" required><p class="hint"><%= plural(k.used, 'fichier') %> créé<%= k.used > 1 ? 's' : '' %> depuis son dernier départ à zéro.</p></div>
+    <div class="note bad form-err" role="alert"><%- icon('circle-alert') %><span></span></div>
+    <button class="btn main-btn full" type="submit">Enregistrer</button>
+  </form>
+  <form method="post" action="/admin/npv/<%= k.id %>/remove" data-confirm="Les fichiers déjà envoyés continuent de marcher." data-confirm-title="Retirer cette clé ?" data-confirm-ok="Retirer"><button class="btn full danger" type="submit"><%- icon('trash-2') %>Retirer la clé</button></form>
+</div>

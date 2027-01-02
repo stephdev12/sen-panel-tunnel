@@ -119,6 +119,7 @@ router.post('/report', (req, res) => {
         } else if (f.reseller_id) {
           const col = f.kind === 'app' ? 'surfeo_consumed_quota_gb' : 'consumed_quota_gb';
           db.prepare(`UPDATE resellers SET ${col} = COALESCE(${col}, 0) + ? WHERE id = ?`).run(n / 1024 ** 3, f.reseller_id);
+          if (f.kind === 'client') require('../lib/offers').bank(f.reseller_id, f.type_name, n / 1024 ** 3);
         }
         if (f.reseller_id) touched.resellerIds.add(f.reseller_id);
       }
@@ -247,11 +248,11 @@ router.post('/import', (req, res) => {
         }
         const info = db.prepare(`
           INSERT INTO resellers (username, password_hash, data_quota_gb, max_users, protocols, expiry_date, status,
-                                 consumed_quota_gb, quota_reset_offset_gb, max_surfeo_users, surfeo_quota_gb, notes)
-          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                                 consumed_quota_gb, quota_reset_offset_gb, max_surfeo_users, surfeo_quota_gb, surfeo_expiry_date, notes)
+          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         `).run(r.username, r.password_hash, r.data_quota_gb ?? null, r.max_users || 10, r.protocols || '[]',
           r.expiry_date || null, r.status || 'active', r.consumed_quota_gb || 0, r.quota_reset_offset_gb || 0,
-          r.max_surfeo_users ?? 5, r.surfeo_quota_gb ?? null, (r.notes || '') + ` [importé de ${req.node.name}]`);
+          r.max_surfeo_users ?? 5, r.surfeo_quota_gb ?? null, r.surfeo_expiry_date || null, (r.notes || '') + ` [importé de ${req.node.name}]`);
         resellerMap.set(r.id, info.lastInsertRowid);
         result.resellersCreated += 1;
       }

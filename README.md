@@ -59,6 +59,19 @@ et ses connexions sont supprimés avec lui.
   Si le maître est injoignable, les relevés attendent.
 - **Appareils** : sessions SSH ouvertes, ou adresses différentes pour V2Ray.
 - **Quota vide ou 0** : illimité.
+- **Offre d'un revendeur** : chaque type de compte a ses Go, son nombre de places et sa date de fin ;
+  Surfeo a les siens. Un type épuisé ou terminé met en pause ses clients, pas les autres. En SSH, un
+  client prend une place par appareil. Un nouveau type n'est vendu qu'après avoir été donné au
+  revendeur, dans ses réglages.
+- **Anciens revendeurs** : ils gardent leur quota commun tant que l'admin n'allume pas « Un quota par
+  type » dans leurs réglages. Les compteurs par type partent alors de zéro.
+
+## Fichiers NPV Tunnel
+
+Connexions, puis NPV Tunnel : ajoutez une ou plusieurs clés API, chacune avec son nombre de fichiers
+(50 par jour pour une clé gratuite). La première qui a de la place sert ; pleine, elle laisse la
+suivante travailler et repart à zéro 24 h après. Une clé refusée est mise de côté et signalée à
+l'accueil de l'admin.
 
 ## Dossiers
 

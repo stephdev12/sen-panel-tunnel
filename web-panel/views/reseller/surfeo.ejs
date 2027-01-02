@@ -1,6 +1,6 @@
 <% const S = maxSurfeo > 0 || accounts.length; %>
 <%- include('../partials/top', { title: 'Surfeo', live: '/reseller/live' }) %>
-<div class="head"><div><h1>Surfeo</h1><p><% if (S) { %><%= accounts.length %> compte<%= accounts.length > 1 ? 's' : '' %> sur <%= maxSurfeo %><%= st.surfeoRemainingGb != null ? `, ${size(st.surfeoRemainingGb)} restants` : '' %>.<% } else { %>Votre offre ne comprend pas l'appli Surfeo.<% } %></p></div>
+<div class="head"><div><h1>Surfeo</h1><p><% if (S) { %><%= accounts.length %> compte<%= accounts.length > 1 ? 's' : '' %> sur <%= maxSurfeo %><%= st.surfeoRemainingGb != null ? `, ${size(st.surfeoRemainingGb)} restants` : '' %><%= st.surfeo.end ? (st.surfeo.expired ? ', offre terminée' : `, jusqu'au ${date(st.surfeo.end).split(' à ')[0]}`) : '' %>.<% } else { %>Votre offre ne comprend pas l'appli Surfeo.<% } %></p></div>
   <% if (S) { %><div class="acts"><a class="btn main-btn" href="/reseller/surfeo/new" data-load data-new><%- icon('plus') %>Nouveau compte</a></div><% } %></div>
 <% if (S && !r.whatsapp) { %><a class="note info" href="/reseller/settings" style="margin-bottom:12px;text-decoration:none"><%- icon('message-circle') %><span>Enregistrez votre numéro WhatsApp : vos clients s'inscriront eux-mêmes depuis l'appli, sans clé.</span></a><% } %>
 <% if (requests.length) { %><section style="margin-bottom:12px"><%- include('../partials/requests', { requests }) %></section><% } %>

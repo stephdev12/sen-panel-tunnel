@@ -70,11 +70,11 @@ function liveNodeIds() {
 }
 
 /** Le trafic déjà mesuré d'un compte supprimé ou déplacé arrive au prochain rapport : à qui le compter. */
-function forwardUsage(nodeId, username, kind, targetId, resellerId) {
+function forwardUsage(nodeId, username, kind, targetId, resellerId, typeName = null) {
   if (!nodeId) return;
-  db.prepare(`INSERT INTO usage_forward (node_id, username, kind, target_id, reseller_id, created_at) VALUES (?, ?, ?, ?, ?, datetime('now'))
+  db.prepare(`INSERT INTO usage_forward (node_id, username, kind, target_id, reseller_id, type_name, created_at) VALUES (?, ?, ?, ?, ?, ?, datetime('now'))
     ON CONFLICT(node_id, username) DO UPDATE SET kind = excluded.kind, target_id = excluded.target_id,
-      reseller_id = excluded.reseller_id, created_at = excluded.created_at`).run(nodeId, username, kind, targetId || null, resellerId || null);
+      reseller_id = excluded.reseller_id, type_name = excluded.type_name, created_at = excluded.created_at`).run(nodeId, username, kind, targetId || null, resellerId || null, typeName);
 }
 
 /** Every node with its live figures, for the admin screens. */
